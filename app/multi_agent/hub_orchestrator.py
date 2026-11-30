@@ -4,7 +4,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.messages import AIMessage
 from app.core.rag.citation_ledger import merge_citation_ledgers
 from app.core.sql_evidence_resolver import resolve_user_query
-from app.multi_agent.contracts import OrchestrationPlan, ReviewVerdictArtifact, SQLAuditArtifact
+from app.multi_agent.contracts import (
+    GraphClueArtifact,
+    OrchestrationPlan,
+    ReviewVerdictArtifact,
+    RevisionDirective,
+    SQLAuditArtifact,
+    SubTaskSpec,
+)
 from app.multi_agent.graph_detective_agent import GraphDetectiveSubagent
 from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
 from app.multi_agent.sql_auditor_agent import SQLAuditorSubagent
@@ -35,15 +42,21 @@ def _build_hub_summary_and_methodology(
     sql_artifacts: List[SQLAuditArtifact],
     verdict: Optional[ReviewVerdictArtifact],
     plan: OrchestrationPlan,
+    revision_notes: Optional[List[str]] = None,
 ) -> Tuple[str, str]:
     total_amt = sum(a.total_amount for a in sql_artifacts)
     total_cnt = sum(a.row_count for a in sql_artifacts)
     dim_lines = [f"- **{a.focus_title}**：检出 {a.row_count} 笔，金额 ¥{a.total_amount:,.2f}" for a in sql_artifacts]
+    revision_block = ""
+    if revision_notes:
+        rev_lines = "\n".join(f"- {note}" for note in revision_notes)
+        revision_block = f"\n\n### 复核打回重算记录\n{rev_lines}"
     review_block = f"\n\n### 临床与法规独立复核意见\n{verdict.adjusted_summary}" if verdict else ""
     summary_md = (
         f"## 异构多专家联合核查结果\n"
         f"本次协同取证共覆盖 {len(sql_artifacts)} 个专项维度，合计锁定记录 {total_cnt} 笔，涉案金额 ¥{total_amt:,.2f}：\n"
         + "\n".join(dim_lines)
+        + revision_block
         + review_block
     )
     methodology = f"L2 多专家协同（{plan.reason}）"
@@ -73,6 +86,38 @@ def _cleanup_sideload_temp_table(temp_table: Optional[str]) -> None:
     federated_sideload_buffer.drop_temp_table(temp_table)
 
 
+def _should_trigger_revision(
+    verdict: Optional[ReviewVerdictArtifact],
+    round_idx: int,
+    max_rounds: int,
+) -> bool:
+    return bool(
+        round_idx < max_rounds
+        and verdict is not None
+        and verdict.verdict == "REVISE"
+        and verdict.revision_directive is not None
+        and verdict.revision_directive.exclusion_criteria.strip()
+    )
+
+
+def _merge_revised_artifacts(
+    original: List[SQLAuditArtifact],
+    revised: List[SQLAuditArtifact],
+) -> List[SQLAuditArtifact]:
+    valid_map = {art.subtask_id: art for art in revised if art.validated}
+    return [valid_map.get(orig.subtask_id, orig) for orig in original]
+
+
+def _select_revision_subtasks(
+    plan: OrchestrationPlan,
+    directive: RevisionDirective,
+) -> List[SubTaskSpec]:
+    if not directive.target_subtask_ids:
+        return plan.subtasks
+    selected = [st for st in plan.subtasks if st.subtask_id in directive.target_subtask_ids]
+    return selected or plan.subtasks
+
+
 class MultiAgentHubOrchestrator:
     """L2 异构多专家协同中枢：按计划串联图谱侦查、并发数仓核算与独立法规质证。"""
 
@@ -85,6 +130,58 @@ class MultiAgentHubOrchestrator:
         self._graph = graph_agent or GraphDetectiveSubagent()
         self._sql = sql_agent or SQLAuditorSubagent()
         self._policy = policy_agent or PolicyReviewerSubagent()
+
+    async def _run_review_and_revision_loop(
+        self,
+        *,
+        user_q: str,
+        plan: OrchestrationPlan,
+        sql_artifacts: List[SQLAuditArtifact],
+        session_id: str,
+        config: Any,
+        graph_clue: Optional[GraphClueArtifact],
+        trace: List[str],
+    ) -> Tuple[List[SQLAuditArtifact], ReviewVerdictArtifact, List[str]]:
+        rev_round = 0
+        revision_notes: List[str] = []
+        verdict = await self._policy.review(user_q, sql_artifacts, config=config)
+
+        while _should_trigger_revision(verdict, rev_round, plan.max_review_rounds):
+            directive = verdict.revision_directive
+            assert directive is not None
+            before_cnt = sum(a.row_count for a in sql_artifacts)
+            before_amt = sum(a.total_amount for a in sql_artifacts)
+            targets = _select_revision_subtasks(plan, directive)
+            revised = await self._sql.run_parallel(
+                targets,
+                session_id=session_id,
+                config=config,
+                graph_clue=graph_clue,
+                revision_directive=directive,
+                round_index=rev_round + 1,
+            )
+            sql_artifacts = _merge_revised_artifacts(sql_artifacts, revised)
+            after_cnt = sum(a.row_count for a in sql_artifacts)
+            after_amt = sum(a.total_amount for a in sql_artifacts)
+            rev_round += 1
+            revision_notes.append(
+                f"第 {rev_round} 轮复核打回重算（{directive.exclusion_criteria}）："
+                f"记录 {before_cnt} → {after_cnt} 笔，金额 ¥{before_amt:,.2f} → ¥{after_amt:,.2f}"
+            )
+            trace.append(f"POLICY_REVIEW_REVISE:round={rev_round},criteria={directive.exclusion_criteria[:40]}")
+            trace.append(f"SQL_AUDITOR_REVISION:round={rev_round},rows={after_cnt}")
+            verdict = await self._policy.review(
+                user_q,
+                sql_artifacts,
+                config=config,
+                revision_round=rev_round,
+                allow_revision=(rev_round < plan.max_review_rounds),
+            )
+
+        if rev_round >= plan.max_review_rounds and verdict.verdict == "REVISE":
+            verdict = verdict.model_copy(update={"verdict": "PASS", "revision_directive": None})
+        trace.append(f"POLICY_REVIEWER:risk={verdict.risk_level},verdict={verdict.verdict}")
+        return sql_artifacts, verdict, revision_notes
 
     async def execute_hub(self, state: Dict[str, Any], config: Any = None) -> Dict[str, Any]:
         user_q = resolve_user_query(state)
@@ -99,6 +196,8 @@ class MultiAgentHubOrchestrator:
             graph_clue = await self._graph.investigate(user_q, config=config)
             trace.append(f"GRAPH_DETECTIVE:succeeded={graph_clue.succeeded},temp={graph_clue.temp_table}")
 
+        verdict = None
+        revision_notes: List[str] = []
         try:
             sql_artifacts = await self._sql.run_parallel(
                 plan.subtasks,
@@ -106,18 +205,25 @@ class MultiAgentHubOrchestrator:
                 config=config,
                 graph_clue=graph_clue,
             )
+            trace.append(f"SQL_AUDITOR_POOL:completed={len(sql_artifacts)}")
+            if plan.requires_policy_review:
+                sql_artifacts, verdict, revision_notes = await self._run_review_and_revision_loop(
+                    user_q=user_q,
+                    plan=plan,
+                    sql_artifacts=sql_artifacts,
+                    session_id=session_id,
+                    config=config,
+                    graph_clue=graph_clue,
+                    trace=trace,
+                )
         finally:
             if graph_clue and graph_clue.succeeded:
                 _cleanup_sideload_temp_table(graph_clue.temp_table)
-        trace.append(f"SQL_AUDITOR_POOL:completed={len(sql_artifacts)}")
-
-        verdict = None
-        if plan.requires_policy_review:
-            verdict = await self._policy.review(user_q, sql_artifacts, config=config)
-            trace.append(f"POLICY_REVIEWER:risk={verdict.risk_level}")
 
         merged = _merge_sql_artifacts(sql_artifacts)
-        summary_md, methodology = _build_hub_summary_and_methodology(sql_artifacts, verdict, plan)
+        summary_md, methodology = _build_hub_summary_and_methodology(
+            sql_artifacts, verdict, plan, revision_notes=revision_notes
+        )
 
         patch: Dict[str, Any] = {
             **merged,

@@ -18,12 +18,20 @@ class SubTaskSpec(BaseModel):
     query_instruction: str
 
 
+class RevisionDirective(BaseModel):
+    target_subtask_ids: List[str] = Field(default_factory=list)
+    exclusion_criteria: str = ""
+    reason: str = ""
+
+
 class OrchestrationPlan(BaseModel):
     tier: ExecutionTier
     requires_graph: bool = False
     requires_policy_review: bool = False
     subtasks: List[SubTaskSpec] = Field(default_factory=list)
     reason: str = ""
+    planner_source: Literal["rule", "llm_supervisor", "fallback"] = "rule"
+    max_review_rounds: int = Field(default=1, ge=0, le=2)
 
 
 class GraphClueArtifact(BaseModel):
@@ -53,3 +61,6 @@ class ReviewVerdictArtifact(BaseModel):
     citations_ledger: List[Dict[str, Any]] = Field(default_factory=list)
     risk_level: Literal["高", "中", "低"] = "中"
     adjusted_summary: str = ""
+    verdict: Literal["PASS", "REVISE"] = "PASS"
+    revision_directive: Optional[RevisionDirective] = None
+    revision_round: int = 0
