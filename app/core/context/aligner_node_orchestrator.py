@@ -8,6 +8,7 @@ from app.core.context.coreference_rewriter import coreference_rewriter
 from app.core.context.direct_turn_handler import handle_direct_turn
 from app.core.context.funnel import semantic_funnel
 from app.multi_agent.contracts import ExecutionTier
+from app.multi_agent.dynamic_supervisor import plan_execution_hybrid
 from app.multi_agent.tier_classifier import classify_execution_plan
 from app.skills.federated.fast_router import RouteType, fast_router
 
@@ -49,6 +50,8 @@ async def _run_semantic_alignment(
         if route.route_type != RouteType.UNKNOWN:
             metadata_update["fast_route_id"] = route.target_id
             tier_plan = classify_execution_plan(user_input, metadata_update)
+        elif tier_plan.tier == ExecutionTier.L1_SOLO_SQL:
+            tier_plan = await plan_execution_hybrid(user_input, metadata_update, config=config)
     metadata_update["execution_tier"] = tier_plan.tier.value
     metadata_update["execution_plan"] = tier_plan.model_dump(mode="json")
     temp_table = alignment_report.get("temp_table")

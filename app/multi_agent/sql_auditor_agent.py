@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, List, Optional
 from langchain_core.messages import HumanMessage
 from loguru import logger
 
-from app.multi_agent.contracts import GraphClueArtifact, SQLAuditArtifact, SubTaskSpec
+from app.multi_agent.contracts import GraphClueArtifact, RevisionDirective, SQLAuditArtifact, SubTaskSpec
 from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
 from app.reporting.report_renderer import report_renderer
 
@@ -31,14 +31,28 @@ def _enrich_instruction_with_graph_clue(
     return instruction
 
 
+def _enrich_instruction_with_revision(
+    instruction: str,
+    directive: Optional[RevisionDirective],
+) -> str:
+    if not directive or not directive.exclusion_criteria.strip():
+        return instruction
+    return (
+        f"{instruction}\n【复核打回重算指令】：请严格按以下条件在 SQL WHERE 中补充筛选/剔除并重新核算笔数与金额："
+        f"{directive.exclusion_criteria.strip()}"
+    )
+
+
 def _build_isolated_state(
     subtask: SubTaskSpec,
     session_id: str,
     scoped_query: str,
     graph_clue: Optional[GraphClueArtifact],
+    round_index: int = 0,
 ) -> Dict[str, Any]:
+    scoped_session = f"{session_id}:{subtask.subtask_id}" if round_index <= 0 else f"{session_id}:{subtask.subtask_id}:r{round_index}"
     return {
-        "session_id": f"{session_id}:{subtask.subtask_id}",
+        "session_id": scoped_session,
         "current_turn_query": scoped_query,
         "tasks": [subtask.focus_title],
         "methodology": f"专项独立取证：{subtask.focus_title}",
@@ -69,9 +83,12 @@ class SQLAuditorSubagent:
         session_id: str,
         config: Any = None,
         graph_clue: Optional[GraphClueArtifact] = None,
+        revision_directive: Optional[RevisionDirective] = None,
+        round_index: int = 0,
     ) -> SQLAuditArtifact:
         scoped_query = _enrich_instruction_with_graph_clue(subtask.query_instruction, graph_clue)
-        isolated_state = _build_isolated_state(subtask, session_id, scoped_query, graph_clue)
+        scoped_query = _enrich_instruction_with_revision(scoped_query, revision_directive)
+        isolated_state = _build_isolated_state(subtask, session_id, scoped_query, graph_clue, round_index=round_index)
 
         try:
             res = await self._invoke_coder(isolated_state, config)
@@ -106,9 +123,18 @@ class SQLAuditorSubagent:
         session_id: str,
         config: Any = None,
         graph_clue: Optional[GraphClueArtifact] = None,
+        revision_directive: Optional[RevisionDirective] = None,
+        round_index: int = 0,
     ) -> List[SQLAuditArtifact]:
         coros = [
-            self.run_subtask(st, session_id=session_id, config=config, graph_clue=graph_clue)
+            self.run_subtask(
+                st,
+                session_id=session_id,
+                config=config,
+                graph_clue=graph_clue,
+                revision_directive=revision_directive,
+                round_index=round_index,
+            )
             for st in subtasks
         ]
         return list(await asyncio.gather(*coros))
