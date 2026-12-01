@@ -75,3 +75,12 @@ def _add_log_parsers(subparsers) -> argparse.ArgumentParser:
     lerr_p = log_sub.add_parser("errors", help="检索最近的 ERROR / 报错")
     lerr_p.add_argument("-k", "--keyword", default=None, help="关键字过滤")
     return log_parser
+
+
+def _add_milvus_parsers(subparsers) -> argparse.ArgumentParser:
+    milvus_parser = subparsers.add_parser("milvus", help="Milvus 向量库诊断 (dense + sparse)")
+    milvus_sub = milvus_parser.add_subparsers(dest="action", help="向量库操作")
+    milvus_sub.add_parser("health", help="检查 Milvus 连通性")
+    milvus_sub.add_parser("collections", help="列出所有集合与实体数量")
+    milvus_sub.add_parser("roundtrip", help="dense+sparse 写入-检索-清理端到端自检")
+    return milvus_parser

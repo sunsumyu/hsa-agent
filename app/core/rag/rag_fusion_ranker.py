@@ -135,6 +135,72 @@ def rrf_fuse_ranked_lists(
     return fused
 
 
+def _item_text(item: Any) -> str:
+    """提取候选项文本：RAG 命中项用 .content，LangChain Document 用 .page_content"""
+    text = getattr(item, "content", None)
+    if text is None:
+        text = getattr(item, "page_content", None)
+    return str(text) if text is not None else ""
+
+
+def _build_rerank_payload(
+    query: str,
+    candidates: List[Any],
+    limit: int,
+    model: str,
+) -> Dict[str, Any]:
+    """构建 Cross-Encoder Rerank API 请求体"""
+    return {
+        "model": model,
+        "query": query,
+        "documents": [_item_text(c) for c in candidates],
+        "top_n": min(limit, len(candidates)),
+    }
+
+
+def _apply_rerank_results(
+    data: Dict[str, Any],
+    candidates: List[Any],
+    limit: int,
+) -> List[Any]:
+    """按 relevance_score 降序应用 API 精排结果；空结果返回 None 表示降级"""
+    results = data.get("results") or []
+    if not results:
+        logger.warning("[RerankAPI] 响应缺少 results 字段，降级使用融合排序结果")
+        return None
+
+    ranked: List[Any] = []
+    for entry in sorted(results, key=lambda r: float(r.get("relevance_score", 0.0)), reverse=True):
+        idx = entry.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(candidates):
+            item = candidates[idx]
+            meta = getattr(item, "metadata", None)
+            if isinstance(meta, dict):
+                meta["rerank_score"] = round(float(entry.get("relevance_score", 0.0)), 6)
+            ranked.append(item)
+        if len(ranked) >= limit:
+            break
+
+    return ranked or None
+
+
+def _rerank_target_config(
+    api_url: Optional[str],
+    api_key: Optional[str],
+    model: Optional[str],
+) -> tuple:
+    """解析精排 API 目标配置；URL 未配置返回 None"""
+    target_url = (api_url if api_url is not None else os.getenv("RERANK_API_URL", "")).strip()
+    if not target_url:
+        return None
+    target_key = (api_key if api_key is not None else os.getenv("RERANK_API_KEY", "")).strip()
+    target_model = (model if model is not None else os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")).strip()
+    headers = {"Content-Type": "application/json"}
+    if target_key:
+        headers["Authorization"] = f"Bearer {target_key}"
+    return target_url, target_model, headers
+
+
 async def rerank_hits_with_api_or_fallback(
     query: str,
     candidates: List[Any],
@@ -150,23 +216,12 @@ async def rerank_hits_with_api_or_fallback(
     if not candidates or limit <= 0:
         return []
 
-    target_url = (api_url if api_url is not None else os.getenv("RERANK_API_URL", "")).strip()
-    if not target_url:
+    config = _rerank_target_config(api_url, api_key, model)
+    if config is None:
         return candidates[:limit]
+    target_url, target_model, headers = config
 
-    target_key = (api_key if api_key is not None else os.getenv("RERANK_API_KEY", "")).strip()
-    target_model = (model if model is not None else os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")).strip()
-
-    headers = {"Content-Type": "application/json"}
-    if target_key:
-        headers["Authorization"] = f"Bearer {target_key}"
-
-    payload = {
-        "model": target_model,
-        "query": query,
-        "documents": [str(getattr(c, "content", "") or "") for c in candidates],
-        "top_n": min(limit, len(candidates)),
-    }
+    payload = _build_rerank_payload(query, candidates, limit, target_model)
 
     try:
         import httpx
@@ -176,26 +231,52 @@ async def rerank_hits_with_api_or_fallback(
             resp.raise_for_status()
             data = resp.json()
 
-        results = data.get("results") or []
-        if not results:
-            logger.warning("[RerankAPI] 响应缺少 results 字段，降级使用 RRF 排序结果")
+        ranked = _apply_rerank_results(data, candidates, limit)
+        if ranked is None:
             return candidates[:limit]
-
-        ranked: List[Any] = []
-        for entry in sorted(results, key=lambda r: float(r.get("relevance_score", 0.0)), reverse=True):
-            idx = entry.get("index")
-            if isinstance(idx, int) and 0 <= idx < len(candidates):
-                item = candidates[idx]
-                meta = getattr(item, "metadata", None)
-                if isinstance(meta, dict):
-                    meta["rerank_score"] = round(float(entry.get("relevance_score", 0.0)), 6)
-                ranked.append(item)
-            if len(ranked) >= limit:
-                break
-
-        return ranked or candidates[:limit]
+        return ranked
     except Exception as e:
         logger.warning(f"⚠️ [RerankAPI] 线上精排调用失败或超时 ({e})，自动降级至 RRF 排序")
+        return candidates[:limit]
+
+
+def rerank_hits_with_api_or_fallback_sync(
+    query: str,
+    candidates: List[Any],
+    limit: int = 5,
+    api_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+    timeout: float = 0.5,
+) -> List[Any]:
+    """
+    同步精排阶段：供 Milvus 等同步检索路径调用，行为与异步版一致——
+    线上 Cross-Encoder 优先，未配置或超时/异常平滑降级为融合排序原序。
+    """
+    if not candidates or limit <= 0:
+        return []
+
+    config = _rerank_target_config(api_url, api_key, model)
+    if config is None:
+        return candidates[:limit]
+    target_url, target_model, headers = config
+
+    payload = _build_rerank_payload(query, candidates, limit, target_model)
+
+    try:
+        import httpx
+
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(target_url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+
+        ranked = _apply_rerank_results(data, candidates, limit)
+        if ranked is None:
+            return candidates[:limit]
+        return ranked
+    except Exception as e:
+        logger.warning(f"⚠️ [RerankAPI] 同步精排调用失败或超时 ({e})，自动降级至融合排序原序")
         return candidates[:limit]
 
 

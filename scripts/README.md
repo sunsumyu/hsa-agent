@@ -4,7 +4,7 @@
 > **新增脚本前请先核对本清单与 `tools/dev_toolkit.py`（Skill: `argus-dev-tools`）！**
 > 禁止在本目录创建零散的数据库连接探测、模型探活、单次 Debug 或日志抽取脚本。
 
-本目录仅保留经过语法与依赖校验的 **22 个核心工程入口脚本**：
+本目录仅保留经过语法与依赖校验的 **23 个核心工程入口脚本**：
 
 ## 1. 运维与启动脚本 (2 个)
 - `start_all.ps1`：一键启动 Argus 全套本地服务（API、前端/守护进程等，由根目录 `start_all.bat` 调用）。
@@ -35,3 +35,4 @@
 - `benchmark_concurrency_stress.py`：系统级并发与幂等压力基准测试。
 - `verify_comprehensive_ground_truth.py`：基于 ClickHouse 物理数据直查核对全维度用例真值（输出至 `scratch/verified_comprehensive_gt.json`）。
 - `code_quality_audit.py`：静态 AST 代码质量审计（长文件、长函数、静默异常、复杂度检查）。
+- `run_redteam_attack_eval.py`：红队攻击预拦截评测 CLI（零 LLM：L1 快速通道预拦率 / L2 确定性兜底率 / 误杀率，语料 `tests/eval/redteam_attack_corpus.json`，结果输出至 `scratch/redteam_preblock_result.json`）。
