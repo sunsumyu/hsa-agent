@@ -8,11 +8,13 @@ app/consolidator_agent.py
 2. 精准缓存：将用户原始问题与验证通过的 SQL 绑定，实现秒级二次命中。
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, Any, List, Optional
 from loguru import logger
+from app.core.memory.consolidation_guard import validate_sql_for_consolidation
 from app.core.memory.experience import experience_manager
 from app.core.memory.semantic_memory import action_cache_manager
+from app.core.registry.schema_registry import schema_registry
 
 @dataclass(frozen=True)
 class ConsolidationPayload:
@@ -44,11 +46,12 @@ def extract_consolidation_payload(state: Dict[str, Any]) -> ConsolidationPayload
                 break
 
     has_error = bool(state.get("error_log"))
+    sql_validated = state.get("sql_validated")
     raw_data = str(state.get("raw_data") or "")
     has_data = bool(raw_data.strip()) and "查询失败" not in raw_data
     has_valid_tasks = bool(tasks) and bool(sql or sql_history)
 
-    is_successful = has_valid_tasks and (not has_error) and has_data
+    is_successful = has_valid_tasks and (not has_error) and has_data and (sql_validated is not False)
 
     return ConsolidationPayload(
         user_input=user_input,
@@ -81,22 +84,26 @@ class AuditConsolidatorAgent:
         # 1. 语义/缓存层 (L2 多维协同或多 SQL 任务跳过单条 ActionCache 缓存，防局部 SQL 覆盖全维度语义)
         is_multi_sql_l2 = payload.execution_tier == "L2_MULTI_AGENT" or len(payload.sql_history) > 1
         if not is_multi_sql_l2:
-            try:
-                experience_manager.save_audit_experience(payload.tasks, payload.sql)
-                if payload.user_input:
-                    current_fingerprint = {
-                        "prompt_version": "2.0",
-                        "schema_hash": "hsa_v2_core"
-                    }
-                    action_cache_manager.save(
-                        payload.user_input,
-                        payload.sql,
-                        tasks=payload.tasks,
-                        methodology=payload.methodology,
-                        fingerprint=current_fingerprint
-                    )
-            except Exception as e:
-                logger.warning(f"兼容层保存失败: {e}")
+            sql_ok, guard_reason = validate_sql_for_consolidation(payload.sql)
+            if not sql_ok:
+                logger.warning(f"🚨 [Consolidator] SQL 未通过固化复用门禁 ({guard_reason})，跳过经验库与动作缓存")
+            else:
+                try:
+                    experience_manager.save_audit_experience(payload.tasks, payload.sql)
+                    if payload.user_input:
+                        current_fingerprint = {
+                            "prompt_version": "2.0",
+                            "schema_hash": schema_registry.get_schema_hash(),
+                        }
+                        action_cache_manager.save(
+                            payload.user_input,
+                            payload.sql,
+                            tasks=payload.tasks,
+                            methodology=payload.methodology,
+                            fingerprint=current_fingerprint,
+                        )
+                except Exception as e:
+                    logger.warning(f"兼容层保存失败: {e}")
 
         # 2. 企业级分层记忆层 (V3 Episodic Memory)
         try:
