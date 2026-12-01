@@ -21,14 +21,16 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
+from app.core.memory.consolidation_guard import validate_sql_for_consolidation
 from app.infra.redis_client import redis_manager
 
 
 class ActionCacheManager:
     """情节与动作缓存管理器 (Episodic Action Cache)。"""
 
-    def __init__(self, cache_file: str = "data/action_cache.json"):
+    def __init__(self, cache_file: str = "data/action_cache.json", max_entries: int = 500):
         self.cache_file = cache_file
+        self.max_entries = max_entries
         self.cache: List[Dict[str, Any]] = self._load()
         # [V159.0] 精确匹配索引
         self.lookup: Dict[str, Dict[str, Any]] = {
@@ -169,6 +171,24 @@ class ActionCacheManager:
             "top_hit_entries": top_entries,
         }
 
+    def _enforce_capacity(self) -> None:
+        """超出 max_entries 上限时按 (hit_count, last_hit_at/timestamp) 淘汰最冷条目。"""
+        if self.max_entries <= 0 or len(self.cache) <= self.max_entries:
+            return
+        ranked = sorted(
+            self.cache,
+            key=lambda e: (int(e.get("hit_count", 0)), str(e.get("last_hit_at") or e.get("timestamp") or "")),
+            reverse=True,
+        )
+        kept = ranked[: self.max_entries]
+        self.cache = kept
+        self.lookup = {str(e.get("question", "")).strip(): e for e in kept if e.get("question")}
+        self.canonical_lookup = {
+            self.normalize_question(str(e.get("question", ""))): e
+            for e in kept
+            if e.get("question") and self.normalize_question(str(e.get("question", "")))
+        }
+
     def save(
         self,
         question: str,
@@ -176,8 +196,13 @@ class ActionCacheManager:
         tasks: Optional[List[str]] = None,
         methodology: str = "",
         fingerprint: Optional[Dict[str, str]] = None,
-    ):
-        """保存审计动作并建立多级检索索引。"""
+    ) -> bool:
+        """保存审计动作并建立多级检索索引（入口强制经过 SQL AST 与防投毒校验）。"""
+        ok, reason = validate_sql_for_consolidation(sql)
+        if not ok:
+            logger.warning(f"🚨 [Action Cache] 拒绝固化不合规 SQL ({reason}): {str(question)[:20]}...")
+            return False
+
         q_strip = question.strip()
         emb = None
         if self._engine is not None:
@@ -192,10 +217,11 @@ class ActionCacheManager:
             "sql": sql,
             "tasks": tasks or [],
             "methodology": methodology,
-            "embedding": emb,
             "timestamp": datetime.now().isoformat(),
             "hit_count": int(prev_item.get("hit_count", 0)),
         }
+        if isinstance(emb, (list, tuple)) and len(emb) > 0:
+            item["embedding"] = emb
         if prev_item.get("last_hit_at"):
             item["last_hit_at"] = prev_item["last_hit_at"]
         if fingerprint:
@@ -208,6 +234,7 @@ class ActionCacheManager:
         canon_q = self.normalize_question(q_strip)
         if canon_q:
             self.canonical_lookup[canon_q] = item
+        self._enforce_capacity()
         self._persist()
 
         # 分布式同步
@@ -216,6 +243,7 @@ class ActionCacheManager:
         except Exception as exc:
             logger.debug(f"[ActionCacheManager] Redis set_cache skipped for {q_strip[:20]}: {exc}")
         logger.success(f"💾 [Action Cache] 已固化审计动作链至缓存 (含指纹与规范化键): {question[:15]}...")
+        return True
 
     def get_or_compute(
         self,
@@ -319,18 +347,18 @@ class ActionCacheManager:
         best_item = None
 
         for item in self.cache:
-            if "embedding" in item:
-                target_emb = np.array(item["embedding"])
-                if len(target_emb) != len(query_emb):
-                    continue
+            raw_emb = item.get("embedding")
+            if not isinstance(raw_emb, (list, tuple)) or len(raw_emb) != len(query_emb):
+                continue
+            target_emb = np.array(raw_emb)
 
-                dot_product = np.dot(query_emb, target_emb)
-                target_norm = np.linalg.norm(target_emb)
-                score = dot_product / (query_norm * target_norm) if (query_norm * target_norm) != 0 else 0
+            dot_product = np.dot(query_emb, target_emb)
+            target_norm = np.linalg.norm(target_emb)
+            score = dot_product / (query_norm * target_norm) if (query_norm * target_norm) != 0 else 0
 
-                if score > best_score:
-                    best_score = score
-                    best_item = item
+            if score > best_score:
+                best_score = score
+                best_item = item
 
         if best_score >= threshold and best_item is not None:
             logger.success(f"🔍 [Action Cache] 语义命中 (Score: {best_score:.2f}): {question[:15]}...")

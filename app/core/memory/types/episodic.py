@@ -56,6 +56,8 @@ class EpisodicMemory:
             q = content.get("question", "未知问题")
             method = content.get("methodology", "未知方法")
             result = "成功" if content.get("success", True) else "失败"
-            lines.append(f"{i}. 问题: {q}\n   结果: {result}\n   经验建议: {method}")
+            tasks = [str(t).strip() for t in (content.get("tasks") or []) if str(t).strip()][:4]
+            task_line = f"\n   拆解步骤: {'；'.join(tasks)}" if tasks else ""
+            lines.append(f"{i}. 问题: {q}\n   结果: {result}\n   经验建议: {method}{task_line}")
             
         return "\n".join(lines)

@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any, Dict, List, Optional
 from loguru import logger
 from langchain_core.documents import Document
 
+from app.core.memory.consolidation_guard import validate_sql_for_consolidation
 from app.core.memory.faiss_vector_adapter import faiss_vector_adapter, FaissVectorAdapter
 from app.core.memory.vector_adapter_factory import get_vector_adapter
 
@@ -84,30 +86,36 @@ class ExperienceManager:
         default_method = getattr(ExperienceManager._get_vector_store, "__code__", None)
         return current_method is not None and current_method != default_method
 
-    def save_audit_experience(self, tasks: List[str], sql: str):
+    def _write_pool_atomic(self, pool: List[dict]) -> None:
+        """通过临时文件 + os.replace 原子写入 pool.json，防止写盘中断损坏经验池。"""
+        dir_name = os.path.dirname(POOL_FILE) or "."
+        os.makedirs(dir_name, exist_ok=True)
+        tmp_path = f"{POOL_FILE}.tmp.{os.getpid()}_{int(time.time() * 1000000)}"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(pool, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, POOL_FILE)
+
+    def save_audit_experience(self, tasks: List[str], sql: str) -> bool:
         """[固化] 将成功的审计意图与 SQL 沉淀为长期语义经验"""
         task_str = " ".join(tasks).strip()
         if not task_str or not sql:
-            return
+            return False
 
-        # [防投毒门禁] 拦截恒假逻辑矛盾，杜绝脏经验污染长期记忆
-        from app.core.guardrails.contradiction_detector import ContradictionDetector
-        violation = ContradictionDetector.detect(sql)
-        if violation:
-            logger.warning(
-                f"🚨 [经验固化拦截] 尝试固化的 SQL 包含逻辑恒假矛盾 (列: {violation.column}, 冲突: {violation.conflicting_predicates})，已拒绝入库！"
-            )
-            return
+        # [统一防投毒门禁] 拦截临时表、非只读 DDL/DML、语法异常与恒假逻辑矛盾
+        ok, reason = validate_sql_for_consolidation(sql)
+        if not ok:
+            logger.warning(f"🚨 [经验固化拦截] SQL 未通过统一安全与复用门禁 ({reason})，已拒绝入库！")
+            return False
 
         pool = self._load_pool()
         # 避免完全重复的意图
         if any(e.get("intent") == task_str for e in pool):
-            return
+            return False
 
         entry = {
             "intent": task_str,
             "golden_sql": sql,
-            "ts": os.path.getmtime(POOL_FILE) if os.path.exists(POOL_FILE) else 0,
+            "ts": time.time(),
             "hit_count": 0,
         }
         pool.append(entry)
@@ -117,8 +125,7 @@ class ExperienceManager:
             pool = pool[-200:]
 
         try:
-            with open(POOL_FILE, "w", encoding="utf-8") as f:
-                json.dump(pool, f, ensure_ascii=False, indent=2)
+            self._write_pool_atomic(pool)
 
             # 更新向量库
             doc = Document(page_content=task_str, metadata=entry)
@@ -135,8 +142,10 @@ class ExperienceManager:
                 self._adapter.add_document(INDEX_PATH, get_embeddings(), doc)
 
             logger.success(f">>> [经验固化] 已将审计意图转化为长程语义知识: {task_str[:40]}...")
+            return True
         except Exception as e:
             logger.error(f"[经验库] 固化失败: {e}")
+            return False
 
     def _record_hits(self, matched_intents: List[str]) -> None:
         """为命中的黄金经验条目递增 hit_count 并持久化回 pool.json。"""
@@ -156,8 +165,7 @@ class ExperienceManager:
                 changed = True
         if changed:
             try:
-                with open(POOL_FILE, "w", encoding="utf-8") as f:
-                    json.dump(pool, f, ensure_ascii=False, indent=2)
+                self._write_pool_atomic(pool)
             except Exception as e:
                 logger.debug(f"[经验库] 命中计数持久化跳过: {e}")
 

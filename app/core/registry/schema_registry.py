@@ -10,6 +10,8 @@ app.core.registry.schema_registry — 数据库 Schema 单一事实源
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -62,6 +64,7 @@ class SchemaRegistry:
         self._path = config_path or _CONFIG_PATH
         self._config: Dict = {}
         self._tables: Dict[str, SchemaRegistryEntry] = {}
+        self._schema_hash: Optional[str] = None
         self._loaded = False
         # 保护首次加载与 reload 的互斥; 快路径读取不持锁
         self._lock = threading.Lock()
@@ -109,6 +112,17 @@ class SchemaRegistry:
         """获取所有已注册的表名。"""
         self._ensure_loaded()
         return list(self._tables.keys())
+
+    def get_schema_hash(self) -> str:
+        """返回已加载 Schema 配置的确定性 12 位 SHA-256 指纹。"""
+        self._ensure_loaded()
+        if self._schema_hash is None:
+            if not self._config:
+                self._schema_hash = "schema_default"
+            else:
+                canonical = json.dumps(self._config, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                self._schema_hash = hashlib.sha256(canonical).hexdigest()[:12]
+        return self._schema_hash
 
     def get_tables_summary(self) -> str:
         """生成供 Prompt 注入的表摘要文本。"""
@@ -220,6 +234,7 @@ class SchemaRegistry:
 
         self._config = config
         self._tables = tables
+        self._schema_hash = None
 
     @staticmethod
     def _get_defaults() -> Dict:
