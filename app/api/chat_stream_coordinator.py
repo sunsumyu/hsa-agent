@@ -267,9 +267,10 @@ def _record_session_and_schedule_title(
     message: str,
     ai_reply: str,
     background_tasks: Optional[BackgroundTasks],
+    user_id: Optional[str] = None,
 ):
     try:
-        meta = session_store.record_turn(session_id, message, ai_reply, domain="audit")
+        meta = session_store.record_turn(session_id, message, ai_reply, domain="audit", user_id=user_id)
         if meta.get("should_refine_title") and background_tasks is not None:
             background_tasks.add_task(
                 session_store.refine_title_in_background, session_id, message, ai_reply, domain="audit"
@@ -294,6 +295,8 @@ class ChatStreamCoordinator:
         stream_format: str = "auto",
     ) -> AsyncGenerator[str, None]:
         is_sse = _resolve_stream_is_sse(request, stream_format)
+        req_headers = getattr(request, "headers", None)
+        req_user_id = req_headers.get("X-User-Id") if req_headers else None
         if _is_legal_request(model_id, message):
             from app.api.legal_stream_coordinator import legal_stream_coordinator
 
@@ -302,6 +305,7 @@ class ChatStreamCoordinator:
                 message=message,
                 background_tasks=background_tasks,
                 is_sse=is_sse,
+                user_id=req_user_id,
             ):
                 yield chunk
             return
@@ -333,7 +337,7 @@ class ChatStreamCoordinator:
                     for packet in translator.translate(event, state):
                         yield packet
                 async for packet in self._finalize_run(
-                    executor, config, session_id, message, state, is_sse=is_sse, background_tasks=background_tasks
+                    executor, config, session_id, message, state, is_sse=is_sse, background_tasks=background_tasks, user_id=req_user_id
                 ):
                     yield packet
                 if is_sse:
@@ -397,6 +401,7 @@ class ChatStreamCoordinator:
         state: _StreamRenderState,
         is_sse: bool = False,
         background_tasks: Optional[BackgroundTasks] = None,
+        user_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """收尾固化：挂起探测、拦截器残余 flush、会话历史与调试转储落盘"""
         snapshot = await executor.aget_state(config)
@@ -435,7 +440,9 @@ class ChatStreamCoordinator:
             yield SSEEvent(event=SSEEventType.MESSAGE, data=buffered).to_sse_packet() if is_sse else buffered
 
         history_manager.save_turn(session_id, message, state.ai_response_content)
-        session_meta = _record_session_and_schedule_title(session_id, message, state.ai_response_content, background_tasks)
+        session_meta = _record_session_and_schedule_title(
+            session_id, message, state.ai_response_content, background_tasks, user_id=user_id
+        )
         if is_sse and session_meta and session_meta.get("title"):
             yield SSEEvent(
                 event=SSEEventType.SESSION_TITLE,

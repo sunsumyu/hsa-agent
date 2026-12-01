@@ -39,17 +39,31 @@ def _extract_checkpointer(request: Request):
     return getattr(app_state, "saver", None) if app_state else None
 
 
+def _extract_user_id(request: Request, explicit: Optional[str] = None) -> Optional[str]:
+    if explicit and explicit.strip():
+        return explicit.strip()
+    headers = getattr(request, "headers", None)
+    if headers:
+        raw = headers.get("X-User-Id")
+        if raw and str(raw).strip():
+            return str(raw).strip()
+    return None
+
+
 @router.get("/agent/sessions")
 @router.get("/ins-fqz/agent/sessions")
 async def list_sessions(
+    request: Request,
     domain: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     include_archived: bool = Query(default=False),
+    user_id: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
     """List paginated conversation sessions ordered by pinned status and recency."""
     result = session_store.list_sessions(
+        user_id=_extract_user_id(request, user_id),
         domain=domain,
         query=q,
         include_archived=include_archived,
@@ -61,19 +75,21 @@ async def list_sessions(
 
 @router.post("/agent/sessions/backfill")
 @router.post("/ins-fqz/agent/sessions/backfill")
-async def backfill_sessions():
+async def backfill_sessions(request: Request):
     """Index legacy JSON conversation files into the session metadata store."""
     from app.core.memory.session_backfill import backfill_legacy_history
 
-    result = backfill_legacy_history(session_store, history_manager)
+    result = backfill_legacy_history(
+        session_store, history_manager, user_id=_extract_user_id(request)
+    )
     return ResponseEnvelope.success(data=result)
 
 
 @router.get("/agent/sessions/{session_id}")
 @router.get("/ins-fqz/agent/sessions/{session_id}")
-async def get_session_detail(session_id: str):
+async def get_session_detail(session_id: str, request: Request):
     """Return session metadata together with filtered user/ai message history."""
-    session = session_store.get_session(session_id)
+    session = session_store.get_session(session_id, user_id=_extract_user_id(request))
     if session is None:
         raise KeyError(session_id)
     history = history_manager.get_history(session_id, auto_recover=False)
@@ -87,13 +103,14 @@ async def get_session_detail(session_id: str):
 
 @router.patch("/agent/sessions/{session_id}")
 @router.patch("/ins-fqz/agent/sessions/{session_id}")
-async def patch_session(session_id: str, dto: SessionUpdateDTO):
+async def patch_session(session_id: str, dto: SessionUpdateDTO, request: Request):
     """Update session title (locking as manual), pinned flag, or archived flag."""
     updated = session_store.update_session(
         session_id,
         title=dto.title,
         pinned=dto.pinned,
         archived=dto.archived,
+        user_id=_extract_user_id(request),
     )
     return ResponseEnvelope.success(data=updated)
 
@@ -105,6 +122,7 @@ async def delete_session(session_id: str, request: Request):
     checkpointer = _extract_checkpointer(request)
     deleted = await session_store.delete_session_cascade(
         session_id,
+        user_id=_extract_user_id(request),
         history_mgr=history_manager,
         checkpointer=checkpointer,
     )
@@ -115,9 +133,10 @@ async def delete_session(session_id: str, request: Request):
 
 @router.post("/agent/sessions/{session_id}/regenerate-title")
 @router.post("/ins-fqz/agent/sessions/{session_id}/regenerate-title")
-async def regenerate_session_title(session_id: str, force: bool = Query(default=True)):
+async def regenerate_session_title(session_id: str, request: Request, force: bool = Query(default=True)):
     """Regenerate session title using the async LLM title refiner."""
-    session = session_store.get_session(session_id)
+    user_id = _extract_user_id(request)
+    session = session_store.get_session(session_id, user_id=user_id)
     if session is None:
         raise KeyError(session_id)
     history = history_manager.get_history(session_id, auto_recover=False)
@@ -130,23 +149,25 @@ async def regenerate_session_title(session_id: str, force: bool = Query(default=
         domain=session["domain"],
         force=force,
     )
-    updated = session_store.get_session(session_id)
+    updated = session_store.get_session(session_id, user_id=user_id)
     return ResponseEnvelope.success(data=updated)
 
 
 @router.post("/agent/sessions/{session_id}/organize")
 @router.post("/ins-fqz/agent/sessions/{session_id}/organize")
-async def organize_session_topics(session_id: str, force: bool = Query(default=False)):
+async def organize_session_topics(session_id: str, request: Request, force: bool = Query(default=False)):
     """Organize session conversation into clean semantic topics and noise bucket."""
-    result = await session_store.organize_session(session_id, history_manager, force=force)
+    result = await session_store.organize_session(
+        session_id, history_manager, force=force, user_id=_extract_user_id(request)
+    )
     return ResponseEnvelope.success(data=result)
 
 
 @router.get("/agent/sessions/{session_id}/topics")
 @router.get("/ins-fqz/agent/sessions/{session_id}/topics")
-async def get_session_topics(session_id: str):
+async def get_session_topics(session_id: str, request: Request):
     """Retrieve cached topic and noise classification for the specified session."""
-    result = session_store.get_organized_topics(session_id)
+    result = session_store.get_organized_topics(session_id, user_id=_extract_user_id(request))
     if result is None:
         return ResponseEnvelope.success(data={"session_id": session_id, "organized": False, "topics": [], "noise_turns": []})
     from app.core.memory.conversation_organizer import extract_turns
@@ -157,12 +178,13 @@ async def get_session_topics(session_id: str):
 
 @router.post("/agent/sessions/{session_id}/split")
 @router.post("/ins-fqz/agent/sessions/{session_id}/split")
-async def split_session_topics(session_id: str, dto: SessionSplitDTO):
+async def split_session_topics(session_id: str, dto: SessionSplitDTO, request: Request):
     """Materialize selected organized topics into independent sessions excluding noise."""
     result = session_store.split_session_by_topics(
         session_id,
         history_manager,
         topic_ids=dto.topic_ids,
         archive_source=dto.archive_source,
+        user_id=_extract_user_id(request),
     )
     return ResponseEnvelope.success(data=result)

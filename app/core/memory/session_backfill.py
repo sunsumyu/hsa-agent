@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from loguru import logger
 
-from app.core.context import tenant_context
+from app.core.context import tenant_context, user_context
 from app.core.memory.pii_scrubber import pii_scrubber
 from app.core.memory.session_title_generator import build_fallback_title, is_substantive_message
 
@@ -46,15 +46,14 @@ def _import_single_history_file(
     history_mgr,
     filename: str,
     tenant: str,
+    user: str,
     skip_existing: bool,
 ) -> str:
     """Import one legacy JSON history file; returns 'imported', 'skipped', or 'empty'."""
     session_id = filename[:-5]
     filepath = os.path.join(history_mgr.storage_dir, filename)
-    if skip_existing:
-        with store._connect() as conn:
-            if conn.execute("SELECT 1 FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone():
-                return "skipped"
+    if skip_existing and store.has_session(session_id):
+        return "skipped"
 
     raw_messages = history_mgr.get_history(session_id, auto_recover=False)
     visible = [m for m in raw_messages if getattr(m, "type", "") in ("human", "user", "ai", "assistant")]
@@ -69,18 +68,18 @@ def _import_single_history_file(
     domain = infer_session_domain(session_id, visible)
     ts_iso = _file_mtime_iso(filepath)
 
-    with store._connect() as conn:
-        cursor = conn.execute(
-            """
-            INSERT OR IGNORE INTO chat_sessions (
-                session_id, tenant_id, domain, title, title_source,
-                last_message_preview, message_count, pinned, archived, parent_session_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'fallback', ?, ?, 0, 0, NULL, ?, ?)
-            """,
-            (session_id, tenant, domain, title, preview, len(visible), ts_iso, ts_iso),
-        )
-        conn.commit()
-    return "imported" if cursor.rowcount > 0 else "skipped"
+    inserted = store.insert_legacy_session(
+        session_id=session_id,
+        tenant_id=tenant,
+        user_id=user,
+        domain=domain,
+        title=title,
+        preview=preview,
+        message_count=len(visible),
+        created_at=ts_iso,
+        updated_at=ts_iso,
+    )
+    return "imported" if inserted else "skipped"
 
 
 def backfill_legacy_history(
@@ -88,6 +87,7 @@ def backfill_legacy_history(
     history_mgr,
     *,
     tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
     skip_existing: bool = True,
 ) -> Dict[str, Any]:
     """Scan legacy JSON files in history_mgr.storage_dir and index missing sessions."""
@@ -96,6 +96,7 @@ def backfill_legacy_history(
         return {"scanned": 0, "imported": 0, "skipped": 0, "empty_skipped": 0, "errors": 0, "imported_ids": []}
 
     effective_tenant = (tenant_id or "").strip() or tenant_context.get() or "default"
+    effective_user = (user_id or "").strip() or user_context.get() or "default"
     filenames = sorted(
         f for f in os.listdir(storage_dir) if f.endswith(".json") and ".tmp." not in f
     )
@@ -104,7 +105,9 @@ def backfill_legacy_history(
 
     for filename in filenames:
         try:
-            outcome = _import_single_history_file(store, history_mgr, filename, effective_tenant, skip_existing)
+            outcome = _import_single_history_file(
+                store, history_mgr, filename, effective_tenant, effective_user, skip_existing
+            )
             if outcome == "imported":
                 imported_ids.append(filename[:-5])
             elif outcome == "empty":

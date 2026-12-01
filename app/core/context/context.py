@@ -12,5 +12,8 @@ from typing import Optional
 # 租户 ID 上下文
 tenant_context: ContextVar[Optional[str]] = ContextVar("tenant_id", default=None)
 
+# 用户 ID 上下文 (同租户内多用户会话物理隔离)
+user_context: ContextVar[Optional[str]] = ContextVar("user_id", default=None)
+
 # 追踪 ID 上下文
 trace_context: ContextVar[Optional[str]] = ContextVar("trace_id", default=None)

@@ -8,7 +8,7 @@ app/routes/legal_chat.py
 import json
 import re
 from typing import Optional, List, Dict, Any, AsyncGenerator, Tuple
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from loguru import logger
@@ -32,29 +32,71 @@ def _persist_legal_chat_turn(
     final_disposition: str,
     summaries: List[str],
     background_tasks: Optional[BackgroundTasks],
+    user_id: Optional[str] = None,
 ) -> None:
     """Persist legal chat endpoint turn to HistoryManager and SessionStore."""
     ai_reply = final_disposition or "\n".join(s for s in summaries if s)
     try:
         history_manager.save_turn(thread_id, message, ai_reply)
-        _record_legal_session_turn(thread_id, message, ai_reply, background_tasks=background_tasks)
+        _record_legal_session_turn(
+            thread_id, message, ai_reply, background_tasks=background_tasks, user_id=user_id
+        )
     except Exception as exc:
         logger.warning(f"[LegalChatRoute] 会话历史保存失败 [Thread: {thread_id}]: {exc}")
+
+def _build_legal_node_payload(
+    node_name: str,
+    node_output: Dict[str, Any],
+    summaries: List[str],
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Build streamed JSON payload for one legal graph node and capture disposition/summary."""
+    payload: Dict[str, Any] = {
+        "node": node_name,
+        "step": node_output.get("current_step", node_name),
+        "error_log": node_output.get("error_log"),
+    }
+    disposition: Optional[str] = None
+    if node_name == "ALIGNER":
+        facts = [f.narrative if hasattr(f, "narrative") else f.get("narrative") for f in node_output.get("case_facts", [])]
+        evidence = [e.title if hasattr(e, "title") else e.get("title") for e in node_output.get("evidence_items", [])]
+        payload["summary"] = f"已提取客观事实 {len(facts)} 项，证据凭证 {len(evidence)} 项"
+        payload["evidence"] = evidence
+        summaries.append(payload["summary"])
+    elif node_name == "PLANNER":
+        foci = node_output.get("dispute_foci", [])
+        payload["summary"] = f"锁定核心争议焦点 {len(foci)} 项"
+        payload["foci"] = [f.issue_statement if hasattr(f, "issue_statement") else f.get("issue_statement") for f in foci]
+        summaries.append(payload["summary"])
+    elif node_name == "DIALECTIC":
+        turns = node_output.get("dialectic_history", [])
+        if turns:
+            latest = turns[-1]
+            payload["dialectic"] = {
+                "focus_id": latest.target_focus_id if hasattr(latest, "target_focus_id") else latest.get("target_focus_id"),
+                "counter_strategy": latest.counter_strategy if hasattr(latest, "counter_strategy") else latest.get("counter_strategy"),
+            }
+    elif node_name == "GATE":
+        passed = node_output.get("current_step") == "GATE_PASS"
+        payload["gate_passed"] = passed
+        if not passed:
+            payload["warning"] = node_output.get("error_log")
+    elif node_name == "REPORTER":
+        disposition = str(node_output.get("final_disposition") or "")
+        payload["final_disposition"] = disposition
+    return payload, disposition
+
 
 async def legal_stream_generator(
     req: LegalChatRequest,
     background_tasks: Optional[BackgroundTasks] = None,
+    user_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """流式执行图并逐节点 yield 事件"""
     graph = build_legal_graph()
-
     initial_state: LegalCaseState = {
         "thread_id": req.thread_id,
         "messages": [],
-        "metadata": {
-            "cause": req.cause_of_action,
-            "user_question": req.message
-        },
+        "metadata": {"cause": req.cause_of_action, "user_question": req.message},
         "current_step": "INIT",
         "error_log": None,
         "retry_count": 0,
@@ -64,68 +106,34 @@ async def legal_stream_generator(
         "dispute_foci": [],
         "active_focus_id": req.active_focus_id,
         "dialectic_history": [],
-        "final_disposition": None
+        "final_disposition": None,
     }
 
     final_disposition = ""
     summaries: List[str] = []
     try:
-        # 逐节点流式执行
         async for event in graph.astream(initial_state):
             for node_name, node_output in event.items():
-                payload = {
-                    "node": node_name,
-                    "step": node_output.get("current_step", node_name),
-                    "error_log": node_output.get("error_log")
-                }
-
-                if node_name == "ALIGNER":
-                    facts = [f.narrative if hasattr(f, "narrative") else f.get("narrative") for f in node_output.get("case_facts", [])]
-                    evidence = [e.title if hasattr(e, "title") else e.get("title") for e in node_output.get("evidence_items", [])]
-                    payload["summary"] = f"已提取客观事实 {len(facts)} 项，证据凭证 {len(evidence)} 项"
-                    payload["evidence"] = evidence
-                    summaries.append(payload["summary"])
-
-                elif node_name == "PLANNER":
-                    foci = node_output.get("dispute_foci", [])
-                    payload["summary"] = f"锁定核心争议焦点 {len(foci)} 项"
-                    payload["foci"] = [f.issue_statement if hasattr(f, "issue_statement") else f.get("issue_statement") for f in foci]
-                    summaries.append(payload["summary"])
-
-                elif node_name == "DIALECTIC":
-                    turns = node_output.get("dialectic_history", [])
-                    if turns:
-                        latest = turns[-1]
-                        payload["dialectic"] = {
-                            "focus_id": latest.target_focus_id if hasattr(latest, "target_focus_id") else latest.get("target_focus_id"),
-                            "counter_strategy": latest.counter_strategy if hasattr(latest, "counter_strategy") else latest.get("counter_strategy")
-                        }
-
-                elif node_name == "GATE":
-                    passed = node_output.get("current_step") == "GATE_PASS"
-                    payload["gate_passed"] = passed
-                    if not passed:
-                        payload["warning"] = node_output.get("error_log")
-
-                elif node_name == "REPORTER":
-                    final_disposition = str(node_output.get("final_disposition") or "")
-                    payload["final_disposition"] = final_disposition
-
+                payload, disp = _build_legal_node_payload(node_name, node_output, summaries)
+                if disp is not None:
+                    final_disposition = disp
                 yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-        _persist_legal_chat_turn(req.thread_id, req.message, final_disposition, summaries, background_tasks)
+        _persist_legal_chat_turn(
+            req.thread_id, req.message, final_disposition, summaries, background_tasks, user_id=user_id
+        )
         yield "data: [DONE]\n\n"
-
     except Exception as e:
         logger.exception("Legal Agent 流式推演异常")
-        err_payload = {"error": str(e), "node": "SYSTEM_EXCEPTION"}
-        yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'error': str(e), 'node': 'SYSTEM_EXCEPTION'}, ensure_ascii=False)}\n\n"
 
 @router.post("/chat")
-async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: BackgroundTasks):
+async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: BackgroundTasks, request: Request):
     """法律辩法多轮流式对话接口"""
+    headers = getattr(request, "headers", None)
+    user_id = headers.get("X-User-Id") if headers else None
     return StreamingResponse(
-        legal_stream_generator(req, background_tasks=background_tasks),
+        legal_stream_generator(req, background_tasks=background_tasks, user_id=user_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
