@@ -8,12 +8,14 @@ Tests:
 
 import os
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 import pytest
 from app.core.rag.rag_fusion_ranker import (
     deduplicate_and_rank_hits,
     bm25_rank_hits,
     rrf_fuse_ranked_lists,
     rerank_hits_with_api_or_fallback,
+    rerank_hits_with_api_or_fallback_sync,
     render_rag_report,
     extract_file_content,
 )
@@ -143,3 +145,68 @@ class TestRAGFusionRanker:
             "query", docs, limit=2, api_url="https://api.example.com/v1/rerank"
         )
         assert [d.content for d in fallback] == ["d1", "d2"]
+
+
+class TestCrossEncoderSyncRerank:
+    """同步精排助手 (供 Milvus 同步检索路径复用) 与字段泛化"""
+
+    def test_item_text_supports_both_field_styles(self):
+        from app.core.rag.rag_fusion_ranker import _item_text
+        assert _item_text(SimpleNamespace(content="RAG")) == "RAG"
+        assert _item_text(SimpleNamespace(page_content="Doc")) == "Doc"
+        assert _item_text(SimpleNamespace(content="优先", page_content="兜底")) == "优先"
+        assert _item_text(SimpleNamespace()) == ""
+
+    def test_sync_rerank_success_reorders_page_content(self, monkeypatch):
+        docs = [
+            SimpleNamespace(page_content="d1", metadata={}),
+            SimpleNamespace(page_content="d2", metadata={}),
+            SimpleNamespace(page_content="d3", metadata={}),
+        ]
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status.return_value = None
+        mock_resp.json.return_value = {
+            "results": [
+                {"index": 2, "relevance_score": 0.97},
+                {"index": 0, "relevance_score": 0.42},
+            ]
+        }
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=None)
+        mock_client.post = MagicMock(return_value=mock_resp)
+        monkeypatch.setattr("httpx.Client", lambda timeout=0.5: mock_client)
+
+        res = rerank_hits_with_api_or_fallback_sync(
+            "query", docs, limit=2, api_url="https://api.example.com/v1/rerank"
+        )
+        assert [d.page_content for d in res] == ["d3", "d1"]
+        assert res[0].metadata["rerank_score"] == 0.97
+        # page_content 字段泛化生效: 文档文本应取自 page_content 而非空串
+        payload = mock_client.post.call_args.kwargs["json"]
+        assert payload["documents"] == ["d1", "d2", "d3"]
+
+    def test_sync_rerank_no_url_returns_original_order(self, monkeypatch):
+        monkeypatch.delenv("RERANK_API_URL", raising=False)
+        docs = [
+            SimpleNamespace(page_content="a", metadata={}),
+            SimpleNamespace(page_content="b", metadata={}),
+        ]
+        res = rerank_hits_with_api_or_fallback_sync("q", docs, limit=2)
+        assert [d.page_content for d in res] == ["a", "b"]
+
+    def test_sync_rerank_timeout_falls_back_to_original_order(self, monkeypatch):
+        docs = [
+            SimpleNamespace(page_content="a", metadata={}),
+            SimpleNamespace(page_content="b", metadata={}),
+        ]
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=None)
+        mock_client.post = MagicMock(side_effect=TimeoutError("timeout"))
+        monkeypatch.setattr("httpx.Client", lambda timeout=0.5: mock_client)
+
+        res = rerank_hits_with_api_or_fallback_sync(
+            "q", docs, limit=2, api_url="https://api.example.com/v1/rerank"
+        )
+        assert [d.page_content for d in res] == ["a", "b"]

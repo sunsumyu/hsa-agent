@@ -35,6 +35,7 @@ Thumbs.db
 !app/semantic_config.json
 !tests/eval/golden_dataset.json
 !tests/eval/golden_dataset_*.json
+!tests/eval/redteam_attack_corpus.json
 !requirements.txt
 
 # ── 配置文件目录 (必须追踪) ───────────────────────────────

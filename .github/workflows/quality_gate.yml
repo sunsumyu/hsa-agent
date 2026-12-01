@@ -39,7 +39,12 @@ jobs:
                  tests/unit/api/test_dual_domain_sse_continue.py \
                  tests/unit/multi_agent/test_hub_orchestrator_and_graph_routing.py \
                  tests/unit/multi_agent/test_dynamic_dispatch_and_review_loop.py \
-                 tests/unit/memory/test_consolidation_hardening.py -v
+                 tests/unit/memory/test_consolidation_hardening.py \
+                 tests/unit/memory/test_milvus_vector_adapter.py \
+                 tests/unit/memory/test_sparse_embedding.py \
+                 tests/unit/memory/test_vector_adapter_factory.py \
+                 tests/unit/core/rag/test_rag_fusion_ranker_red.py \
+                 tests/unit/security/test_redteam_preblock.py -v
 
       - name: Execute Offline Golden Cases Quality Gate
         run: |

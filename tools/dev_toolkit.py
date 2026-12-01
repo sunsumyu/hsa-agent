@@ -15,6 +15,7 @@ check_*.py, probe_*.py, explore_*.py）。本模块旨在将所有数据库探�
 2. model: 算力池大模型列表展示、端点探活、Prompt 调用与 Tool Calling（函数调用）能力验证。
 3. graph: Neo4j 知识图谱连通性检测、节点与关系类型统计、Cypher 查询执行。
 4. log:   运行日志检索、异常报错 (ERROR / Traceback) 快速定位。
+5. milvus: Milvus 向量库连通性、集合列表与 dense+sparse 混合检索端到端自检。
 
 【CLI 示例】
   python tools/dev_toolkit.py db health
@@ -30,6 +31,9 @@ check_*.py, probe_*.py, explore_*.py）。本模块旨在将所有数据库探�
   python tools/dev_toolkit.py graph stats
   python tools/dev_toolkit.py log recent -n 50
   python tools/dev_toolkit.py log errors
+  python tools/dev_toolkit.py milvus health
+  python tools/dev_toolkit.py milvus collections
+  python tools/dev_toolkit.py milvus roundtrip
 """
 
 import os
@@ -49,6 +53,7 @@ from tools.dev_toolkit_parsers import (
     _add_db_parsers,
     _add_graph_parsers,
     _add_log_parsers,
+    _add_milvus_parsers,
     _add_model_parsers,
 )
 
@@ -339,6 +344,17 @@ def search_log_errors(keyword: Optional[str] = None, max_results: int = 30, log_
 
 
 # ---------------------------------------------------------------------------
+# 5. Milvus 向量库模块 (已拆出至 tools/dev_toolkit_milvus.py，保持向后兼容导出)
+# ---------------------------------------------------------------------------
+from tools.dev_toolkit_milvus import (
+    check_milvus_health,
+    get_milvus_client,
+    list_milvus_collections,
+    milvus_roundtrip,
+)
+
+
+# ---------------------------------------------------------------------------
 # 5. 格式化输出辅助函数
 # ---------------------------------------------------------------------------
 
@@ -433,6 +449,17 @@ def _handle_log(args, parser) -> None:
         parser.print_help()
 
 
+def _handle_milvus(args, parser) -> None:
+    if args.action == "health":
+        _print_json(check_milvus_health())
+    elif args.action == "collections":
+        _print_table(list_milvus_collections())
+    elif args.action == "roundtrip":
+        _print_json(milvus_roundtrip())
+    else:
+        parser.print_help()
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="dev_toolkit",
@@ -444,6 +471,7 @@ def main():
         "model": (_add_model_parsers(subparsers), _handle_model),
         "graph": (_add_graph_parsers(subparsers), _handle_graph),
         "log": (_add_log_parsers(subparsers), _handle_log),
+        "milvus": (_add_milvus_parsers(subparsers), _handle_milvus),
     }
 
     args = parser.parse_args()
