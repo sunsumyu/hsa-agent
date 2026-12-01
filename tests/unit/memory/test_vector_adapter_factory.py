@@ -33,7 +33,8 @@ def test_factory_returns_qdrant_when_healthy(monkeypatch):
     monkeypatch.setenv("QDRANT_URL", "https://mock.qdrant.io")
     monkeypatch.setenv("QDRANT_API_KEY", "mock-key")
 
-    with patch("app.core.memory.qdrant_vector_adapter.QdrantClient") as mock_client_cls:
+    with patch("app.core.memory.qdrant_vector_adapter.QdrantClient") as mock_client_cls, \
+         patch("app.core.memory.qdrant_vector_adapter.QDRANT_AVAILABLE", True):
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
         mock_client.get_collections.return_value.collections = []
@@ -45,7 +46,8 @@ def test_factory_falls_back_to_faiss_when_qdrant_unreachable(monkeypatch):
     monkeypatch.setenv("VECTOR_STORE_BACKEND", "qdrant")
     monkeypatch.setenv("QDRANT_URL", "https://broken.qdrant.io")
 
-    with patch("app.core.memory.qdrant_vector_adapter.QdrantClient", side_effect=Exception("Connection refused")):
+    with patch("app.core.memory.qdrant_vector_adapter.QdrantClient", side_effect=Exception("Connection refused")), \
+         patch("app.core.memory.qdrant_vector_adapter.QDRANT_AVAILABLE", True):
         adapter = get_vector_adapter()
         # 降级到 FAISS，保证系统永不挂死
         assert isinstance(adapter, FaissVectorAdapter)

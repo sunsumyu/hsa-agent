@@ -201,9 +201,10 @@ RAG_MODULE = "app.core.rag.rag_fusion_ranker"
 
 @patch(f"{MODULE}.RRFRanker")
 @patch(f"{MODULE}.WeightedRanker")
+@patch(f"{MODULE}.AnnSearchRequest")
 @patch(f"{MODULE}.MilvusClient")
 @patch(f"{MODULE}.MILVUS_AVAILABLE", True)
-def test_weighted_fusion_mode_builds_weighted_ranker(mock_client_cls, mock_weighted, mock_rrf, monkeypatch):
+def test_weighted_fusion_mode_builds_weighted_ranker(mock_client_cls, _mock_ann, mock_weighted, mock_rrf, monkeypatch):
     """加权求和模式: 构建归一化加权 WeightedRanker 并传给 hybrid_search"""
     monkeypatch.setenv("MILVUS_FUSION_MODE", "weighted")
     mock_client = _make_client(has_collection_value=True)
@@ -224,9 +225,10 @@ def test_weighted_fusion_mode_builds_weighted_ranker(mock_client_cls, mock_weigh
 
 @patch(f"{MODULE}.RRFRanker")
 @patch(f"{MODULE}.WeightedRanker")
+@patch(f"{MODULE}.AnnSearchRequest")
 @patch(f"{MODULE}.MilvusClient")
 @patch(f"{MODULE}.MILVUS_AVAILABLE", True)
-def test_rrf_is_default_fusion_mode(mock_client_cls, mock_weighted, mock_rrf, monkeypatch):
+def test_rrf_is_default_fusion_mode(mock_client_cls, _mock_ann, mock_weighted, mock_rrf, monkeypatch):
     """默认 RRF 倒数秩融合，行为与历史一致"""
     monkeypatch.delenv("MILVUS_FUSION_MODE", raising=False)
     mock_client = _make_client(has_collection_value=True)
@@ -255,9 +257,10 @@ def test_weighted_falls_back_to_rrf_when_ranker_missing(mock_client_cls, mock_rr
 
 @patch(f"{RAG_MODULE}.rerank_hits_with_api_or_fallback_sync")
 @patch(f"{MODULE}.RRFRanker")
+@patch(f"{MODULE}.AnnSearchRequest")
 @patch(f"{MODULE}.MilvusClient")
 @patch(f"{MODULE}.MILVUS_AVAILABLE", True)
-def test_cross_encoder_rerank_reorders_and_truncates(mock_client_cls, mock_rrf, mock_sync_rerank, monkeypatch):
+def test_cross_encoder_rerank_reorders_and_truncates(mock_client_cls, _mock_ann, mock_rrf, mock_sync_rerank, monkeypatch):
     """精排级: 融合超采 k*3 → Cross-Encoder 重排 → 按精排序截回 k"""
     monkeypatch.setenv("MILVUS_RERANK", "cross_encoder")
     mock_client = _make_client(has_collection_value=True)
@@ -294,9 +297,10 @@ def test_cross_encoder_rerank_reorders_and_truncates(mock_client_cls, mock_rrf, 
 
 @patch(f"{RAG_MODULE}.rerank_hits_with_api_or_fallback_sync")
 @patch(f"{MODULE}.RRFRanker")
+@patch(f"{MODULE}.AnnSearchRequest")
 @patch(f"{MODULE}.MilvusClient")
 @patch(f"{MODULE}.MILVUS_AVAILABLE", True)
-def test_rerank_off_by_default_no_overfetch(mock_client_cls, mock_rrf, mock_sync_rerank, monkeypatch):
+def test_rerank_off_by_default_no_overfetch(mock_client_cls, _mock_ann, mock_rrf, mock_sync_rerank, monkeypatch):
     """默认精排关闭: 不超采、不调精排 API，零行为变化"""
     monkeypatch.delenv("MILVUS_RERANK", raising=False)
     mock_client = _make_client(has_collection_value=True)
@@ -312,9 +316,10 @@ def test_rerank_off_by_default_no_overfetch(mock_client_cls, mock_rrf, mock_sync
 
 @patch(f"{RAG_MODULE}.rerank_hits_with_api_or_fallback_sync")
 @patch(f"{MODULE}.RRFRanker")
+@patch(f"{MODULE}.AnnSearchRequest")
 @patch(f"{MODULE}.MilvusClient")
 @patch(f"{MODULE}.MILVUS_AVAILABLE", True)
-def test_cross_encoder_failure_keeps_fused_order(mock_client_cls, mock_rrf, mock_sync_rerank, monkeypatch):
+def test_cross_encoder_failure_keeps_fused_order(mock_client_cls, _mock_ann, mock_rrf, mock_sync_rerank, monkeypatch):
     """精排 API 异常时优雅降级：保持融合顺序并截回 k"""
     monkeypatch.setenv("MILVUS_RERANK", "cross_encoder")
     mock_client = _make_client(has_collection_value=True)
