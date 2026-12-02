@@ -110,6 +110,11 @@ def register_api_exception_handlers(app: FastAPI) -> None:
         logger.warning(f"⚠️ [APIExceptionHandler] 目标键不存在异常 ({request.method} {request.url.path}): {exc}")
         return ResponseEnvelope.error(error=f"未找到相关资源: {str(exc)}", status_code=404)
 
+    @app.exception_handler(PermissionError)
+    async def permission_error_handler(request: Request, exc: PermissionError) -> JSONResponse:
+        logger.warning(f"🔒 [APIExceptionHandler] 权限隔离拦截 ({request.method} {request.url.path}): {exc}")
+        return ResponseEnvelope.error(error=str(exc) or "无权访问目标资源", status_code=403)
+
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
         logger.info(f"ℹ️ [APIExceptionHandler] HTTP 显式异常 ({request.method} {request.url.path}, {exc.status_code}): {exc.detail}")

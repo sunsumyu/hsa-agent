@@ -218,9 +218,10 @@ def _record_legal_session_turn(
     message: str,
     ai_reply: str,
     background_tasks: Optional[Any] = None,
+    user_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     try:
-        meta = session_store.record_turn(session_id, message, ai_reply, domain="legal")
+        meta = session_store.record_turn(session_id, message, ai_reply, domain="legal", user_id=user_id)
         if meta.get("should_refine_title") and background_tasks is not None:
             background_tasks.add_task(
                 session_store.refine_title_in_background, session_id, message, ai_reply, domain="legal"
@@ -261,6 +262,7 @@ async def _stream_direct_legal_mode(
     message: str,
     background_tasks: Optional[Any] = None,
     is_sse: bool = False,
+    user_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     status_text, role_tag, runner_obj, method_name = _DIRECT_MODE_SPECS[mode]
     yield _format_legal_packet(
@@ -280,7 +282,7 @@ async def _stream_direct_legal_mode(
         f"\n\n[[[RESOURCE: {{'role': '{role_tag}', 'cost': 0.0, 'prompt': {prompt_tok}, 'completion': {comp_tok}}}]]]\n\n",
     )
     history_manager.save_turn(session_id, message, text)
-    meta = _record_legal_session_turn(session_id, message, text, background_tasks=background_tasks)
+    meta = _record_legal_session_turn(session_id, message, text, background_tasks=background_tasks, user_id=user_id)
     for pkt in _build_legal_title_and_done_packets(session_id, meta, is_sse):
         yield pkt
 
@@ -294,6 +296,7 @@ def _finalize_dialectic_packets(
     hitl_values: Optional[Dict[str, Any]],
     background_tasks: Optional[Any],
     is_sse: bool,
+    user_id: Optional[str] = None,
 ) -> List[str]:
     """Assemble HITL card, resource telemetry, persistence, and trailing SSE frames."""
     packets: List[str] = []
@@ -319,7 +322,7 @@ def _finalize_dialectic_packets(
     )
     history_manager.save_turn(session_id, message, full_reply)
     session_meta = _record_legal_session_turn(
-        session_id, message, full_reply, background_tasks=background_tasks
+        session_id, message, full_reply, background_tasks=background_tasks, user_id=user_id
     )
     packets.extend(_build_legal_title_and_done_packets(session_id, session_meta, is_sse))
     return packets
@@ -361,6 +364,7 @@ class LegalStreamCoordinator:
         config: Dict[str, Any],
         background_tasks: Optional[Any] = None,
         is_sse: bool = False,
+        user_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         start_status = "🔄 已接收补充材料，正在恢复辩法推演..." if is_resuming else _ROLE_STATUS_MAP.get(
             role, "⚖️ 正在分析民商事案件事实与争议焦点..."
@@ -402,6 +406,7 @@ class LegalStreamCoordinator:
                 hitl_values=hitl_values,
                 background_tasks=background_tasks,
                 is_sse=is_sse,
+                user_id=user_id,
             ):
                 yield pkt
         except Exception as exc:
@@ -415,7 +420,7 @@ class LegalStreamCoordinator:
             yield _format_legal_packet(SSEEventType.MESSAGE, err_text, is_sse, err_text)
             history_manager.save_turn(session_id, message, ai_response_content + err_text)
             session_meta = _record_legal_session_turn(
-                session_id, message, ai_response_content + err_text, background_tasks=background_tasks
+                session_id, message, ai_response_content + err_text, background_tasks=background_tasks, user_id=user_id
             )
             for pkt in _build_legal_title_and_done_packets(session_id, session_meta, is_sse):
                 yield pkt
@@ -427,6 +432,7 @@ class LegalStreamCoordinator:
         message: str,
         background_tasks: Optional[Any] = None,
         is_sse: bool = False,
+        user_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=120) as acquired:
             if acquired is False:
@@ -468,7 +474,7 @@ class LegalStreamCoordinator:
             mode = self._detect_mode(message)
             if mode != "dialectic":
                 async for pkt in _stream_direct_legal_mode(
-                    mode, session_id, message, background_tasks=background_tasks, is_sse=is_sse
+                    mode, session_id, message, background_tasks=background_tasks, is_sse=is_sse, user_id=user_id
                 ):
                     yield pkt
                 return
@@ -482,6 +488,7 @@ class LegalStreamCoordinator:
                 config=config,
                 background_tasks=background_tasks,
                 is_sse=is_sse,
+                user_id=user_id,
             ):
                 yield pkt
 
