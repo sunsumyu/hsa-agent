@@ -124,9 +124,9 @@ async def test_hybrid_legal_judge_deterministic_and_neuro_symbolic_ceiling():
 
 def test_legal_adversarial_benchmark_45_cases_and_ci_cli():
     report = LegalBenchmarkRunner().run_all()
-    assert report.total_cases == 45
-    assert report.passed_cases == 45, [r for r in report.results if not r.passed]
-    assert len(report.dimensions) == 12
+    assert report.total_cases >= 45
+    assert report.passed_cases == report.total_cases, [r for r in report.results if not r.passed]
+    assert len(report.dimensions) >= 12
     assert report.overall_pass_rate == 1.0
 
     proc = subprocess.run(
@@ -138,4 +138,4 @@ def test_legal_adversarial_benchmark_45_cases_and_ci_cli():
         timeout=60,
     )
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
-    assert "45/45" in proc.stdout
+    assert "100.00%" in proc.stdout

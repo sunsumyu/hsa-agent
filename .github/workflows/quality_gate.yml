@@ -53,7 +53,9 @@ jobs:
                  tests/unit/legal/test_legal_hardening.py \
                  tests/unit/legal/test_legal_phase3_4.py \
                  tests/unit/legal/test_legal_phase5.py \
-                 tests/unit/legal/test_legal_phase6.py -v
+                 tests/unit/legal/test_legal_phase6.py \
+                 tests/unit/legal/test_legal_phase7_workbench.py \
+                 tests/unit/legal/test_legal_phase8.py -v
 
       - name: Execute Offline Golden Cases Quality Gate
         run: |

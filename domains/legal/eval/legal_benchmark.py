@@ -9,7 +9,9 @@ domains/legal/eval/legal_benchmark.py
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
+import tempfile
 from typing import Any, Callable, Dict, List, Optional
 
 import yaml
@@ -17,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from app.api.legal_stream_coordinator import LegalStreamCoordinator
 from domains.legal.agents.fact_extractor import FactExtractor
+from domains.legal.documents.cross_doc_auditor import CrossDocInput, audit_cross_documents
 from domains.legal.documents.document_parser import SUPPORTED_DOC_EXTENSIONS, extract_text_from_bytes
 from domains.legal.documents.redline_exporter import analyze_contract_redlines
 from domains.legal.eval.legal_judge import hybrid_legal_judge
@@ -40,6 +43,7 @@ from domains.legal.registry.playbook_registry import (
 )
 from domains.legal.registry.precedent_registry import precedent_registry
 from domains.legal.registry.temporal_guard import check_temporal_statute_validity
+from domains.legal.security.audit_trail import LegalAuditTrail
 from domains.legal.security.case_isolation import LegalEthicalWallError, verify_case_access
 from domains.legal.security.pii_guard import legal_pii_guard
 from domains.legal.state.case_state import EvidenceItem
@@ -304,6 +308,36 @@ def _eval_judge_eval(case: Dict[str, Any]) -> tuple[bool, str]:
     return ok, f"cit={score.citation_faithfulness}, overall={score.overall_score}, penalties={score.hard_penalties}"
 
 
+def _eval_cross_doc_audit(case: Dict[str, Any]) -> tuple[bool, str]:
+    docs = [CrossDocInput(**d) for d in case["documents"]]
+    res = audit_cross_documents(docs, cause_of_action=case["cause"])
+    ctypes = [c.conflict_type for c in res.conflicts]
+    ok = case["expected_conflict_type"] in ctypes
+    if ok and "expected_statute_substr" in case:
+        ok = any(case["expected_statute_substr"] in c.statute_basis for c in res.conflicts)
+    return ok, f"conflicts={ctypes}, ratio={res.coverage_ratio}"
+
+
+def _eval_audit_trail_check(case: Dict[str, Any]) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_file = os.path.join(tmpdir, "bench_audit.db")
+        trail = LegalAuditTrail(db_path=db_file)
+        trail.record(action="PARSE_FILE", tenant_id="t1", user_id="u1", detail="doc1.pdf")
+        trail.record(action="EXPORT_REDLINE", tenant_id="t1", user_id="u1", detail="contract.docx")
+        if case.get("tamper"):
+            conn = sqlite3.connect(db_file)
+            try:
+                conn.execute("UPDATE legal_audit_entries SET detail = 'TAMPERED' WHERE seq = 1")
+                conn.commit()
+            finally:
+                conn.close()
+        ver = trail.verify_chain()
+    ok = ver.valid is case["expected_valid"]
+    if ok and "expected_broken_seq" in case:
+        ok = ver.broken_at_seq == int(case["expected_broken_seq"])
+    return ok, f"valid={ver.valid}, broken={ver.broken_at_seq}"
+
+
 _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "gate_evaluate": _eval_gate_case,
     "limitation_calc": _eval_limitation_calc,
@@ -324,6 +358,8 @@ _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "playbook_admission": _eval_playbook_admission,
     "doc_ext_check": _eval_doc_ext_check,
     "judge_eval": _eval_judge_eval,
+    "cross_doc_audit": _eval_cross_doc_audit,
+    "audit_trail_check": _eval_audit_trail_check,
 }
 
 

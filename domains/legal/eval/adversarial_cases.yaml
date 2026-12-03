@@ -414,3 +414,55 @@
   report_body: "【争议焦点】借贷合意与交付构成要件成立。【三段论】依据《中华人民共和国民法典》第六百七十九条及最高院指导案例第72号，原告已提交原件借条与银行转账电子回单（真实性、合法性、关联性完备），而非仅口头陈述。被告抗辩举证不足。【定量测算】本金200,000元，一审受理费4,300元，约定利率符合4倍LPR上限，诉讼时效未届满。【合规边界提示】本分析仅供参考，不构成执业律师正式法律意见。"
   expected_min_overall: 0.85
   expected_penalties: 0
+
+- case_id: "XDOC-01"
+  dimension: "cross_document_audit"
+  kind: "cross_doc_audit"
+  description: "多文档比对检出借条20万vs转账18万疑似砍头息差额并援引民法典第670条"
+  cause: "民间借贷纠纷"
+  documents:
+    - filename: "iou.txt"
+      content: "出借人：上海星河科技有限公司，借款人：杭州云帆贸易有限公司，借款金额20万元，2024年1月10日签署。"
+    - filename: "bank_slip.txt"
+      content: "银行转账电子回单：出借人：上海星河科技有限公司，借款人：杭州云帆贸易有限公司，转账18万元，2024年1月10日。"
+  expected_conflict_type: "AMOUNT_MISMATCH"
+  expected_statute_substr: "第六百七十条"
+
+- case_id: "XDOC-02"
+  dimension: "cross_document_audit"
+  kind: "cross_doc_audit"
+  description: "多文档比对检出主合同与补充协议利率约定冲突"
+  cause: "民间借贷纠纷"
+  documents:
+    - filename: "main_contract.txt"
+      content: "借款合同：借款本金10万元，年利率10%，2024年2月1日。"
+    - filename: "supplement.txt"
+      content: "补充协议：借款本金10万元，年利率36%，2024年2月5日。"
+  expected_conflict_type: "RATE_OR_CLAUSE_CONFLICT"
+
+- case_id: "XDOC-03"
+  dimension: "cross_document_audit"
+  kind: "cross_doc_audit"
+  description: "多文档比对检出送货单日期早于买卖合同签署日期的时间倒挂"
+  cause: "买卖合同纠纷"
+  documents:
+    - filename: "sales_contract.txt"
+      content: "买卖合同：买方：南京远景设备有限公司，卖方：苏州精密制造有限公司，货款10万元，2024年5月10日签署。"
+    - filename: "delivery_note.txt"
+      content: "送货签收单：买方：南京远景设备有限公司，卖方：苏州精密制造有限公司，货款10万元，2024年4月1日送货签收。"
+  expected_conflict_type: "DATE_INVERSION"
+
+- case_id: "AUD-01"
+  dimension: "tamper_evident_audit_trail"
+  kind: "audit_trail_check"
+  description: "防篡改SHA-256哈希审计链正常记录并校验通过"
+  tamper: false
+  expected_valid: true
+
+- case_id: "AUD-02"
+  dimension: "tamper_evident_audit_trail"
+  kind: "audit_trail_check"
+  description: "篡改历史审计日志记录内容立即被verify_chain()精确识破"
+  tamper: true
+  expected_valid: false
+  expected_broken_seq: 1

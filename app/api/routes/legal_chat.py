@@ -15,6 +15,7 @@ from loguru import logger
 
 from app.api.legal_stream_coordinator import _record_legal_session_turn
 from app.core.memory.history import history_manager
+from domains.legal.documents.cross_doc_auditor import CrossDocInput, audit_cross_documents
 from domains.legal.documents.document_parser import (
     extract_document_with_metadata,
     parse_legal_text_document,
@@ -32,6 +33,7 @@ from domains.legal.gates.legal_calculators import (
 )
 from domains.legal.graph import build_legal_graph
 from domains.legal.registry.playbook_registry import PlaybookRule, playbook_registry
+from domains.legal.security.audit_trail import legal_audit_trail
 from domains.legal.security.case_isolation import (
     LegalAuthError,
     LegalEthicalWallError,
@@ -50,6 +52,17 @@ class LegalChatRequest(BaseModel):
     active_focus_id: Optional[str] = Field(default=None, description="定向钻取的争议焦点ID")
     enable_hitl: bool = Field(default=False, description="是否启用缺证挂起人工补证(HITL)")
 
+def _log_legal_audit(action: str, *, tenant_id: Optional[str] = None, user_id: Optional[str] = None,
+                     session_id: str = "", cause: str = "", status: str = "OK", detail: str = "") -> None:
+    try:
+        legal_audit_trail.record(
+            action=action, tenant_id=tenant_id, user_id=user_id, session_id=session_id,
+            cause_of_action=cause, status=status, detail=detail,
+        )
+    except Exception as exc:
+        logger.debug(f"[LegalAuditTrail] 记录跳过: {exc}")
+
+
 def _enforce_legal_request_guard(
     request: Request,
     *,
@@ -57,17 +70,19 @@ def _enforce_legal_request_guard(
 ) -> Tuple[Optional[str], Optional[str]]:
     """执行 API 令牌鉴权与案件伦理墙校验，返回 (tenant_id, user_id)。"""
     headers = getattr(request, "headers", None)
+    tenant_id = headers.get("X-Tenant-Id") if headers else None
+    user_id = headers.get("X-User-Id") if headers else None
     try:
         verify_legal_api_auth(headers)
     except LegalAuthError as exc:
+        _log_legal_audit("AUTH_GUARD", tenant_id=tenant_id, user_id=user_id, session_id=session_id or "", status="DENIED", detail=str(exc))
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
-    tenant_id = headers.get("X-Tenant-Id") if headers else None
-    user_id = headers.get("X-User-Id") if headers else None
     if session_id:
         try:
             verify_case_access(session_id, tenant_id=tenant_id, user_id=user_id)
         except LegalEthicalWallError as exc:
+            _log_legal_audit("ETHICAL_WALL", tenant_id=tenant_id, user_id=user_id, session_id=session_id, status="DENIED", detail=str(exc))
             raise HTTPException(status_code=403, detail=str(exc)) from exc
     return tenant_id, user_id
 
@@ -297,13 +312,14 @@ async def parse_legal_document(req: DocumentParseRequest):
 @router.post("/parse-file")
 async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(...)):
     """真实二进制法律文书解析接口（支持 PDF / 扫描件OCR / 图像 / DOCX / TXT 提取与条款切片）"""
-    _enforce_legal_request_guard(request)
+    tenant_id, user_id = _enforce_legal_request_guard(request)
     filename = file.filename or "uploaded_document.txt"
     data = await file.read()
     try:
         extracted_text, page_count, ocr_meta = extract_document_with_metadata(filename, data)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _log_legal_audit("PARSE_FILE", tenant_id=tenant_id, user_id=user_id, detail=f"{filename} ({page_count}p, ocr={bool(ocr_meta.get('ocr_used'))})")
     return parse_legal_text_document(
         filename,
         extracted_text,
@@ -317,9 +333,10 @@ async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(..
 @router.post("/export-redline")
 async def export_contract_redline(req: RedlineExportRequest, request: Request):
     """导出带原生 Word 修订追踪 (<w:del>/<w:ins>) 与批注的 .docx 文件"""
-    _enforce_legal_request_guard(request)
+    tenant_id, user_id = _enforce_legal_request_guard(request)
     edits = req.edits if req.edits is not None else analyze_contract_redlines(req.contract_text)
     docx_bytes = build_redline_docx(req.title, req.contract_text, edits)
+    _log_legal_audit("EXPORT_REDLINE", tenant_id=tenant_id, user_id=user_id, detail=f"{req.title} ({len(edits)} edits)")
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -390,14 +407,44 @@ async def get_legal_workbench_page():
     return FileResponse(page_path, media_type="text/html; charset=utf-8")
 
 
+class CrossCheckRequest(BaseModel):
+    cause_of_action: str = Field(default="民间借贷纠纷", description="涉案案由")
+    documents: List[CrossDocInput] = Field(..., description="待交叉审计的多份证据文书列表")
+
+
+@router.post("/cross-check")
+async def cross_check_legal_documents(req: CrossCheckRequest, request: Request):
+    """多文档交叉证据矛盾排查与法定构成要件覆盖率审计"""
+    tenant_id, user_id = _enforce_legal_request_guard(request)
+    res = audit_cross_documents(req.documents, cause_of_action=req.cause_of_action)
+    _log_legal_audit("CROSS_CHECK", tenant_id=tenant_id, user_id=user_id, cause=req.cause_of_action, detail=res.risk_summary)
+    return res.model_dump()
+
+
+@router.get("/audit-trail")
+async def get_legal_audit_trail(request: Request, limit: int = 50):
+    """检索当前租户与用户的防篡改合规审计日志并验证 SHA-256 哈希链"""
+    tenant_id, user_id = _enforce_legal_request_guard(request)
+    eff_tenant = (tenant_id or "").strip() or "default"
+    eff_user = (user_id or "").strip() or "default"
+    entries = legal_audit_trail.query(tenant_id=eff_tenant, user_id=eff_user, limit=limit)
+    verification = legal_audit_trail.verify_chain()
+    return {
+        "entries": [e.model_dump() for e in entries],
+        "chain_verification": verification.model_dump(),
+    }
+
+
 @router.post("/playbooks")
 async def upsert_legal_playbook(rule: PlaybookRule, request: Request):
     """新增机构级 Playbook 审校规则（经过经验防投毒硬门禁校验）"""
-    _enforce_legal_request_guard(request)
+    tenant_id, user_id = _enforce_legal_request_guard(request)
     try:
         saved = playbook_registry.add_rule(rule)
     except ValueError as exc:
+        _log_legal_audit("PLAYBOOK_UPSERT", tenant_id=tenant_id, user_id=user_id, status="REJECTED", detail=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _log_legal_audit("PLAYBOOK_UPSERT", tenant_id=tenant_id, user_id=user_id, detail=f"added {saved.rule_id}")
     return {"rule": saved.model_dump()}
 
 
