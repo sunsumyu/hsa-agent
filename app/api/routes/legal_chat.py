@@ -6,16 +6,38 @@ app/routes/legal_chat.py
 """
 
 import json
-import re
-from typing import Optional, List, Dict, Any, AsyncGenerator, Tuple
-from fastapi import APIRouter, BackgroundTasks, Request
+from typing import Optional, List, Dict, Any, AsyncGenerator, Literal, Tuple
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.api.legal_stream_coordinator import _record_legal_session_turn
 from app.core.memory.history import history_manager
+from domains.legal.documents.document_parser import (
+    extract_text_from_bytes,
+    parse_legal_text_document,
+)
+from domains.legal.documents.redline_exporter import (
+    RedlineEdit,
+    analyze_contract_redlines,
+    build_redline_docx,
+)
+from domains.legal.gates.legal_calculators import (
+    calculate_delay_execution_interest,
+    calculate_labor_compensation,
+    calculate_litigation_fee,
+    calculate_segmented_lpr_interest,
+)
 from domains.legal.graph import build_legal_graph
+from domains.legal.registry.playbook_registry import PlaybookRule, playbook_registry
+from domains.legal.security.case_isolation import (
+    LegalAuthError,
+    LegalEthicalWallError,
+    build_scoped_thread_id,
+    verify_case_access,
+    verify_legal_api_auth,
+)
 from domains.legal.state.case_state import LegalCaseState
 
 router = APIRouter(prefix="/legal", tags=["Legal Agent"])
@@ -25,6 +47,29 @@ class LegalChatRequest(BaseModel):
     message: str = Field(..., description="案情描述、补充证据或当事人针对争议焦点的抗辩发言")
     cause_of_action: str = Field(default="民间借贷纠纷", description="案由名称")
     active_focus_id: Optional[str] = Field(default=None, description="定向钻取的争议焦点ID")
+    enable_hitl: bool = Field(default=False, description="是否启用缺证挂起人工补证(HITL)")
+
+def _enforce_legal_request_guard(
+    request: Request,
+    *,
+    session_id: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """执行 API 令牌鉴权与案件伦理墙校验，返回 (tenant_id, user_id)。"""
+    headers = getattr(request, "headers", None)
+    try:
+        verify_legal_api_auth(headers)
+    except LegalAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    tenant_id = headers.get("X-Tenant-Id") if headers else None
+    user_id = headers.get("X-User-Id") if headers else None
+    if session_id:
+        try:
+            verify_case_access(session_id, tenant_id=tenant_id, user_id=user_id)
+        except LegalEthicalWallError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return tenant_id, user_id
+
 
 def _persist_legal_chat_turn(
     thread_id: str,
@@ -90,9 +135,12 @@ async def legal_stream_generator(
     req: LegalChatRequest,
     background_tasks: Optional[BackgroundTasks] = None,
     user_id: Optional[str] = None,
+    checkpointer: Optional[Any] = None,
+    tenant_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """流式执行图并逐节点 yield 事件"""
-    graph = build_legal_graph()
+    graph = build_legal_graph(checkpointer=checkpointer, enable_hitl=req.enable_hitl)
+    scoped_tid = build_scoped_thread_id(req.thread_id, tenant_id=tenant_id, user_id=user_id)
     initial_state: LegalCaseState = {
         "thread_id": req.thread_id,
         "messages": [],
@@ -111,8 +159,9 @@ async def legal_stream_generator(
 
     final_disposition = ""
     summaries: List[str] = []
+    config = {"configurable": {"thread_id": scoped_tid}}
     try:
-        async for event in graph.astream(initial_state):
+        async for event in graph.astream(initial_state, config):
             for node_name, node_output in event.items():
                 payload, disp = _build_legal_node_payload(node_name, node_output, summaries)
                 if disp is not None:
@@ -132,10 +181,20 @@ async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: Backgroun
     """法律辩法多轮流式对话接口"""
     from app.api.stream_replay_buffer import stream_replay_buffer
 
-    headers = getattr(request, "headers", None)
-    user_id = headers.get("X-User-Id") if headers else None
-    tenant_id = headers.get("X-Tenant-Id") if headers else None
-    source_gen = legal_stream_generator(req, background_tasks=background_tasks, user_id=user_id)
+    tenant_id, user_id = _enforce_legal_request_guard(request, session_id=req.thread_id)
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    checkpointer = getattr(app_state, "saver", None)
+    if checkpointer is None:
+        from app.api.legal_stream_coordinator import legal_stream_coordinator
+
+        checkpointer = legal_stream_coordinator._checkpointer
+    source_gen = legal_stream_generator(
+        req,
+        background_tasks=background_tasks,
+        user_id=user_id,
+        checkpointer=checkpointer,
+        tenant_id=tenant_id,
+    )
     handle = stream_replay_buffer.start_stream(
         source_gen,
         session_id=req.thread_id,
@@ -222,126 +281,105 @@ class DocumentParseRequest(BaseModel):
     doc_type: Optional[str] = Field(default="auto", description="文书类型: iou/bank_slip/wechat/delivery/judgment/auto")
 
 
-_DOCUMENT_CLASSIFICATION_RULES = (
-    (
-        ("借条", "借据", "借款"),
-        ("iou",),
-        (
-            "借据 / 借条原件 (民间借贷核心合意书证)",
-            "借贷合意成立要件",
-            "真实性关键：核对借款人亲笔签字捺印；若仅为电子签名需验核实名认证。",
-            "合法性合规：利息约定须在合同成立时1年期LPR四倍法定上限内。",
-            "关联性直接：直接证明双方民间借贷合意及本金利息约定。",
-        ),
-    ),
-    (
-        ("转账", "回单", "流水"),
-        ("bank",),
-        (
-            "金融机构转账凭据 / 银行电子回单 (交付实践要件凭证)",
-            "款项实际交付要件",
-            "真实性关键：网银电子印章、防伪验证码或银行柜台鲜章验真。",
-            "合法性合规：资金来源合法，付款账户与合同主体严格一致。",
-            "关联性核心：直接证实借款/货款资金交付事实，促使实践合同生效。",
-        ),
-    ),
-    (
-        ("微信", "聊天", "对账"),
-        ("wechat",),
-        (
-            "即时通讯电子数据公证件 / 微信对账催款记录",
-            "诉讼时效中断与债务自认要件",
-            "真实性关键：须出示手机原始载体，核验微信号个人实名认证信息。",
-            "合法性合规：合法取得，未侵犯他人通信隐私或商业秘密。",
-            "关联性关键：证明债务人自认欠款及利息，发生法定诉讼时效中断。",
-        ),
-    ),
-    (
-        ("送货", "签收", "验收"),
-        ("delivery",),
-        (
-            "送货单 / 仓管验收签收回执 (买卖履行交付书证)",
-            "买卖合同标的物交付与验收要件",
-            "真实性关键：经办人亲笔签字，结合项目部公章或资料章核验。",
-            "合法性合规：符合行业物资进场签收常规习惯。",
-            "关联性直接：证明供货方已完全履行交付义务，构成职务代理/表见代理。",
-        ),
-    ),
-    (
-        ("判决", "裁定", "调解书"),
-        ("judgment",),
-        (
-            "生效司法裁判文书 / 调解书 (强制执行法定依据)",
-            "执行立案与申请执行依据要件",
-            "真实性最高：人民法院制作并送达生效，具备既判力与执行力。",
-            "合法性完备：国家审判机关法定职权裁决。",
-            "关联性终局：直接作为申请人民法院强制执行与全网查控的法定执行名义。",
-        ),
-    ),
-)
-_DEFAULT_DOCUMENT_PROFILE = (
-    "民商事实务综合法律材料 / 合同附件",
-    "基础法律关系证实要件",
-    "审查原件原物客观载体与印章真实性。",
-    "审查取证程序合法性与合规性。",
-    "审查与案涉争议焦点因果关联系数。",
-)
-_KNOWN_PARTY_KEYWORDS = (
-    "张三", "李四", "王五", "刘伟", "陈强", "王建国",
-    "原告", "被告", "出借人", "借款人", "买方", "卖方", "总包", "发包人",
-)
-
-
-def _classify_legal_document(raw: str, fn_lower: str) -> Tuple[str, str, str, str, str]:
-    """根据文书内容与文件名关键词匹配法定证据定位与三性评价。"""
-    for raw_kws, fn_kws, profile in _DOCUMENT_CLASSIFICATION_RULES:
-        if any(kw in raw for kw in raw_kws) or any(kw in fn_lower for kw in fn_kws):
-            return profile
-    return _DEFAULT_DOCUMENT_PROFILE
-
-
-def _extract_document_entities(raw: str) -> Tuple[str, List[str], List[str]]:
-    """提取法律文书中的金额、日期与涉案当事人线索。"""
-    amounts = re.findall(r'(\d+(?:\.\d+)?)\s*(?:万|元)', raw)
-    if "万" in raw and amounts:
-        amount_str = f"{amounts[0]} 万元"
-    elif amounts:
-        amount_str = f"{amounts[0]} 元"
-    else:
-        amount_str = "待核实金额"
-
-    dates = re.findall(r'(\d{4}[年\-\.]\d{1,2}[月\-\.]\d{1,2}(?:日)?)', raw)
-    parties = [kw for kw in _KNOWN_PARTY_KEYWORDS if kw in raw] or ["出借人 / 权利人", "借款人 / 义务人"]
-    return amount_str, dates, parties
+class RedlineExportRequest(BaseModel):
+    title: str = Field(default="民商事合同审查修订稿", description="导出文档标题")
+    contract_text: str = Field(..., description="待审校并生成 Word 修订批注的合同正文")
+    edits: Optional[List[RedlineEdit]] = Field(default=None, description="可选外部修订条目列表，未传则自动执行确定性红线排查")
 
 
 @router.post("/parse-document")
 async def parse_legal_document(req: DocumentParseRequest):
     """多模态法律文书与涉案证据凭证结构化解析与法定三性评级"""
-    raw = (req.content or req.filename or "").strip()
-    inferred, chain_pos, auth, leg, rel = _classify_legal_document(raw, req.filename.lower())
-    amount_str, dates, parties = _extract_document_entities(raw)
+    return parse_legal_text_document(req.filename, req.content).model_dump()
 
-    formatted_text = (
-        f"【物证/电子数据提取核验】附件《{req.filename}》\n"
-        f"• 凭证种类：{inferred}\n"
-        f"• 涉案当事人：{'、'.join(parties)}\n"
-        f"• 关联标的金额：{amount_str}\n"
-        f"• 关键日期线索：{'、'.join(dates) if dates else '见文书载明'}\n"
-        f"• 证据链定位：{chain_pos}\n"
-        f"• 法定三性诊断：[真实性] {auth} [合法性] {leg} [关联性] {rel}"
+
+@router.post("/parse-file")
+async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(...)):
+    """真实二进制法律文书解析接口（支持 PDF / DOCX / TXT 提取与条款切片）"""
+    _enforce_legal_request_guard(request)
+    filename = file.filename or "uploaded_document.txt"
+    data = await file.read()
+    try:
+        extracted_text, page_count = extract_text_from_bytes(filename, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return parse_legal_text_document(filename, extracted_text, page_count=page_count).model_dump()
+
+
+@router.post("/export-redline")
+async def export_contract_redline(req: RedlineExportRequest, request: Request):
+    """导出带原生 Word 修订追踪 (<w:del>/<w:ins>) 与批注的 .docx 文件"""
+    _enforce_legal_request_guard(request)
+    edits = req.edits if req.edits is not None else analyze_contract_redlines(req.contract_text)
+    docx_bytes = build_redline_docx(req.title, req.contract_text, edits)
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": 'attachment; filename="contract_redline.docx"'},
     )
 
-    return {
-        "filename": req.filename,
-        "inferred_type": inferred,
-        "chain_position": chain_pos,
-        "parties": parties,
-        "amount_str": amount_str,
-        "dates": dates,
-        "three_attributes_rating": {"authenticity": auth, "legality": leg, "relevance": rel},
-        "formatted_evidence_text": formatted_text,
-        "suggested_action": "已完成凭证要素核验，建议点击下方按钮将结构化物证一键填入对话发起法庭质证或审查推演。",
-    }
+
+class LegalCalculateRequest(BaseModel):
+    calc_type: Literal["litigation_fee", "segmented_lpr", "delay_interest", "labor_compensation"]
+    amount: Optional[float] = Field(default=None, description="诉讼标的额或本金(元)")
+    principal: Optional[float] = Field(default=None, description="本金别名(元)")
+    summary_procedure: bool = Field(default=False, description="是否适用简易程序减半收取受理费")
+    start_date: Optional[str] = Field(default=None, description="计息起算日期 YYYY-MM-DD")
+    end_date: Optional[str] = Field(default=None, description="计息截止日期 YYYY-MM-DD")
+    multiplier: float = Field(default=1.0, description="LPR 倍数（默认 1.0，上限 4.0）")
+    monthly_salary: Optional[float] = Field(default=None, description="劳动者月平均工资(元)")
+    tenure_months: Optional[int] = Field(default=None, description="累计工作月数")
+    local_avg_salary: Optional[float] = Field(default=None, description="当地上年度职工月平均工资(元)")
+    unsigned_months: int = Field(default=0, description="未签订书面劳动合同累计月数")
+
+
+@router.post("/calculate")
+async def calculate_legal_metrics(req: LegalCalculateRequest, request: Request):
+    """确定性法庭司法定量计算接口（受理费/保全费/分段LPR/迟延履行利息/劳动赔偿金）"""
+    _enforce_legal_request_guard(request)
+    eff_amt = req.amount if req.amount is not None else req.principal
+    try:
+        if req.calc_type == "litigation_fee":
+            if eff_amt is None:
+                raise ValueError("litigation_fee 计算需要提供 amount 或 principal")
+            return calculate_litigation_fee(eff_amt, summary_procedure=req.summary_procedure).model_dump()
+        if req.calc_type == "segmented_lpr":
+            if eff_amt is None or not req.start_date or not req.end_date:
+                raise ValueError("segmented_lpr 计算需要提供 principal/amount、start_date 与 end_date")
+            return calculate_segmented_lpr_interest(
+                eff_amt, req.start_date, req.end_date, multiplier=req.multiplier
+            ).model_dump()
+        if req.calc_type == "delay_interest":
+            if eff_amt is None or not req.start_date or not req.end_date:
+                raise ValueError("delay_interest 计算需要提供 principal/amount、start_date 与 end_date")
+            return calculate_delay_execution_interest(eff_amt, req.start_date, req.end_date).model_dump()
+        if req.monthly_salary is None or req.tenure_months is None:
+            raise ValueError("labor_compensation 计算需要提供 monthly_salary 与 tenure_months")
+        return calculate_labor_compensation(
+            req.monthly_salary,
+            req.tenure_months,
+            local_avg_salary=req.local_avg_salary,
+            unsigned_months=req.unsigned_months,
+        ).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/playbooks")
+async def list_legal_playbooks(request: Request, enabled_only: bool = False):
+    """查看机构级合同审校 Playbook 规则列表"""
+    _enforce_legal_request_guard(request)
+    return {"rules": [r.model_dump() for r in playbook_registry.list_rules(enabled_only=enabled_only)]}
+
+
+@router.post("/playbooks")
+async def upsert_legal_playbook(rule: PlaybookRule, request: Request):
+    """新增机构级 Playbook 审校规则（经过经验防投毒硬门禁校验）"""
+    _enforce_legal_request_guard(request)
+    try:
+        saved = playbook_registry.add_rule(rule)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"rule": saved.model_dump()}
 
 

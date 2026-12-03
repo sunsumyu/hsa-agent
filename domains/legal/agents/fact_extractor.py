@@ -7,8 +7,10 @@ domains/legal/agents/fact_extractor.py
 
 from __future__ import annotations
 
+from datetime import datetime
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+from domains.legal.gates.lpr_table import normalize_date_str
 from domains.legal.state.case_state import CaseFact, EvidenceItem
 from domains.legal.agents.llm_client import ainvoke_legal_json
 
@@ -42,8 +44,137 @@ _FACT_SYSTEM_PROMPT = """你是一名严谨的中国民商事审判书记员与�
       "submission_status": "仅口头陈述提及（待提交）|已提交原件/核验|缺失/待补充"
     }
   ],
-  "missing_evidence": ["缺失或需补充提交的关键凭证清单（若已提交相应凭证原件文本，此处应为空数组）"]
+  "missing_evidence": ["缺失或需补充提交的关键凭证清单（若已提交相应凭证原件文本，此处应为空数组）"],
+  "metrics": {
+    "contract_date": "YYYY-MM-DD或null",
+    "due_date": "YYYY-MM-DD或null",
+    "filing_date": "YYYY-MM-DD或null",
+    "demand_dates": ["YYYY-MM-DD"],
+    "principal_cny": null,
+    "annual_interest_rate_pct": null,
+    "disguised_fee_rate_pct": null
+  }
 }"""
+
+_DATE_TOKEN_RE = re.compile(r"(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)")
+_DUE_PREFIX_RE = re.compile(
+    r"(?:到期日|还款日|应当给付[^，。；]{0,6}|离职日|解除日|知道转租[^，。；]{0,6})\s*[:：为是在于]?\s*(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)"
+)
+_DUE_SUFFIX_RE = re.compile(
+    r"(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)\s*(?:到期|届满|离职|解除|应当付款|应当归还)"
+)
+_TERM_RE = re.compile(r"(?:借期|借款期限|期限)\s*(\d+(?:\.\d+)?)\s*(年|个月)")
+_FILING_BEFORE_RE = re.compile(
+    r"(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)\s*(?:向法院|依法)?(?:起诉|提起诉讼|立案|申请仲裁)"
+)
+_FILING_AFTER_RE = re.compile(
+    r"(?:起诉日|立案日|申请仲裁日|起诉时间)\s*[:：为是在于]?\s*(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)"
+)
+_CONTRACT_DATE_RE = re.compile(
+    r"(?:(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?)\s*(?:签订|出具|立有|借款|入职|签署))|"
+    r"(?:(?:合同成立日|签订日|借款日|入职日)\s*[:：为是在于]?\s*(\d{4}[年\-\./]\d{1,2}(?:[月\-\./]\d{1,2}日?)?))"
+)
+_DEMAND_KWS = ("催告", "催款", "催讨", "对账", "自认", "律师函", "中断")
+_AMOUNT_RE = re.compile(r"(?:本金|借款|贷款|金额|货款|工程款|赔偿|欠款)?\s*(\d+(?:\.\d+)?)\s*(万(?:元)?|元)")
+_ANNUAL_RATE_RE = re.compile(r"年(?:利(?:率)?|息|化)\s*(?:为|按|约|达|[:：])?\s*(\d+(?:\.\d+)?)%")
+_MONTHLY_RATE_RE = re.compile(r"月(?:利(?:率)?|息)\s*(?:为|按|约|[:：])?\s*(\d+(?:\.\d+)?)%")
+_FEE_MONTHLY_RE = re.compile(r"(?:每月|月)(?:服务费|咨询费|管理费|手续费|居间费)\s*(?:为|按|约|[:：])?\s*(\d+(?:\.\d+)?)%")
+_FEE_ANNUAL_RE = re.compile(r"(?:年|年化)(?:服务费|咨询费|管理费|手续费|居间费)\s*(?:为|按|约|[:：])?\s*(\d+(?:\.\d+)?)%")
+
+
+def _add_term_to_date(base_date_str: str, value: float, unit: str) -> Optional[str]:
+    """根据起算日期与借期（年/月）推导到期日期。"""
+    try:
+        dt = datetime.strptime(base_date_str, "%Y-%m-%d")
+        months = int(round(value * 12)) if unit == "年" else int(round(value))
+        total_month = (dt.year * 12 + (dt.month - 1)) + months
+        new_year, new_month0 = divmod(total_month, 12)
+        new_day = min(dt.day, 28)
+        return f"{new_year:04d}-{new_month0 + 1:02d}-{new_day:02d}"
+    except ValueError:
+        return None
+
+
+def _extract_dates_metrics(text: str) -> Dict[str, Any]:
+    """提取合同成立日、到期日、起诉日与催告中断日期清单。"""
+    all_dates = [d for d in (normalize_date_str(m.group(1)) for m in _DATE_TOKEN_RE.finditer(text)) if d]
+
+    contract_date: Optional[str] = None
+    m_contract = _CONTRACT_DATE_RE.search(text)
+    if m_contract:
+        contract_date = normalize_date_str(m_contract.group(1) or m_contract.group(2))
+    elif all_dates:
+        contract_date = all_dates[0]
+
+    due_date: Optional[str] = None
+    m_due = _DUE_PREFIX_RE.search(text) or _DUE_SUFFIX_RE.search(text)
+    if m_due:
+        due_date = normalize_date_str(m_due.group(1))
+    else:
+        m_term = _TERM_RE.search(text)
+        if m_term and contract_date:
+            due_date = _add_term_to_date(contract_date, float(m_term.group(1)), m_term.group(2))
+
+    filing_date: Optional[str] = None
+    m_file = _FILING_BEFORE_RE.search(text) or _FILING_AFTER_RE.search(text)
+    if m_file:
+        filing_date = normalize_date_str(m_file.group(1))
+
+    demand_dates: List[str] = []
+    for clause in re.split(r"[，。；\n]+", text):
+        if not any(kw in clause for kw in _DEMAND_KWS):
+            continue
+        for m in _DATE_TOKEN_RE.finditer(clause):
+            norm = normalize_date_str(m.group(1))
+            if not norm:
+                continue
+            if due_date and norm <= due_date:
+                continue
+            if contract_date and norm == contract_date:
+                continue
+            if norm not in demand_dates:
+                demand_dates.append(norm)
+
+    return {
+        "contract_date": contract_date,
+        "due_date": due_date,
+        "filing_date": filing_date,
+        "demand_dates": demand_dates,
+    }
+
+
+def extract_case_metrics(text: str) -> Dict[str, Any]:
+    """确定性抽取案情中的关键日期、本金、约定利率与变相服务费率。"""
+    raw = text or ""
+    metrics = _extract_dates_metrics(raw)
+
+    principal_cny: Optional[float] = None
+    m_amt = _AMOUNT_RE.search(raw)
+    if m_amt:
+        val = float(m_amt.group(1))
+        principal_cny = round(val * 10000.0 if "万" in m_amt.group(2) else val, 2)
+
+    annual_rate: Optional[float] = None
+    m_ann = _ANNUAL_RATE_RE.search(raw)
+    if m_ann:
+        annual_rate = round(float(m_ann.group(1)), 4)
+    else:
+        m_mon = _MONTHLY_RATE_RE.search(raw)
+        if m_mon:
+            annual_rate = round(float(m_mon.group(1)) * 12.0, 4)
+
+    fee_rate = 0.0
+    m_fee_m = _FEE_MONTHLY_RE.search(raw)
+    m_fee_a = _FEE_ANNUAL_RE.search(raw)
+    if m_fee_a:
+        fee_rate = round(float(m_fee_a.group(1)), 4)
+    elif m_fee_m:
+        fee_rate = round(float(m_fee_m.group(1)) * 12.0, 4)
+
+    metrics["principal_cny"] = principal_cny
+    metrics["annual_interest_rate_pct"] = annual_rate
+    metrics["disguised_fee_rate_pct"] = fee_rate if fee_rate > 0 else None
+    return metrics
 
 
 def _is_negated(text: str, keyword: str) -> bool:
@@ -174,6 +305,10 @@ class FactExtractor:
             )
         ]
         return facts_list, evidence_list, missing_list
+
+    def extract_metrics(self, text: str) -> Dict[str, Any]:
+        """提取可供符号门禁直接计算的结构化日期与金额利率指标。"""
+        return extract_case_metrics(text)
 
     def extract(self, text: str) -> Tuple[List[CaseFact], List[EvidenceItem]]:
         facts, evidence, _ = self.extract_with_missing(text)

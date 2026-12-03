@@ -9,7 +9,11 @@ domains/legal/agents/execution_advisor.py
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
+from loguru import logger
+from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.agents.llm_client import ainvoke_legal_text
+from domains.legal.gates.legal_calculators import calculate_delay_execution_interest
+from domains.legal.registry.law_grounding import audit_and_append_citations
 
 
 _EXECUTION_SYSTEM_PROMPT = """你是一名中国顶尖律所民商事强制执行业务部主任、资深执行裁判专家。
@@ -169,13 +173,31 @@ class ExecutionAdvisor:
         )
 
     async def aadvise(self, prompt: str) -> Tuple[str, Dict[str, Any]]:
+        metrics = extract_case_metrics(prompt)
         text, usage = await ainvoke_legal_text(
             system_prompt=_EXECUTION_SYSTEM_PROMPT,
             user_prompt=prompt,
         )
-        if text and len(text.strip()) > 50:
-            return text, usage
-        return self.advise_fallback(prompt), usage
+        base_text = text if (text and len(text.strip()) > 50) else self.advise_fallback(prompt)
+        principal = metrics.get("principal_cny")
+        start_d = metrics.get("due_date") or metrics.get("contract_date")
+        end_d = metrics.get("filing_date")
+        if principal and start_d and end_d:
+            try:
+                delay_res = calculate_delay_execution_interest(float(principal), str(start_d), str(end_d))
+                if delay_res.days > 0:
+                    base_text += (
+                        "\n\n### 🧮 确定性迟延履行加倍利息测算\n"
+                        f"- 判决本金 `{delay_res.principal:,.2f}` 元，迟延 `{delay_res.days}` 天"
+                        f"（{delay_res.start_date} 至 {delay_res.end_date}），"
+                        f"加倍部分债务利息为 **`{delay_res.delay_interest:,.2f}` 元** *(依据：{delay_res.statute_basis})*。"
+                    )
+            except ValueError as exc:
+                logger.debug(f"[ExecutionAdvisor] 迟延履行利息日期解析跳过: {exc}")
+        audited, _ = audit_and_append_citations(
+            base_text, [], contract_date=metrics.get("contract_date")
+        )
+        return audited, usage
 
 
 execution_advisor = ExecutionAdvisor()

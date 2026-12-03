@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, Tuple
+from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.agents.llm_client import ainvoke_legal_text
+from domains.legal.registry.law_grounding import audit_and_append_citations
 
 
 _CONTRACT_DRAFT_SYSTEM_PROMPT = """你是一名中国顶尖律所资深民商事非诉合同专家。请根据用户的交易意图或起草需求，起草一份结构严密、条款完备、法律合规、切实保障当事人权益的规范合同或法律文书。
@@ -235,11 +237,14 @@ class ContractDrafter:
 联系方式: ________________________"""
 
     async def adraft(self, prompt: str) -> Tuple[str, Dict[str, Any]]:
+        metrics = extract_case_metrics(prompt)
         user_prompt = f"请起草以下合同或法律文书：\n\n```text\n{prompt}\n```"
-        text, usage = await ainvoke_legal_text(_CONTRACT_DRAFT_SYSTEM_PROMPT, user_prompt, timeout=6.0)
-        if not text:
-            return self.draft_fallback(prompt), usage
-        return text, usage
+        text, usage = await ainvoke_legal_text(_CONTRACT_DRAFT_SYSTEM_PROMPT, user_prompt)
+        base_text = text if text else self.draft_fallback(prompt)
+        audited, _ = audit_and_append_citations(
+            base_text, [], contract_date=metrics.get("contract_date")
+        )
+        return audited, usage
 
 
 contract_drafter = ContractDrafter()

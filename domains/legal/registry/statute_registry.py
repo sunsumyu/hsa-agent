@@ -8,6 +8,9 @@ class GoverningLaw(BaseModel):
     name: str
     article: str
     title: str
+    effective_date: str = "2021-01-01"
+    status: str = "现行有效"
+    hierarchy: str = "法律"
 
 class EssentialElement(BaseModel):
     element_id: str

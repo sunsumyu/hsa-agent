@@ -50,7 +50,7 @@ class PrecedentRegistry:
     def match_precedents(self, cause: str, text: str, top_k: int = 2) -> List[PrecedentCase]:
         candidates = self.get_precedents_by_cause(cause)
         if not candidates:
-            return self._cases[:top_k]
+            return []
         
         # 简单关键词匹配计分
         scored: List[tuple[int, PrecedentCase]] = []

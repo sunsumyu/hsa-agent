@@ -49,6 +49,7 @@ _CAUSE_RULES = (
     ("买卖合同纠纷", ("买卖", "货款", "交货", "收货", "产品", "货物", "采购", "标的物")),
     ("房屋租赁合同纠纷", ("租赁", "租房", "商铺", "退租", "押金", "转租", "房东", "租客", "免租期", "租金")),
     ("机动车交通事故责任纠纷", ("交通事故", "撞车", "交强险", "三者险", "商业险", "事故责任认定", "全责", "次责", "同等责任", "主责", "伤残等级")),
+    ("民间借贷纠纷", ("借条", "借据", "欠条", "借款", "借贷", "出借", "利息", "还钱", "欠钱", "欠款", "LPR", "转账")),
 )
 
 _ROLE_RULES = (
@@ -118,11 +119,14 @@ def _format_planner_section(node_output: Dict[str, Any]) -> str:
 def _format_dialectic_section(node_output: Dict[str, Any]) -> str:
     turns = node_output.get("dialectic_history", [])
     text = "### ⚔️ 三、法庭红蓝攻防对抗推演\n"
-    for turn in turns[-1:]:
+    for turn in turns:
+        focus_id = _get_field(turn, "target_focus_id", "")
         p_arg = _get_field(turn, "plaintiff_stance", "")
         d_arg = _get_field(turn, "defendant_defense", "")
         c_strat = _get_field(turn, "counter_strategy", "")
+        prefix = f"**[{focus_id}]** " if focus_id else ""
         text += (
+            f"{prefix}\n"
             f"- 🔴 **原告攻击要件 (Plaintiff)**: {p_arg}\n"
             f"- 🔵 **被告抗辩防御 (Defendant)**: {d_arg}\n"
             f"- 🛡️ **诉讼突围策略 (Advise)**: {c_strat}\n\n"
@@ -170,28 +174,14 @@ def _format_hitl_card(snapshot_values: Dict[str, Any]) -> str:
 
 def _build_initial_legal_state(session_id: str, cause: str, role: str, message: str) -> LegalCaseState:
     return LegalCaseState(
-        thread_id=session_id,
-        messages=[],
+        thread_id=session_id, messages=[], current_step="INIT", error_log=None, retry_count=0,
+        is_awaiting_human=False, case_facts=[], evidence_items=[], dispute_foci=[],
+        active_focus_id=None, dialectic_history=[], final_disposition=None, missing_evidence=[],
         metadata={"cause": cause, "user_question": message, "user_role": role},
-        current_step="INIT",
-        error_log=None,
-        retry_count=0,
-        is_awaiting_human=False,
-        case_facts=[],
-        evidence_items=[],
-        dispute_foci=[],
-        active_focus_id=None,
-        dialectic_history=[],
-        final_disposition=None,
-        missing_evidence=[],
     )
 
 
-def _render_dialectic_node(
-    node_name: str,
-    node_output: Dict[str, Any],
-    cause: str,
-) -> Optional[Tuple[str, str]]:
+def _render_dialectic_node(node_name: str, node_output: Dict[str, Any], cause: str) -> Optional[Tuple[str, str]]:
     if node_name == "ALIGNER":
         return "📋 客观事实提取与证据核验完成...", _format_aligner_section(node_output, cause)
     if node_name == "PLANNER":
@@ -201,24 +191,17 @@ def _render_dialectic_node(
     if node_name == "GATE":
         return "🛡️ 神经符号门禁刚性审查完毕...", _format_gate_section(node_output)
     if node_name == "REPORTER":
-        disposition = node_output.get("final_disposition", "")
-        return "⚖️ 法官终审心证评判与诉讼策略生成完毕", f"{disposition}\n\n"
+        return "⚖️ 法官终审心证评判与诉讼策略生成完毕", f"{node_output.get('final_disposition', '')}\n\n"
     return None
 
 
 def _format_legal_packet(event_type: SSEEventType, data: Any, is_sse: bool, legacy: str) -> str:
     """Format a legal stream packet as typed W3C SSE or legacy bracket notation."""
-    if is_sse:
-        return SSEEvent(event=event_type, data=data).to_sse_packet()
-    return legacy
+    return SSEEvent(event=event_type, data=data).to_sse_packet() if is_sse else legacy
 
 
 def _record_legal_session_turn(
-    session_id: str,
-    message: str,
-    ai_reply: str,
-    background_tasks: Optional[Any] = None,
-    user_id: Optional[str] = None,
+    session_id: str, message: str, ai_reply: str, background_tasks: Optional[Any] = None, user_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     try:
         meta = session_store.record_turn(session_id, message, ai_reply, domain="legal", user_id=user_id)
@@ -232,28 +215,29 @@ def _record_legal_session_turn(
         return None
 
 
-def _build_legal_title_and_done_packets(
-    session_id: str,
-    meta: Optional[Dict[str, Any]],
-    is_sse: bool,
-) -> List[str]:
+def _build_legal_title_and_done_packets(session_id: str, meta: Optional[Dict[str, Any]], is_sse: bool) -> List[str]:
     """Build trailing session_title and done SSE frames when streaming in typed SSE mode."""
     if not is_sse:
         return []
     packets: List[str] = []
     if meta and meta.get("title"):
-        packets.append(
-            SSEEvent(
-                event=SSEEventType.SESSION_TITLE,
-                data={
-                    "session_id": session_id,
-                    "title": meta["title"],
-                    "title_source": meta.get("title_source", "fallback"),
-                },
-            ).to_sse_packet()
-        )
+        packets.append(SSEEvent(
+            event=SSEEventType.SESSION_TITLE,
+            data={"session_id": session_id, "title": meta["title"], "title_source": meta.get("title_source", "fallback")},
+        ).to_sse_packet())
     packets.append(SSEEvent(event=SSEEventType.DONE, data="[DONE]").to_sse_packet())
     return packets
+
+
+def _build_degraded_notice(usage: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(usage, dict) or not usage.get("degraded"):
+        return ""
+    reason = usage.get("degrade_reason", "fallback")
+    return (
+        "\n\n> [!NOTE]\n"
+        f"> **推理引擎提示**：当前模型算力池暂不可用或超时（`{reason}`），"
+        "本次报告已自动降级为确定性法律规则引擎生成。"
+    )
 
 
 async def _stream_direct_legal_mode(
@@ -266,23 +250,22 @@ async def _stream_direct_legal_mode(
 ) -> AsyncGenerator[str, None]:
     status_text, role_tag, runner_obj, method_name = _DIRECT_MODE_SPECS[mode]
     yield _format_legal_packet(
-        SSEEventType.STATUS,
-        {"message": status_text},
-        is_sse,
-        f"[[[STATUS: {status_text}]]]\n\n",
+        SSEEventType.STATUS, {"message": status_text}, is_sse, f"[[[STATUS: {status_text}]]]\n\n"
     )
     text, usage = await getattr(runner_obj, method_name)(message)
-    yield _format_legal_packet(SSEEventType.MESSAGE, text, is_sse, text)
+    degraded_note = _build_degraded_notice(usage)
+    full_text = f"{text}{degraded_note}" if degraded_note else text
+    yield _format_legal_packet(SSEEventType.MESSAGE, full_text, is_sse, full_text)
     prompt_tok = int(usage.get("prompt", 0))
     comp_tok = int(usage.get("completion", 0))
     yield _format_legal_packet(
         SSEEventType.RESOURCE,
-        {"role": role_tag, "cost": 0.0, "prompt": prompt_tok, "completion": comp_tok},
+        {"role": role_tag, "cost": 0.0, "prompt": prompt_tok, "completion": comp_tok, "degraded": bool(usage.get("degraded"))},
         is_sse,
         f"\n\n[[[RESOURCE: {{'role': '{role_tag}', 'cost': 0.0, 'prompt': {prompt_tok}, 'completion': {comp_tok}}}]]]\n\n",
     )
-    history_manager.save_turn(session_id, message, text)
-    meta = _record_legal_session_turn(session_id, message, text, background_tasks=background_tasks, user_id=user_id)
+    history_manager.save_turn(session_id, message, full_text)
+    meta = _record_legal_session_turn(session_id, message, full_text, background_tasks=background_tasks, user_id=user_id)
     for pkt in _build_legal_title_and_done_packets(session_id, meta, is_sse):
         yield pkt
 
@@ -301,6 +284,10 @@ def _finalize_dialectic_packets(
     """Assemble HITL card, resource telemetry, persistence, and trailing SSE frames."""
     packets: List[str] = []
     full_reply = ai_response_content
+    degraded_note = _build_degraded_notice(token_usage)
+    if degraded_note and "推理引擎提示" not in full_reply:
+        full_reply += degraded_note
+        packets.append(_format_legal_packet(SSEEventType.MESSAGE, degraded_note, is_sse, degraded_note))
     if hitl_values is not None:
         hitl_card = _format_hitl_card(hitl_values)
         hitl_status = "⏸️ 等待人工补充缺失证据（或回复“跳过”继续）..."
@@ -315,7 +302,7 @@ def _finalize_dialectic_packets(
     packets.append(
         _format_legal_packet(
             SSEEventType.RESOURCE,
-            {"role": "JUDGE", "cost": 0.0, "prompt": prompt_tok, "completion": comp_tok},
+            {"role": "JUDGE", "cost": 0.0, "prompt": prompt_tok, "completion": comp_tok, "degraded": bool(token_usage.get("degraded"))},
             is_sse,
             f"[[[RESOURCE: {{'role': 'JUDGE', 'cost': 0.0, 'prompt': {prompt_tok}, 'completion': {comp_tok}}}]]]\n\n",
         )
@@ -335,6 +322,12 @@ class LegalStreamCoordinator:
         self._checkpointer = checkpointer if checkpointer is not None else MemorySaver()
         self._graph = build_legal_graph(checkpointer=self._checkpointer, enable_hitl=True)
 
+    def bind_checkpointer(self, checkpointer: Any) -> None:
+        """在应用生命周期启动时绑定持久化 Checkpointer 并重建编排图。"""
+        if checkpointer is not None:
+            self._checkpointer = checkpointer
+            self._graph = build_legal_graph(checkpointer=checkpointer, enable_hitl=True)
+
     def _detect_mode(self, message: str) -> str:
         for mode, markers in _MODE_RULES:
             if any(m in message for m in markers):
@@ -345,7 +338,7 @@ class LegalStreamCoordinator:
         for cause, keywords in _CAUSE_RULES:
             if any(kw in message for kw in keywords):
                 return cause
-        return "民间借贷纠纷"
+        return "民商事综合纠纷"
 
     def _detect_role(self, message: str) -> str:
         for role, markers in _ROLE_RULES:
@@ -433,43 +426,49 @@ class LegalStreamCoordinator:
         background_tasks: Optional[Any] = None,
         is_sse: bool = False,
         user_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
+        from domains.legal.security.case_isolation import (
+            LegalEthicalWallError,
+            build_scoped_thread_id,
+            verify_case_access,
+        )
+
+        try:
+            verify_case_access(session_id, tenant_id=tenant_id, user_id=user_id)
+        except LegalEthicalWallError as exc:
+            err_msg = f"🔒 {exc}"
+            yield _format_legal_packet(SSEEventType.MESSAGE, err_msg, is_sse, err_msg)
+            if is_sse:
+                yield SSEEvent(event=SSEEventType.DONE, data="[DONE]").to_sse_packet()
+            return
+
         with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=120) as acquired:
             if acquired is False:
                 logger.warning(f"⚠️ [法律会话并发拦截] 会话 {session_id} 正在执行推演，拒绝并发请求。")
+                msg_wait = "⚠️ 当前会话已有法律推演正在进行中，请等待上一轮完成后再发起新问题。"
                 yield _format_legal_packet(
                     SSEEventType.STATUS,
                     {"message": "正在处理上一轮法律辩法推演，请勿重复提交...", "in_flight": True},
                     is_sse,
                     "[[[STATUS: 正在处理上一轮法律辩法推演，请勿重复提交...]]]\n\n",
                 )
-                yield _format_legal_packet(
-                    SSEEventType.MESSAGE,
-                    "⚠️ 当前会话已有法律推演正在进行中，请等待上一轮完成后再发起新问题。",
-                    is_sse,
-                    "⚠️ 当前会话已有法律推演正在进行中，请等待上一轮完成后再发起新问题。",
-                )
+                yield _format_legal_packet(SSEEventType.MESSAGE, msg_wait, is_sse, msg_wait)
                 if is_sse:
                     yield SSEEvent(event=SSEEventType.DONE, data="[DONE]").to_sse_packet()
                 return
 
-            config = {"configurable": {"thread_id": session_id}}
+            scoped_tid = build_scoped_thread_id(session_id, tenant_id=tenant_id, user_id=user_id)
+            config = {"configurable": {"thread_id": scoped_tid}}
             snapshot = await self._graph.aget_state(config)
             is_resuming = bool(snapshot and snapshot.next)
-
-            cause = self._detect_cause(message)
-            role = self._detect_role(message)
+            cause, role = self._detect_cause(message), self._detect_role(message)
             if is_resuming and snapshot.values:
                 prev_meta = snapshot.values.get("metadata") or {}
-                cause = prev_meta.get("cause", cause)
-                role = prev_meta.get("user_role", role)
+                cause, role = prev_meta.get("cause", cause), prev_meta.get("user_role", role)
 
-            yield _format_legal_packet(
-                SSEEventType.ENGINE, "Argus-Legal-Agent", is_sse, "[[[ENGINE:Argus-Legal-Agent]]]"
-            )
-            yield _format_legal_packet(
-                SSEEventType.VERSION, "Argus-Legal-v2.0", is_sse, "[[[VERSION:Argus-Legal-v2.0]]]\n\n"
-            )
+            yield _format_legal_packet(SSEEventType.ENGINE, "Argus-Legal-Agent", is_sse, "[[[ENGINE:Argus-Legal-Agent]]]")
+            yield _format_legal_packet(SSEEventType.VERSION, "Argus-Legal-v2.0", is_sse, "[[[VERSION:Argus-Legal-v2.0]]]\n\n")
 
             mode = self._detect_mode(message)
             if mode != "dialectic":
@@ -480,15 +479,8 @@ class LegalStreamCoordinator:
                 return
 
             async for pkt in self._stream_dialectic_graph(
-                session_id=session_id,
-                message=message,
-                cause=cause,
-                role=role,
-                is_resuming=is_resuming,
-                config=config,
-                background_tasks=background_tasks,
-                is_sse=is_sse,
-                user_id=user_id,
+                session_id=session_id, message=message, cause=cause, role=role, is_resuming=is_resuming,
+                config=config, background_tasks=background_tasks, is_sse=is_sse, user_id=user_id,
             ):
                 yield pkt
 

@@ -1,4 +1,8 @@
 from typing import List, Optional, Literal, Dict, Any
+try:
+    from typing import NotRequired
+except ImportError:
+    from typing_extensions import NotRequired
 from pydantic import BaseModel, Field
 from cores.state.base import BaseCognitiveState
 
@@ -51,4 +55,6 @@ class LegalCaseState(BaseCognitiveState):
     active_focus_id: Optional[str]
     dialectic_history: List[DialecticTurn]
     final_disposition: Optional[str]
-    missing_evidence: List[str]
+    missing_evidence: NotRequired[List[str]]
+    citation_ledger: NotRequired[List[Dict[str, Any]]]
+    structured_metrics: NotRequired[Dict[str, Any]]
