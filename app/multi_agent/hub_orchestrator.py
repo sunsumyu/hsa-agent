@@ -1,9 +1,19 @@
 from __future__ import annotations
+
 import json
 from typing import Any, Dict, List, Optional, Tuple
+
 from langchain_core.messages import AIMessage
+
 from app.core.rag.citation_ledger import merge_citation_ledgers
 from app.core.sql_evidence_resolver import resolve_user_query
+from app.core.tool_engine.transaction_guard import (
+    CompensationScope,
+    DegradedStepRecord,
+    ToolEffectLevel,
+    ToolErrorPolicy,
+    ToolExecutionSpec,
+)
 from app.multi_agent.contracts import (
     GraphClueArtifact,
     OrchestrationPlan,
@@ -17,6 +27,13 @@ from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
 from app.multi_agent.sql_auditor_agent import SQLAuditorSubagent
 from app.multi_agent.tier_classifier import classify_execution_plan
 from app.reporting.report_renderer import report_renderer
+
+_GRAPH_SPEC = ToolExecutionSpec(
+    tool_name="graph_detective",
+    effect_level=ToolEffectLevel.EPHEMERAL_STATE,
+    error_policy=ToolErrorPolicy.DEGRADE_WITH_DISCLOSURE,
+    disclosure_label="图谱关联联查降级，本次核查结论仅基于主数仓明细",
+)
 
 
 def _merge_sql_artifacts(artifacts: List[SQLAuditArtifact]) -> Dict[str, Any]:
@@ -43,6 +60,7 @@ def _build_hub_summary_and_methodology(
     verdict: Optional[ReviewVerdictArtifact],
     plan: OrchestrationPlan,
     revision_notes: Optional[List[str]] = None,
+    degraded_steps: Optional[List[DegradedStepRecord]] = None,
 ) -> Tuple[str, str]:
     total_amt = sum(a.total_amount for a in sql_artifacts)
     total_cnt = sum(a.row_count for a in sql_artifacts)
@@ -51,12 +69,17 @@ def _build_hub_summary_and_methodology(
     if revision_notes:
         rev_lines = "\n".join(f"- {note}" for note in revision_notes)
         revision_block = f"\n\n### 复核打回重算记录\n{rev_lines}"
+    degradation_block = ""
+    if degraded_steps:
+        deg_lines = "\n".join(f"- {step.disclosure}（原因：{step.reason}）" for step in degraded_steps)
+        degradation_block = f"\n\n### 降级与风险披露\n{deg_lines}"
     review_block = f"\n\n### 临床与法规独立复核意见\n{verdict.adjusted_summary}" if verdict else ""
     summary_md = (
         f"## 异构多专家联合核查结果\n"
         f"本次协同取证共覆盖 {len(sql_artifacts)} 个专项维度，合计锁定记录 {total_cnt} 笔，涉案金额 ¥{total_amt:,.2f}：\n"
         + "\n".join(dim_lines)
         + revision_block
+        + degradation_block
         + review_block
     )
     methodology = f"L2 多专家协同（{plan.reason}）"
@@ -83,6 +106,7 @@ def _cleanup_sideload_temp_table(temp_table: Optional[str]) -> None:
     if not temp_table:
         return
     from app.skills.federated.federated_sideload_buffer import federated_sideload_buffer
+
     federated_sideload_buffer.drop_temp_table(temp_table)
 
 
@@ -130,6 +154,35 @@ class MultiAgentHubOrchestrator:
         self._graph = graph_agent or GraphDetectiveSubagent()
         self._sql = sql_agent or SQLAuditorSubagent()
         self._policy = policy_agent or PolicyReviewerSubagent()
+
+    async def _run_graph_guarded(
+        self,
+        scope: CompensationScope,
+        user_q: str,
+        config: Any,
+        trace: List[str],
+    ) -> GraphClueArtifact:
+        fallback = GraphClueArtifact(
+            succeeded=False,
+            degraded_to_relational=True,
+            summary="图谱关联查询异常，已降级为主数仓核算",
+        )
+        clue = await scope.execute_guarded(
+            _GRAPH_SPEC,
+            lambda: self._graph.investigate(user_q, config=config),
+            compensate_fn=lambda c: _cleanup_sideload_temp_table(c.temp_table)
+            if c and c.succeeded and c.temp_table
+            else None,
+            fallback_value=fallback,
+        )
+        if not clue.succeeded and not any(d.tool_name == _GRAPH_SPEC.tool_name for d in scope.degraded_steps):
+            scope.record_degradation(
+                _GRAPH_SPEC.tool_name,
+                clue.summary or "图谱查询未命中或降级",
+                disclosure=_GRAPH_SPEC.disclosure_label,
+            )
+        trace.append(f"GRAPH_DETECTIVE:succeeded={clue.succeeded},temp={clue.temp_table}")
+        return clue
 
     async def _run_review_and_revision_loop(
         self,
@@ -191,14 +244,14 @@ class MultiAgentHubOrchestrator:
         plan = OrchestrationPlan.model_validate(raw_plan) if raw_plan else classify_execution_plan(user_q, metadata)
         trace: List[str] = [f"L2_HUB_INIT:{plan.reason}"]
 
-        graph_clue = None
-        if plan.requires_graph:
-            graph_clue = await self._graph.investigate(user_q, config=config)
-            trace.append(f"GRAPH_DETECTIVE:succeeded={graph_clue.succeeded},temp={graph_clue.temp_table}")
-
-        verdict = None
-        revision_notes: List[str] = []
-        try:
+        async with CompensationScope(session_id=session_id) as scope:
+            graph_clue = (
+                await self._run_graph_guarded(scope, user_q, config, trace)
+                if plan.requires_graph
+                else None
+            )
+            verdict = None
+            revision_notes: List[str] = []
             sql_artifacts = await self._sql.run_parallel(
                 plan.subtasks,
                 session_id=session_id,
@@ -216,13 +269,14 @@ class MultiAgentHubOrchestrator:
                     graph_clue=graph_clue,
                     trace=trace,
                 )
-        finally:
-            if graph_clue and graph_clue.succeeded:
-                _cleanup_sideload_temp_table(graph_clue.temp_table)
 
         merged = _merge_sql_artifacts(sql_artifacts)
         summary_md, methodology = _build_hub_summary_and_methodology(
-            sql_artifacts, verdict, plan, revision_notes=revision_notes
+            sql_artifacts,
+            verdict,
+            plan,
+            revision_notes=revision_notes,
+            degraded_steps=scope.degraded_steps,
         )
 
         patch: Dict[str, Any] = {
@@ -234,6 +288,8 @@ class MultiAgentHubOrchestrator:
             "messages": [AIMessage(content=summary_md)],
             "execution_trace": trace,
         }
+        if scope.degraded_steps:
+            patch["degraded_steps"] = [step.model_dump() for step in scope.degraded_steps]
         hub_citations = _collect_hub_citations(sql_artifacts, verdict)
         if hub_citations:
             patch["retrieved_citations"] = hub_citations

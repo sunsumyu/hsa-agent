@@ -306,24 +306,16 @@ def organize_heuristically(turns: Sequence[TurnItem], default_domain: str = "aud
 
 
 def _parse_llm_json(raw_text: str) -> Optional[Dict[str, Any]]:
-    """Extract and repair JSON dictionary from LLM output safely."""
-    cleaned = _THOUGHT_TAG_RE.sub("", raw_text or "").strip()
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    snippet = cleaned[start : end + 1]
-    try:
-        parsed = json.loads(snippet)
-        return parsed if isinstance(parsed, dict) else None
-    except ValueError:
-        try:
-            import json_repair
+    """Extract and repair JSON dictionary from LLM output safely via StructuredOutputGuard."""
+    from app.core.protocol.structured_output_guard import extract_json_snippet, parse_json_resilient
 
-            repaired = json_repair.loads(snippet)
-            return repaired if isinstance(repaired, dict) else None
-        except Exception as exc:
-            logger.debug(f"[ConversationOrganizer] JSON repair failed: {exc}")
-            return None
+    snippet = extract_json_snippet(raw_text or "")
+    if not snippet:
+        return None
+    parsed, _, err = parse_json_resilient(snippet, allow_json_repair=True)
+    if parsed is None and err:
+        logger.debug(f"[ConversationOrganizer] JSON parse/repair failed: {err}")
+    return parsed
 
 
 def _build_turn_digest(turns: Sequence[TurnItem]) -> str:
