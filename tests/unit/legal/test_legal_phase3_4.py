@@ -16,7 +16,6 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import fitz
 import pytest
 from starlette.testclient import TestClient
 
@@ -31,6 +30,8 @@ from domains.legal.security.pii_guard import legal_pii_guard
 
 
 def _make_sample_pdf_bytes() -> bytes:
+    import fitz
+
     doc = fitz.open()
     p1 = doc.new_page()
     p1.insert_htmlbox(
@@ -52,6 +53,7 @@ def _make_sample_pdf_bytes() -> bytes:
 
 
 def test_parse_file_endpoint_real_pdf_and_dynamic_entities():
+    pytest.importorskip("fitz")
     pdf_bytes = _make_sample_pdf_bytes()
     with TestClient(app) as client:
         resp = client.post(
