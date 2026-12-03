@@ -4,6 +4,13 @@ domains/legal/documents/__init__.py
 法律文档解析与 Word Redline 修订导出深模块。
 """
 
+from domains.legal.documents.cross_doc_auditor import (
+    CrossDocAuditResult,
+    CrossDocConflict,
+    CrossDocInput,
+    ElementCoverageItem,
+    audit_cross_documents,
+)
 from domains.legal.documents.document_parser import (
     IMAGE_DOC_EXTENSIONS,
     SUPPORTED_DOC_EXTENSIONS,
@@ -29,10 +36,15 @@ from domains.legal.documents.redline_exporter import (
 
 __all__ = [
     "ContractClause",
+    "CrossDocAuditResult",
+    "CrossDocConflict",
+    "CrossDocInput",
+    "ElementCoverageItem",
     "IMAGE_DOC_EXTENSIONS",
     "OCRResult",
     "ParsedLegalDocument",
     "SUPPORTED_DOC_EXTENSIONS",
+    "audit_cross_documents",
     "classify_legal_document",
     "extract_document_with_metadata",
     "extract_legal_entities",
