@@ -9,7 +9,7 @@ app/routes/chat.py
 - 反馈收集全权委托至 ObservabilityService 深模块
 """
 
-from typing import Optional
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
@@ -28,6 +28,31 @@ class FeedbackDTO(BaseModel):
     score: float = Field(..., ge=0.0, le=1.0, description="评分：1.0 满意/通过，0.0 纠错/差评")
     category: Optional[str] = Field(None, description="错误分类，如 SQL_ERROR, WRONG_AMOUNT, HALLUCINATION")
     comment: Optional[str] = Field(None, description="人工批注或校准答案")
+
+
+def _attach_sse_replay(
+    request: Request,
+    stream_gen: Any,
+    session_id: str,
+    resp_headers: Dict[str, str],
+) -> Any:
+    from app.api.stream_replay_buffer import stream_replay_buffer
+
+    req_user_id = request.headers.get("X-User-Id")
+    req_tenant_id = request.headers.get("X-Tenant-Id")
+    handle = stream_replay_buffer.start_stream(
+        stream_gen,
+        session_id=session_id,
+        tenant_id=req_tenant_id,
+        user_id=req_user_id,
+        domain="audit",
+    )
+    resp_headers["X-Stream-Id"] = handle.stream_id
+    return stream_replay_buffer.subscribe(
+        handle.stream_id,
+        tenant_id=req_tenant_id,
+        user_id=req_user_id,
+    )
 
 
 @router.post("/agent/chat")
@@ -57,17 +82,21 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
         stream_format=stream_format,
     )
 
+    resp_headers = {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
+        "X-Stream-Protocol": "typed-sse-v2" if is_sse else "legacy-inband-v1",
+    }
+    if is_sse:
+        stream_gen = _attach_sse_replay(request, stream_gen, session_id, resp_headers)
+
     media_type = "text/event-stream" if is_sse else "text/plain"
 
     return StreamingResponse(
         stream_gen,
         media_type=media_type,
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "X-Stream-Protocol": "typed-sse-v2" if is_sse else "legacy-inband-v1",
-        },
+        headers=resp_headers,
     )
 
 
