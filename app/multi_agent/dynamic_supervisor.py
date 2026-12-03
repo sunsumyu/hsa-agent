@@ -7,13 +7,21 @@ and invokes a lightweight CoT-First LLM supervisor only on composite/nuanced aud
 
 from __future__ import annotations
 
-import json
-import re
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from loguru import logger
+from pydantic import BaseModel, Field
 
+from app.core.protocol.structured_output_guard import (
+    StructuredOutputGuard,
+    StructuredOutputPolicy,
+    extract_json_snippet,
+    has_english_draft_leakage,
+    parse_json_resilient,
+    structured_output_guard,
+)
 from app.multi_agent.contracts import ExecutionTier, OrchestrationPlan, SubTaskSpec
 from app.multi_agent.tier_classifier import classify_execution_plan
 
@@ -46,31 +54,17 @@ _EXCLUSION_OR_NUANCE_KEYWORDS = (
     "关联人",
 )
 _COMPOUND_SIGNALS = ("同时", "并且", "顺便", "以及", "分别", "合并排查", "连带", "还要", "再查")
-_ENGLISH_LEAK_PREFIXES = (
-    "let me analyze",
-    "i need to",
-    "planning:",
-    "first, let's",
-    "step 1:",
-    "here is the",
-    "to analyze this",
-)
 _MAX_SUBTASKS = 4
 
 
-def has_english_draft_leakage(text: str) -> bool:
-    """Detect English meta-planning leakage or missing Chinese content in model output."""
-    cleaned = (text or "").strip()
-    if not cleaned:
-        return True
-    lowered = cleaned.lower()
-    if any(lowered.startswith(prefix) or f"\n{prefix}" in lowered for prefix in _ENGLISH_LEAK_PREFIXES):
-        return True
-    if len(cleaned) > 40:
-        cjk_count = len(re.findall(r"[\u4e00-\u9fff]", cleaned))
-        if cjk_count < 4:
-            return True
-    return False
+class _SupervisorPlanPayload(BaseModel):
+    """Internal Pydantic validation schema for LLM supervisor <plan> JSON."""
+
+    tier: ExecutionTier
+    requires_graph: bool = False
+    requires_policy_review: bool = False
+    reason: str = "动态调度分类"
+    subtasks: List[SubTaskSpec] = Field(default_factory=list)
 
 
 def needs_dynamic_dispatch(
@@ -107,48 +101,80 @@ def _normalize_subtasks(raw_subtasks: Any, tier: ExecutionTier, fallback_query: 
     return items
 
 
+def _normalize_supervisor_dict(data: Dict[str, Any], fallback_query: str) -> Dict[str, Any]:
+    tier_raw = str(data.get("tier") or "").strip()
+    is_l2 = tier_raw == ExecutionTier.L2_MULTI_AGENT.value
+    tier_enum = ExecutionTier(tier_raw) if tier_raw in (ExecutionTier.L1_SOLO_SQL.value, ExecutionTier.L2_MULTI_AGENT.value) else None
+    subtasks = _normalize_subtasks(data.get("subtasks"), tier_enum or ExecutionTier.L1_SOLO_SQL, fallback_query)
+    return {
+        "tier": tier_raw,
+        "requires_graph": bool(data.get("requires_graph", False)) and is_l2,
+        "requires_policy_review": bool(data.get("requires_policy_review", False)) and is_l2,
+        "reason": str(data.get("reason") or "动态调度分类").strip()[:120] or "动态调度分类",
+        "subtasks": [st.model_dump() for st in subtasks],
+    }
+
+
+def _to_orchestration_plan(payload: _SupervisorPlanPayload) -> OrchestrationPlan:
+    return OrchestrationPlan(
+        tier=payload.tier,
+        requires_graph=payload.requires_graph and payload.tier == ExecutionTier.L2_MULTI_AGENT,
+        requires_policy_review=payload.requires_policy_review and payload.tier == ExecutionTier.L2_MULTI_AGENT,
+        subtasks=payload.subtasks,
+        reason=payload.reason,
+        planner_source="llm_supervisor",
+    )
+
+
 def _parse_supervisor_plan(raw_text: str, fallback_query: str) -> Optional[OrchestrationPlan]:
     """Extract and validate CoT-First <plan> JSON from supervisor output."""
     if has_english_draft_leakage(raw_text):
         return None
-    match = re.search(r"<plan>\s*(.*?)\s*</plan>", raw_text, re.DOTALL | re.IGNORECASE)
-    if not match:
+    snippet = extract_json_snippet(raw_text, tag_name="plan")
+    if not snippet:
         return None
-    payload_str = re.sub(r"^```(?:json)?\s*|\s*```$", "", match.group(1).strip(), flags=re.IGNORECASE)
+    data, _, _ = parse_json_resilient(snippet, allow_json_repair=True)
+    if data is None:
+        return None
     try:
-        data = json.loads(payload_str)
-    except Exception:
+        payload = _SupervisorPlanPayload.model_validate(_normalize_supervisor_dict(data, fallback_query))
+        return _to_orchestration_plan(payload)
+    except Exception as exc:
+        logger.debug(f"[DynamicSupervisor] <plan> payload validation failed: {exc}")
         return None
-    if not isinstance(data, dict):
-        return None
-    tier_raw = str(data.get("tier") or "").strip()
-    if tier_raw not in (ExecutionTier.L1_SOLO_SQL.value, ExecutionTier.L2_MULTI_AGENT.value):
-        return None
-    tier = ExecutionTier(tier_raw)
-    subtasks = _normalize_subtasks(data.get("subtasks"), tier, fallback_query)
-    return OrchestrationPlan(
-        tier=tier,
-        requires_graph=bool(data.get("requires_graph", False)) and tier == ExecutionTier.L2_MULTI_AGENT,
-        requires_policy_review=bool(data.get("requires_policy_review", False)) and tier == ExecutionTier.L2_MULTI_AGENT,
-        subtasks=subtasks,
-        reason=str(data.get("reason") or "动态调度分类").strip()[:120],
-        planner_source="llm_supervisor",
-    )
+
+
+def _resolve_default_repair_retries() -> int:
+    raw = os.getenv("SUPERVISOR_MAX_REPAIR_RETRIES", "1").strip()
+    try:
+        return max(0, min(2, int(raw)))
+    except ValueError:
+        return 1
 
 
 class DynamicSupervisor:
     """Bounded LLM supervisor refining L1->L2 dispatch for compound audit intents."""
 
-    def __init__(self, llm_caller: Optional[Callable[..., Any]] = None):
+    def __init__(
+        self,
+        llm_caller: Optional[Callable[..., Any]] = None,
+        max_repair_retries: Optional[int] = None,
+        guard: Optional[StructuredOutputGuard] = None,
+    ):
         self._llm_caller = llm_caller
+        self._max_repair_retries = (
+            _resolve_default_repair_retries() if max_repair_retries is None else max(0, min(2, max_repair_retries))
+        )
+        self._guard = guard or structured_output_guard
 
-    async def _call_llm(self, query: str, config: Any) -> Any:
+    async def _call_llm(self, query: str, config: Any, messages_override: Optional[List[Any]] = None) -> Any:
         if self._llm_caller is not None:
             chat_fn = self._llm_caller
         else:
             from app.core.llm_provider import llm_provider
+
             chat_fn = llm_provider.chat
-        messages = [
+        messages = messages_override or [
             SystemMessage(content=_SUPERVISOR_SYSTEM_PROMPT),
             HumanMessage(content=f"【审计问题】：{query}"),
         ]
@@ -163,10 +189,30 @@ class DynamicSupervisor:
         try:
             resp = await self._call_llm(query, config)
             raw_text = str(getattr(resp, "content", resp) or "")
-            parsed = _parse_supervisor_plan(raw_text, query)
-            if parsed is not None:
-                return parsed
-            logger.warning("[DynamicSupervisor] 输出未通过结构校验或存在草稿外溢，回退规则计划")
+            policy = StructuredOutputPolicy(
+                tag_name="plan",
+                max_repair_retries=self._max_repair_retries,
+                allow_json_repair=True,
+                reject_english_draft_leak=True,
+            )
+
+            async def _repair_caller(repair_prompt: str) -> Any:
+                msgs = [
+                    SystemMessage(content=_SUPERVISOR_SYSTEM_PROMPT),
+                    HumanMessage(content=f"【审计问题】：{query}\n\n{repair_prompt}"),
+                ]
+                return await self._call_llm(query, config, messages_override=msgs)
+
+            result = await self._guard.parse_or_repair(
+                raw_text=raw_text,
+                schema_cls=_SupervisorPlanPayload,
+                policy=policy,
+                repair_caller=_repair_caller if self._max_repair_retries > 0 else None,
+                normalizer=lambda d: _normalize_supervisor_dict(d, query),
+            )
+            if result.value is not None and result.source != "fallback":
+                return _to_orchestration_plan(result.value)
+            logger.warning(f"[DynamicSupervisor] 输出未通过结构校验，回退规则计划: {result.validation_errors}")
         except Exception as exc:
             logger.warning(f"[DynamicSupervisor] 动态调度异常，回退规则计划: {exc}")
         return rule_plan.model_copy(update={"planner_source": "fallback"})
