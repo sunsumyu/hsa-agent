@@ -161,6 +161,8 @@ class FocusPlanner:
         self,
         cause_of_action: str,
         user_input: str,
+        *,
+        grounded_statutes: str = "",
     ) -> Tuple[List[DisputeFocus], Dict[str, Any]]:
         schema = statute_registry.get_cause_of_action(cause_of_action)
         statute_ctx = ""
@@ -171,9 +173,10 @@ class FocusPlanner:
                 for el in schema.essential_elements
             ]
             statute_ctx = "\n".join(laws + elems)
+        rag_block = f"\n\n{grounded_statutes}" if grounded_statutes else ""
         prompt = (
             f"【涉案案由】：{cause_of_action}\n"
-            f"【法定要件参考】：\n{statute_ctx or '民法典合同编一般规则'}\n\n"
+            f"【法定要件参考】：\n{statute_ctx or '民法典合同编一般规则'}{rag_block}\n\n"
             f"【案情陈述】：\n{user_input}"
         )
         data, usage = await ainvoke_legal_json(_PLANNER_SYSTEM_PROMPT, prompt)

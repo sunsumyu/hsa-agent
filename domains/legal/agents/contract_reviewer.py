@@ -9,7 +9,13 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Tuple
+from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.agents.llm_client import ainvoke_legal_text
+from domains.legal.gates.usury_evaluator import UsuryEvaluator
+from domains.legal.registry.law_grounding import (
+    audit_and_append_citations,
+    retrieve_grounded_statutes,
+)
 
 
 _CONTRACT_REVIEW_SYSTEM_PROMPT = """你是一名中国顶尖律所资深非诉合规与合同审查专家。请对用户提交的合同文本进行全面、逐条、严谨的法律风险审查与排雷。
@@ -95,12 +101,68 @@ class ContractReviewer:
         )
         return "\n".join(lines)
 
+    def _deterministic_redline_appendix(self, contract_text: str) -> str:
+        """确定性利率/违约金红线与机构 Playbook 核查附注，确保高危条款不被 LLM 漏检。"""
+        from domains.legal.registry.playbook_registry import playbook_registry
+
+        notes: List[str] = []
+        metrics = extract_case_metrics(contract_text)
+        annual_pct = metrics.get("annual_interest_rate_pct")
+        if annual_pct is None:
+            m = re.search(r"(\d+(?:\.\d+)?)%", contract_text)
+            if m:
+                annual_pct = float(m.group(1))
+        if annual_pct is not None:
+            fee_pct = float(metrics.get("disguised_fee_rate_pct") or 0.0)
+            principal = float(metrics.get("principal_cny") or 100000.0)
+            res = UsuryEvaluator().evaluate(
+                float(annual_pct) / 100.0,
+                lpr_benchmark=None,
+                principal=principal,
+                contract_date=metrics.get("contract_date"),
+                disguised_fees_rate=fee_pct / 100.0,
+            )
+            if res.is_usurious:
+                notes.append(
+                    "\n\n> [!WARNING]\n"
+                    f"> **确定性红线测算校验**：{res.clamping_notice}"
+                )
+
+        pb_hits = playbook_registry.evaluate_contract(contract_text)
+        if pb_hits:
+            pb_lines = ["\n\n### 🏢 机构 Playbook 审校红线命中"]
+            for h in pb_hits:
+                pb_lines.append(
+                    f"- **[{h['risk_level']}] {h['clause_ref']}**：{h['comment']}\n"
+                    f"  - *建议替代条款*：{h['suggested_text']} *(依据：{h['statute_basis']})*"
+                )
+            notes.append("\n".join(pb_lines))
+
+        return "".join(notes)
+
     async def areview(self, contract_text: str) -> Tuple[str, Dict[str, Any]]:
-        user_prompt = f"请审查以下合同文本或条款草案：\n\n```text\n{contract_text}\n```"
-        text, usage = await ainvoke_legal_text(_CONTRACT_REVIEW_SYSTEM_PROMPT, user_prompt, timeout=5.0)
-        if not text:
-            return self.review_fallback(contract_text), usage
-        return text, usage
+        from domains.legal.registry.playbook_registry import playbook_registry
+
+        metrics = extract_case_metrics(contract_text)
+        grounded_ctx, ledger = await retrieve_grounded_statutes("合同审查", contract_text)
+        pb_hits = playbook_registry.evaluate_contract(contract_text)
+        pb_ctx = ""
+        if pb_hits:
+            pb_ctx = "【机构 Playbook 命中共识】：\n" + "\n".join(
+                f"- {h['clause_ref']} ({h['risk_level']}): {h['comment']} -> 替代条款: {h['suggested_text']}"
+                for h in pb_hits
+            ) + "\n\n"
+        ctx_block = f"{grounded_ctx}\n\n" if grounded_ctx else ""
+        user_prompt = f"{ctx_block}{pb_ctx}请审查以下合同文本或条款草案：\n\n```text\n{contract_text}\n```"
+        text, usage = await ainvoke_legal_text(_CONTRACT_REVIEW_SYSTEM_PROMPT, user_prompt)
+        base_report = text if text else self.review_fallback(contract_text)
+        redline_note = self._deterministic_redline_appendix(contract_text)
+        if redline_note and "确定性红线测算校验" not in base_report:
+            base_report = f"{base_report}{redline_note}"
+        audited_report, _ = audit_and_append_citations(
+            base_report, ledger, contract_date=metrics.get("contract_date")
+        )
+        return audited_report, usage
 
 
 contract_reviewer = ContractReviewer()

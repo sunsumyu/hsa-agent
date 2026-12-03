@@ -45,6 +45,8 @@ async def lifespan(app: FastAPI):
     # [V220.0] 统一状态持久化层抽象工厂 (支持 SQLite / Postgres / Memory 配置切换)
     async with create_checkpointer() as saver_instance:
         app.state.saver = saver_instance
+        from app.api.legal_stream_coordinator import legal_stream_coordinator
+        legal_stream_coordinator.bind_checkpointer(saver_instance)
         logger.info(f">>> [系统启动] 状态持久化层已就绪: {saver_instance.__class__.__name__}")
         
         # [V4.9.8] 初始化双重观测栈 (Langfuse & Phoenix)
@@ -72,6 +74,11 @@ async def lifespan(app: FastAPI):
         # [Matt Pocock Deep Module] 释放所有受管单例服务的外部连接与资源
         from app.core.container import ServiceProvider
         ServiceProvider.dispose_all()
+
+    # 持久化连接池已随上下文退出关闭，重置全局状态指针防止测试或热重载复用已关闭句柄
+    from langgraph.checkpoint.memory import MemorySaver
+    app.state.saver = None
+    legal_stream_coordinator.bind_checkpointer(MemorySaver())
 
 app = FastAPI(title="Argus - Medical Audit Agent", lifespan=lifespan)
 

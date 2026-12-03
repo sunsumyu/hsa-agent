@@ -148,7 +148,6 @@ class EvidenceExaminer:
             content, usage = await ainvoke_legal_text(
                 system_prompt=_EVIDENCE_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
-                timeout=10.0,
             )
             if content and "证据" in content:
                 return content, usage

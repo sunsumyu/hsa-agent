@@ -8,7 +8,10 @@ domains/legal/agents/consultation_advisor.py
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
+from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.agents.llm_client import ainvoke_legal_text
+from domains.legal.gates.legal_calculators import build_quantitative_summary
+from domains.legal.registry.law_grounding import audit_and_append_citations
 
 
 _CONSULTATION_SYSTEM_PROMPT = """你是一名中国顶尖律所资深民商事诉讼与争议解决谈判专家。请针对用户提出的纠纷困境，提供一套兼具“法律硬度”与“协商智慧”的诉前调解与谈判解决方案。
@@ -135,11 +138,17 @@ class ConsultationAdvisor:
         )
 
     async def aadvise(self, prompt: str) -> Tuple[str, Dict[str, Any]]:
+        metrics = extract_case_metrics(prompt)
+        quant_summary = build_quantitative_summary("诉前协商", metrics)
         user_prompt = f"请针对以下纠纷咨询提供专业的诉前协商与调解方案：\n\n```text\n{prompt}\n```"
-        text, usage = await ainvoke_legal_text(_CONSULTATION_SYSTEM_PROMPT, user_prompt, timeout=6.0)
-        if not text:
-            return self.advise_fallback(prompt), usage
-        return text, usage
+        text, usage = await ainvoke_legal_text(_CONSULTATION_SYSTEM_PROMPT, user_prompt)
+        base_text = text if text else self.advise_fallback(prompt)
+        if quant_summary and "确定性司法定量测算清单" not in base_text:
+            base_text = f"{base_text.rstrip()}\n\n{quant_summary}"
+        audited, _ = audit_and_append_citations(
+            base_text, [], contract_date=metrics.get("contract_date")
+        )
+        return audited, usage
 
 
 consultation_advisor = ConsultationAdvisor()

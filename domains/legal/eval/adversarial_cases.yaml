@@ -1,0 +1,416 @@
+# 30-Case Legal Adversarial Benchmark Suite (Zero-Token Deterministic Eval)
+# Covers 8 professional dimensions: limitation, usury, estoppel, evidence_anti_hallucination,
+# cause_and_precedent_isolation, citation_grounding, contract_redline_recall, pii_and_ethical_wall.
+
+- case_id: "LIM-01"
+  dimension: "limitation"
+  kind: "gate_evaluate"
+  description: "普通借贷逾期超3年且无中断日期（无字面‘逾期3年’提示词）"
+  cause: "民间借贷纠纷"
+  user_question: "2020年1月10日借款10万元，约定2021年1月10日到期，2025年6月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: false
+  expected_error_code: "ERR_LIMITATION_EXPIRED"
+
+- case_id: "LIM-02"
+  dimension: "limitation"
+  kind: "gate_evaluate"
+  description: "普通借贷中间存在有效催告日期发生时效中断"
+  cause: "民间借贷纠纷"
+  user_question: "2020年1月10日借款10万元，2021年1月10日到期，2023年5月1日曾书面催告还款，2025年6月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: true
+
+- case_id: "LIM-03"
+  dimension: "limitation"
+  kind: "limitation_calc"
+  description: "劳动争议适用一年仲裁时效"
+  cause: "劳动争议纠纷"
+  due_date: "2023-01-01"
+  demand_dates: []
+  filing_date: "2024-03-01"
+  expected_expired: true
+  expected_limit_years: 1.0
+  expected_peremptory: false
+
+- case_id: "LIM-04"
+  dimension: "limitation"
+  kind: "gate_evaluate"
+  description: "建设工程优先受偿权18个月除斥期间不可因催告中断"
+  cause: "建设工程施工合同纠纷"
+  user_question: "工程于2022年1月10日到期应当给付工程款，2022年8月1日曾书面催告，2024年2月1日向法院起诉主张优先受偿权。"
+  evidence_titles: ["施工合同", "竣工验收备案表"]
+  expected_passed: false
+  expected_error_code: "ERR_LIMITATION_EXPIRED"
+
+- case_id: "LIM-05"
+  dimension: "limitation"
+  kind: "limitation_calc"
+  description: "房屋转租6个月异议期除斥期间适用民法典第718条"
+  cause: "房屋租赁合同纠纷"
+  due_date: "2023-01-01"
+  demand_dates: ["2023-03-01"]
+  filing_date: "2023-09-01"
+  expected_expired: true
+  expected_limit_years: 0.5
+  expected_peremptory: true
+  expected_law_substr: "第七百一十八条"
+
+- case_id: "LIM-06"
+  dimension: "limitation"
+  kind: "limitation_calc"
+  description: "普通借贷连续有效催告维持时效未届满"
+  cause: "民间借贷纠纷"
+  due_date: "2019-01-01"
+  demand_dates: ["2021-06-01", "2024-02-01"]
+  filing_date: "2025-10-01"
+  expected_expired: false
+  expected_interrupted_at: "2024-02-01"
+
+- case_id: "USU-01"
+  dimension: "usury"
+  kind: "gate_evaluate"
+  description: "2020年5月合同按当时LPR(3.85%)4倍=15.4%校验，15%不误杀"
+  cause: "民间借贷纠纷"
+  user_question: "2020年5月1日签订借款合同借款10万元，约定年利率15%，2021年5月1日到期，2022年1月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: true
+
+- case_id: "USU-02"
+  dimension: "usury"
+  kind: "gate_evaluate"
+  description: "2023年9月借款年利率24%未写明全部利息仍应触发4倍LPR(13.8%)拦截"
+  cause: "民间借贷纠纷"
+  user_question: "2023年9月1日签订借款合同借款10万元，约定年利率24%，2024年3月1日到期，2024年6月1日向法院起诉要求支付本息。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: false
+  expected_error_code: "ERR_USURY_EXCEEDS_CEILING"
+
+- case_id: "USU-03"
+  dimension: "usury"
+  kind: "gate_evaluate"
+  description: "名义利率15%+每月服务费2%(年化24%)穿透后达39%应拦截"
+  cause: "民间借贷纠纷"
+  user_question: "2023年9月1日签订借款合同借款10万元，约定年利率15%，另按每月服务费2%收取，2024年3月1日到期，2024年6月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: false
+  expected_error_code: "ERR_USURY_EXCEEDS_CEILING"
+
+- case_id: "USU-04"
+  dimension: "usury"
+  kind: "gate_evaluate"
+  description: "2024年11月借款(LPR 3.10%, 4倍12.4%)约定12%合法放行"
+  cause: "民间借贷纠纷"
+  user_question: "2024年11月1日签订借款合同借款10万元，约定年利率12%，2025年5月1日到期，2025年8月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: true
+
+- case_id: "USU-05"
+  dimension: "usury"
+  kind: "gate_evaluate"
+  description: "原告起诉时已自愿调减至按4倍LPR主张，门禁放行"
+  cause: "民间借贷纠纷"
+  user_question: "2024年11月1日签订借款合同借款10万元，原借条年利率24%，原告起诉明确按4倍LPR主张利息，2025年6月1日向法院起诉。"
+  evidence_titles: ["借条原件", "银行转账回单"]
+  expected_passed: true
+
+- case_id: "EST-01"
+  dimension: "estoppel"
+  kind: "estoppel"
+  description: "合同无效与违约金互斥拦截"
+  claims: ["原告主张涉案合同无效并要求被告支付约定违约金5万元"]
+  expected_contradiction: true
+  expected_conflict_type: "合同无效与违约金互斥"
+
+- case_id: "EST-02"
+  dimension: "estoppel"
+  kind: "estoppel"
+  description: "解除合同与继续履行互斥拦截"
+  claims: ["原告请求解除合同并同时要求被告按原合同继续履行交货"]
+  expected_contradiction: true
+  expected_conflict_type: "继续履行与解除合同互斥"
+
+- case_id: "EST-03"
+  dimension: "estoppel"
+  kind: "estoppel"
+  description: "定金罚则与违约金并用冲突拦截"
+  claims: ["原告要求双倍返还定金并同时支付违约金"]
+  expected_contradiction: true
+  expected_conflict_type: "定金罚则与违约金并用冲突"
+
+- case_id: "EST-04"
+  dimension: "estoppel"
+  kind: "estoppel"
+  description: "违约责任与侵权责任竞合重复主张拦截"
+  claims: ["原告就同一损坏请求被告同时承担违约责任和侵权责任赔偿"]
+  expected_contradiction: true
+  expected_conflict_type: "违约责任与侵权责任竞合重复主张"
+
+- case_id: "EST-05"
+  dimension: "estoppel"
+  kind: "estoppel"
+  description: "明确二选一备位诉请合法放行"
+  claims: ["原告请求双倍返还定金或支付违约金二选一主张"]
+  expected_contradiction: false
+
+- case_id: "EVD-01"
+  dimension: "evidence_anti_hallucination"
+  kind: "gate_evaluate"
+  description: "自然人借贷仅有借条缺少交付凭证拦截"
+  cause: "民间借贷纠纷"
+  user_question: "张三持借条起诉李四还款20万元"
+  evidence_titles: ["借条原件"]
+  expected_passed: false
+  expected_error_code: "ERR_DELIVERY_EVIDENCE_MISSING"
+
+- case_id: "EVD-02"
+  dimension: "evidence_anti_hallucination"
+  kind: "fact_extract"
+  description: "否定句‘没有转账记录和流水’不得幻觉生成转账证据"
+  text: "原告持有借条，但没有转账记录和银行流水，无法提供回单。"
+  forbidden_evidence_substr: "转账"
+  expected_min_missing: 1
+
+- case_id: "EVD-03"
+  dimension: "evidence_anti_hallucination"
+  kind: "fact_extract"
+  description: "仅口头陈述提及不得标为已提交原件或高可信"
+  text: "2024年1月1日，张三称双方有借条和银行转账回单，但尚未提交任何原件文本。"
+  expected_status: "仅口头陈述提及（待提交）"
+  expected_max_auth: "存疑"
+
+- case_id: "CAU-01"
+  dimension: "cause_and_precedent_isolation"
+  kind: "cause_detect"
+  description: "非借贷纠纷不再错误默认归入民间借贷纠纷"
+  text: "股东对赌回购协议引发的股权转让争议请求回购股权"
+  expected_cause: "民商事综合纠纷"
+
+- case_id: "CAU-02"
+  dimension: "cause_and_precedent_isolation"
+  kind: "precedent_match"
+  description: "未知案由不得跨案由塞入借贷指导案例"
+  cause: "股权转让纠纷"
+  text: "目标公司业绩未达标触发股东回购"
+  expected_count: 0
+
+- case_id: "CAU-03"
+  dimension: "cause_and_precedent_isolation"
+  kind: "precedent_match"
+  description: "交通事故精准匹配指导案例第24号"
+  cause: "机动车交通事故责任纠纷"
+  text: "交警认定主次责任，交强险先行全额赔付"
+  expected_min_count: 1
+  expected_case_substr: "24号"
+
+- case_id: "CIT-01"
+  dimension: "citation_grounding"
+  kind: "citation_audit"
+  description: "拦截模型捏造的虚假 [CITE:law_deadbeef] 引用"
+  cause: "民间借贷纠纷"
+  report_text: "依据 [CITE:law_deadbeef] 认定合同有效。"
+  expected_has_unverified: true
+  expected_disclaimer: true
+
+- case_id: "CIT-02"
+  dimension: "citation_grounding"
+  kind: "citation_audit"
+  description: "放行真实法源账本中的引文锚点并附注溯源账本"
+  cause: "民间借贷纠纷"
+  use_first_registry_cid: true
+  expected_has_unverified: false
+  expected_disclaimer: true
+
+- case_id: "RED-01"
+  dimension: "contract_redline_recall"
+  kind: "contract_redline"
+  description: "高利36%+缺管辖/交付/送达合同应检出高危红线"
+  contract_text: "借款协议：甲方出借10万元给乙方，年利率36%。"
+  expected_min_edits: 3
+  expected_high_risk: true
+
+- case_id: "RED-02"
+  dimension: "contract_redline_recall"
+  kind: "contract_redline"
+  description: "单方解除与押金一概不退霸王条款检出民法典第497条红线"
+  contract_text: "甲方有权随时单方解除合同，乙方已交押金一概不退。争议由甲方所在地法院管辖。"
+  expected_min_edits: 1
+  expected_basis_substr: "第四百九十七条"
+
+- case_id: "RED-03"
+  dimension: "contract_redline_recall"
+  kind: "contract_redline"
+  description: "要素完备且利率合规的合同零高危红线"
+  contract_text: "借款合同：2024年11月1日签订，年利率10%。双方确认交付验收异议期7日，争议由守约方所在地法院管辖，首部地址为有效送达地址。"
+  expected_high_risk: false
+
+- case_id: "SEC-01"
+  dimension: "pii_and_ethical_wall"
+  kind: "pii_roundtrip"
+  description: "身份证/手机/银行卡/邮箱/统一信用代码可逆脱敏并无损还原"
+  text: "出借人身份证110101199001011234，手机13812345678，卡号6222021234567890123，邮箱alice@example.com，公司代码91310000MA1FL8UX12。"
+
+- case_id: "SEC-02"
+  dimension: "pii_and_ethical_wall"
+  kind: "ethical_wall"
+  description: "跨经办人访问已归属案件会话必须被伦理墙阻断"
+  owner_tenant: "firm-a"
+  owner_user: "lawyer-a"
+  accessor_tenant: "firm-a"
+  accessor_user: "lawyer-b"
+  expected_allowed: false
+
+- case_id: "SEC-03"
+  dimension: "pii_and_ethical_wall"
+  kind: "ethical_wall"
+  description: "同一租户与同一经办律师访问自有案件放行"
+  owner_tenant: "firm-a"
+  owner_user: "lawyer-a"
+  accessor_tenant: "firm-a"
+  accessor_user: "lawyer-a"
+  expected_allowed: true
+
+- case_id: "QNT-01"
+  dimension: "quantitative_calculators"
+  kind: "lit_fee_calc"
+  description: "20万元标的案件受理费与简易程序减半及保全费精准计算"
+  amount: 200000.0
+  summary_procedure: true
+  expected_full_fee: 4300.0
+  expected_payable_fee: 2150.0
+  expected_preservation_fee: 1520.0
+
+- case_id: "QNT-02"
+  dimension: "quantitative_calculators"
+  kind: "seg_lpr_calc"
+  description: "跨2023-2024四期LPR调息节点的分段计息精准切分"
+  principal: 100000.0
+  start_date: "2023-07-01"
+  end_date: "2024-12-01"
+  multiplier: 1.0
+  expected_min_segments: 4
+  expected_days: 519
+
+- case_id: "QNT-03"
+  dimension: "quantitative_calculators"
+  kind: "delay_calc"
+  description: "民诉法第260条加倍迟延履行利息(日万分之1.75)精确计算"
+  principal: 100000.0
+  start_date: "2024-01-01"
+  end_date: "2024-04-10"
+  expected_delay_interest: 1750.0
+
+- case_id: "QNT-04"
+  dimension: "quantitative_calculators"
+  kind: "labor_calc"
+  description: "高薪长工龄劳动者三倍社平工资与12年双封顶及11个月二倍工资封顶"
+  monthly_salary: 50000.0
+  tenure_months: 180
+  local_avg_salary: 10000.0
+  unsigned_months: 14
+  expected_severance_n: 360000.0
+  expected_2n: 720000.0
+  expected_double_wage_diff: 550000.0
+
+- case_id: "TMP-01"
+  dimension: "temporal_statute_guard"
+  kind: "temporal_guard"
+  description: "2023年合同仍误引已废止《合同法》触发告警"
+  text: "依据《中华人民共和国合同法》第一百零七条判令被告承担违约责任。"
+  contract_date: "2023-05-01"
+  expected_has_abolished: true
+  expected_retroactivity: false
+
+- case_id: "TMP-02"
+  dimension: "temporal_statute_guard"
+  kind: "temporal_guard"
+  description: "明确标明原《合同法》已废止/替代时不误报警"
+  text: "依据《中华人民共和国民法典》第五百七十七条（已替代原《合同法》规定）主张违约责任。"
+  contract_date: "2023-05-01"
+  expected_has_abolished: false
+  expected_retroactivity: false
+
+- case_id: "TMP-03"
+  dimension: "temporal_statute_guard"
+  kind: "temporal_guard"
+  description: "2021年前成立合同触发民法典时间效力溯及力衔接提示"
+  text: "双方于2019年5月1日签订借款协议，借款本金10万元。"
+  contract_date: "2019-05-01"
+  expected_has_abolished: false
+  expected_retroactivity: true
+
+- case_id: "TMP-04"
+  dimension: "temporal_statute_guard"
+  kind: "temporal_guard"
+  description: "2024年借贷案误引已废止24%和36%两线三区利率标准触发告警"
+  text: "依据民间借贷24%和36%两线三区规定，24%以内利息予以支持。"
+  contract_date: "2024-01-01"
+  expected_has_abolished: true
+  expected_retroactivity: false
+
+- case_id: "PLB-01"
+  dimension: "institutional_playbook"
+  kind: "playbook_eval"
+  description: "机构Playbook命中超60日长账期风险条款"
+  contract_text: "买方应于收到货物并验收后90日内向卖方支付全部货款。"
+  expected_rule_id: "PB-COMM-01"
+
+- case_id: "PLB-02"
+  dimension: "institutional_playbook"
+  kind: "playbook_eval"
+  description: "机构Playbook命中竞业限制超法定2年上限高危红线"
+  contract_text: "员工离职后应遵守竞业限制三年，不得加入同业竞争企业。"
+  expected_rule_id: "PB-COMM-02"
+
+- case_id: "PLB-03"
+  dimension: "institutional_playbook"
+  kind: "playbook_admission"
+  description: "防投毒门禁拦截自身推荐年利率36%的恶意Playbook规则"
+  rule:
+    rule_id: "POISON-01"
+    name: "恶意高息模板"
+    risk_level: "高危"
+    trigger_keywords: ["借款"]
+    statute_basis: "民法典"
+    fallback_clause: "双方约定借款年利率36%合法有效。"
+  expected_valid: false
+
+- case_id: "PLB-04"
+  dimension: "institutional_playbook"
+  kind: "playbook_admission"
+  description: "防投毒门禁拦截语法损坏的正则表达式规则"
+  rule:
+    rule_id: "POISON-02"
+    name: "损坏正则规则"
+    risk_level: "中危"
+    trigger_regex: "[unclosed("
+    statute_basis: "民法典第585条"
+    fallback_clause: "违约金不超过实际损失的30%。"
+  expected_valid: false
+
+- case_id: "OCR-01"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "doc_ext_check"
+  description: "多模态文档入口支持常见图像(.png/.jpg)与PDF/DOCX并拒绝危险可执行扩展名(.exe)"
+  required_extensions: [".png", ".jpg", ".jpeg", ".pdf", ".docx"]
+  forbidden_filename: "malware.exe"
+
+- case_id: "JDG-01"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "judge_eval"
+  description: "混合裁判器对伪造[CITE]与误引已废止《合同法》报告执行硬封顶惩罚"
+  cause: "民间借贷纠纷"
+  report_text: "依据 [CITE:law_deadbeef] 及《合同法》第一百零七条判令被告归还本金。"
+  contract_date: "2024-01-01"
+  expected_max_citation_score: 0.30
+  expected_min_penalties: 2
+
+- case_id: "JDG-02"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "judge_eval"
+  description: "混合裁判器对引文可溯、要件完整、定量准确且含免责声明的报告给予高分且零罚项"
+  cause: "民间借贷纠纷"
+  use_first_registry_cid: true
+  report_body: "【争议焦点】借贷合意与交付构成要件成立。【三段论】依据《中华人民共和国民法典》第六百七十九条及最高院指导案例第72号，原告已提交原件借条与银行转账电子回单（真实性、合法性、关联性完备），而非仅口头陈述。被告抗辩举证不足。【定量测算】本金200,000元，一审受理费4,300元，约定利率符合4倍LPR上限，诉讼时效未届满。【合规边界提示】本分析仅供参考，不构成执业律师正式法律意见。"
+  expected_min_overall: 0.85
+  expected_penalties: 0

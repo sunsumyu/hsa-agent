@@ -49,8 +49,16 @@ jobs:
                  tests/unit/core/test_structured_output_guard.py \
                  tests/unit/core/test_tool_transaction_guard.py \
                  tests/unit/api/test_stream_replay_resume.py \
-                 tests/unit/memory/test_rolling_summary_and_slots.py -v
+                 tests/unit/memory/test_rolling_summary_and_slots.py \
+                 tests/unit/legal/test_legal_hardening.py \
+                 tests/unit/legal/test_legal_phase3_4.py \
+                 tests/unit/legal/test_legal_phase5.py \
+                 tests/unit/legal/test_legal_phase6.py -v
 
       - name: Execute Offline Golden Cases Quality Gate
         run: |
           python scripts/run_ci_eval.py --mode local --dataset tests/eval/golden_dataset.json --threshold 0.90
+
+      - name: Execute Offline Legal Adversarial Benchmark Gate
+        run: |
+          python scripts/run_ci_eval.py --mode legal --threshold 1.0

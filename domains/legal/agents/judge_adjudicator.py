@@ -115,6 +115,8 @@ class JudgeAdjudicator:
         evidence_items: List[EvidenceItem],
         gate_error: Optional[str] = None,
         user_role: str = "judge",
+        citation_ledger: Optional[List[Dict[str, Any]]] = None,
+        quantitative_summary: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
         role_cfg = _ROLE_CONFIG.get(user_role, _ROLE_CONFIG["judge"])
         ev_lines = [
@@ -132,10 +134,20 @@ class JudgeAdjudicator:
             for p in matching_precedents
         ) if matching_precedents else "无特定指导案例"
 
+        cite_lines = [
+            f"- [CITE:{c.get('citation_id')}] 《{c.get('law_title', '')}》{c.get('article_num', '')}: {str(c.get('snippet', ''))[:160]}"
+            for c in (citation_ledger or [])[:6]
+            if isinstance(c, dict) and c.get("citation_id")
+        ]
+        cite_ctx = "\n".join(cite_lines) if cite_lines else "请依据现行《中华人民共和国民法典》及相关司法解释"
+
+        quant_block = f"【确定性司法定量测算（严禁心算改写）】：\n{quantitative_summary}\n\n" if quantitative_summary else ""
         prompt = (
             f"【目标角色视角】：{user_role}\n"
             f"【案由】：{cause_of_action}\n"
             f"【当事人陈述】：{user_question}\n"
+            f"{quant_block}"
+            f"【已检索法源引文锚点（引用法条时请标注对应 [CITE:xxx]）】：\n{cite_ctx}\n\n"
             f"【最高院指导性案例库参考】：\n{prec_text}\n\n"
             f"【证据核验清单】：\n" + "\n".join(ev_lines) + "\n\n"
             f"【法理门禁结论】：{gate_error or '刚性门禁未发现实体法互斥或交付缺失问题（但仍需核验原件）'}\n\n"

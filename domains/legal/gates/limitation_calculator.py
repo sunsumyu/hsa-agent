@@ -29,7 +29,7 @@ _CAUSE_LIMITATIONS: Dict[str, Dict[str, Any]] = {
     "房屋租赁合同纠纷": {
         "years": 0.5,
         "is_peremptory": True,
-        "law_ref": "《中华人民共和国民法典》第七百一十六条第二款",
+        "law_ref": "《中华人民共和国民法典》第七百一十八条",
         "description": "出租人知道或应当知道承租人转租但在六个月内未提出异议的视为同意，六个月异议期属于法定除斥期间，不可中断。"
     },
     "default": {
