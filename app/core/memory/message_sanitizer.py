@@ -29,7 +29,7 @@ app/message_sanitizer.py
 from __future__ import annotations
 
 import re as _re
-from typing import List, Any, Optional, Dict
+from typing import List, Any, Optional, Dict, Tuple
 
 # [Matt Pocock Deep Module] Tool call protocol pairing, compactor, and pruning
 from app.core.memory.tool_protocol_guard import (
@@ -222,14 +222,31 @@ def dedup_messages(messages: List[Any]) -> List[Any]:
 
 
 
+def partition_overflow(
+    messages: List[Any],
+    max_total: int = 12,
+    keep_head: int = 2,
+    keep_tail: int = 6,
+) -> Tuple[List[Any], List[Any]]:
+    """
+    [V90.5+] 将消息流划分为 (kept, evicted)，用于滚动摘要增量折叠被裁剪的中间轮次。
+    """
+    if len(messages) <= max_total:
+        return list(messages), []
+    head = messages[:keep_head] if keep_head > 0 else []
+    tail = messages[-keep_tail:] if keep_tail > 0 else []
+    head_end = len(head)
+    tail_start = max(head_end, len(messages) - len(tail))
+    return head + messages[tail_start:], messages[head_end:tail_start]
+
+
 def trim_overflow(messages: List[Any], max_total: int = 12, keep_head: int = 2, keep_tail: int = 6) -> List[Any]:
     """
     [V90.5] 超限裁剪：仅在总量超标时执行，保留头尾关键消息。
     与去重/去噪无关，独立职责。
     """
-    if len(messages) <= max_total:
-        return messages
-    return messages[:keep_head] + messages[-keep_tail:]
+    kept, _ = partition_overflow(messages, max_total=max_total, keep_head=keep_head, keep_tail=keep_tail)
+    return kept
 
 
 

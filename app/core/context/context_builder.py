@@ -241,9 +241,35 @@ class ContextBuilder:
             ))
         return packets
 
+    def _gather_working_memory_packets(self, metadata: Dict[str, Any]) -> List[ContextPacket]:
+        """收集跨轮工作记忆槽位与增量滚动摘要，确保核心约束免受窗口裁剪丢失。"""
+        raw_slots = metadata.get("working_slots")
+        raw_summary = str(metadata.get("rolling_summary") or "").strip()
+        if not raw_slots and not raw_summary:
+            return []
+        from app.core.memory.rolling_summary import WorkingMemorySlots
+
+        if isinstance(raw_slots, WorkingMemorySlots):
+            slots = raw_slots
+        elif isinstance(raw_slots, dict):
+            slots = WorkingMemorySlots.model_validate(raw_slots)
+        else:
+            slots = WorkingMemorySlots()
+        xml_text = slots.render_xml(rolling_summary=raw_summary)
+        if not xml_text:
+            return []
+        return [
+            ContextPacket(
+                content=xml_text,
+                relevance_score=1.0,
+                metadata={"type": "working_memory", "priority": "high"},
+            )
+        ]
+
     def _gather_all(self, query: str, target_tables: List[str], history: List[BaseMessage], metadata: Dict[str, Any]) -> List[ContextPacket]:
         """收集多源上下文候选信息包。"""
         packets: List[ContextPacket] = []
+        packets.extend(self._gather_working_memory_packets(metadata))
         packets.extend(self._gather_semantic_alignment_packets(metadata))
         packets.extend(self._gather_schema_packets(query, target_tables, metadata))
         packets.extend(self._gather_cognitive_memory_packets(query))

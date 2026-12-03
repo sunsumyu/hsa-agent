@@ -47,7 +47,9 @@ jobs:
                  tests/unit/security/test_redteam_preblock.py \
                  tests/unit/memory/test_session_user_isolation_and_backend.py \
                  tests/unit/core/test_structured_output_guard.py \
-                 tests/unit/core/test_tool_transaction_guard.py -v
+                 tests/unit/core/test_tool_transaction_guard.py \
+                 tests/unit/api/test_stream_replay_resume.py \
+                 tests/unit/memory/test_rolling_summary_and_slots.py -v
 
       - name: Execute Offline Golden Cases Quality Gate
         run: |

@@ -130,16 +130,32 @@ async def legal_stream_generator(
 @router.post("/chat")
 async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: BackgroundTasks, request: Request):
     """法律辩法多轮流式对话接口"""
+    from app.api.stream_replay_buffer import stream_replay_buffer
+
     headers = getattr(request, "headers", None)
     user_id = headers.get("X-User-Id") if headers else None
+    tenant_id = headers.get("X-Tenant-Id") if headers else None
+    source_gen = legal_stream_generator(req, background_tasks=background_tasks, user_id=user_id)
+    handle = stream_replay_buffer.start_stream(
+        source_gen,
+        session_id=req.thread_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        domain="legal",
+    )
     return StreamingResponse(
-        legal_stream_generator(req, background_tasks=background_tasks, user_id=user_id),
+        stream_replay_buffer.subscribe(
+            handle.stream_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "Content-Type": "text/event-stream; charset=utf-8"
-        }
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "X-Stream-Id": handle.stream_id,
+        },
     )
 
 from domains.legal.registry.statute_registry import statute_registry
