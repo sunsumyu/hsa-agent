@@ -324,9 +324,16 @@ class LegalStreamCoordinator:
 
     def bind_checkpointer(self, checkpointer: Any) -> None:
         """在应用生命周期启动时绑定持久化 Checkpointer 并重建编排图。"""
-        if checkpointer is not None:
-            self._checkpointer = checkpointer
-            self._graph = build_legal_graph(checkpointer=checkpointer, enable_hitl=True)
+        from langgraph.checkpoint.base import BaseCheckpointSaver
+
+        if checkpointer is None or not isinstance(checkpointer, BaseCheckpointSaver):
+            if checkpointer is not None:
+                logger.warning(
+                    f"[LegalStreamCoordinator] 非法 Checkpointer 类型 {type(checkpointer).__name__}，保留当前 Saver"
+                )
+            return
+        self._checkpointer = checkpointer
+        self._graph = build_legal_graph(checkpointer=checkpointer, enable_hitl=True)
 
     def _detect_mode(self, message: str) -> str:
         for mode, markers in _MODE_RULES:

@@ -33,14 +33,35 @@ from app.core.bootstrap import register_services
 from app.core.container import ServiceProvider
 
 
+def _run_legal_benchmark_gate(threshold: float) -> bool:
+    """运行法律领域零 Token 对抗式基准评测门禁。"""
+    from domains.legal.eval.legal_benchmark import LegalBenchmarkRunner
+
+    report = LegalBenchmarkRunner().run_all()
+    print("=" * 70)
+    print(f"⚖️ 法律智能体对抗评测门禁 ({report.passed_cases}/{report.total_cases} = {report.overall_pass_rate:.2%}, 阈值: {threshold:.0%})")
+    for dim in report.dimensions:
+        print(f"  - {dim.dimension}: {dim.passed}/{dim.total} ({dim.pass_rate:.2%})")
+    failed = [r for r in report.results if not r.passed]
+    for r in failed:
+        print(f"  [FAIL] {r.case_id}: {r.description} -> {r.detail}")
+    print("=" * 70)
+    return report.overall_pass_rate >= threshold and report.total_cases > 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Argus 自动化评测与数据飞轮同步工具")
-    parser.add_argument("--mode", choices=["local", "cloud"], default="local", help="评测模式：local(脱机回归) 或 cloud(云端评测)")
+    parser.add_argument("--mode", choices=["local", "cloud", "legal"], default="local", help="评测模式：local(医保脱机)、cloud(云端) 或 legal(法律门禁)")
     parser.add_argument("--dataset", default="tests/eval/golden_dataset.json", help="数据集路径或云端名称")
     parser.add_argument("--sync", help="同步本地 JSON 用例集到 LangSmith 云端 (传入 JSON 路径)")
     parser.add_argument("--name", default="medical-audit-golden-cases", help="同步到云端时的目标数据集名称")
     parser.add_argument("--threshold", type=float, default=0.90, help="发布合格门禁阈值 (默认 0.90 即 90%)")
+    parser.add_argument("--include-legal", action="store_true", help="在 local/cloud 模式下同时执行法律对抗门禁")
     args = parser.parse_args()
+
+    if args.mode == "legal":
+        ok = _run_legal_benchmark_gate(args.threshold)
+        sys.exit(0 if ok else 1)
 
     # 初始化受管服务
     register_services()
@@ -78,7 +99,11 @@ def main():
         print(f"评测仪表盘链接:    {summary.experiment_url}")
         print("=" * 70)
 
-        if summary.is_passing:
+        legal_ok = True
+        if args.include_legal:
+            legal_ok = _run_legal_benchmark_gate(args.threshold)
+
+        if summary.is_passing and legal_ok:
             print(f"✅ [PASS] 核心质量指标达到 {args.threshold:.0%} 门禁标准，准予合并发版！")
             sys.exit(0)
         else:

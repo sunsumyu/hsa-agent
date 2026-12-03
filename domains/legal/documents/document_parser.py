@@ -13,12 +13,13 @@ import io
 import os
 import re
 import zipfile
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel, Field
 
-SUPPORTED_DOC_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv", ".json"}
+IMAGE_DOC_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+SUPPORTED_DOC_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv", ".json"} | IMAGE_DOC_EXTENSIONS
 DEFAULT_MAX_DOC_BYTES = 10 * 1024 * 1024  # 10 MB
 
 _PAGE_MARKER_RE = re.compile(r"^\[第(\d+)页\]$")
@@ -142,11 +143,19 @@ class ParsedLegalDocument(BaseModel):
     three_attributes_rating: Dict[str, str] = Field(default_factory=dict)
     formatted_evidence_text: str
     suggested_action: str
+    ocr_used: bool = False
+    ocr_confidence: Optional[float] = None
+    ocr_warning: Optional[str] = None
 
 
-def _extract_pdf_bytes(data: bytes) -> Tuple[str, int]:
-    """优先使用 PyMuPDF (fitz) 提取 PDF 逐页文本，不可用时回退 pypdf。"""
+def _extract_pdf_bytes_with_meta(data: bytes) -> Tuple[str, int, Dict[str, Any]]:
+    """优先使用 PyMuPDF (fitz) 提取 PDF 逐页文本，纯图像扫描页自动触发离线 OCR 回退。"""
     pages: List[str] = []
+    ocr_scores: List[float] = []
+    ocr_warnings: List[str] = []
+    ocr_used = False
+    enable_ocr = os.getenv("LEGAL_ENABLE_OCR", "1") != "0"
+
     try:
         import fitz
 
@@ -155,8 +164,25 @@ def _extract_pdf_bytes(data: bytes) -> Tuple[str, int]:
             page_count = max(1, len(doc))
             for idx, page in enumerate(doc, 1):
                 page_txt = (page.get_text("text") or "").strip()
+                if enable_ocr and len(re.sub(r"\s+", "", page_txt)) < 15:
+                    from domains.legal.documents.ocr_engine import ocr_scanned_pdf_page
+
+                    ocr_res = ocr_scanned_pdf_page(page)
+                    if ocr_res.text:
+                        page_txt = ocr_res.text.strip()
+                        ocr_used = True
+                        ocr_scores.append(ocr_res.avg_confidence)
+                        if ocr_res.low_confidence_warning:
+                            ocr_warnings.append(ocr_res.low_confidence_warning)
+                    elif ocr_res.low_confidence_warning:
+                        ocr_warnings.append(ocr_res.low_confidence_warning)
                 pages.append(f"[第{idx}页]\n{page_txt}")
-            return "\n\n".join(pages).strip(), page_count
+            meta = {
+                "ocr_used": ocr_used,
+                "ocr_confidence": round(sum(ocr_scores) / len(ocr_scores), 4) if ocr_scores else None,
+                "ocr_warning": ocr_warnings[0] if ocr_warnings else None,
+            }
+            return "\n\n".join(pages).strip(), page_count, meta
         finally:
             doc.close()
     except ImportError:
@@ -169,7 +195,7 @@ def _extract_pdf_bytes(data: bytes) -> Tuple[str, int]:
     for idx, page in enumerate(reader.pages, 1):
         page_txt = (page.extract_text() or "").strip()
         pages.append(f"[第{idx}页]\n{page_txt}")
-    return "\n\n".join(pages).strip(), page_count
+    return "\n\n".join(pages).strip(), page_count, {"ocr_used": False, "ocr_confidence": None, "ocr_warning": None}
 
 
 def _extract_docx_bytes(data: bytes) -> Tuple[str, int]:
@@ -207,13 +233,13 @@ def _collect_non_deleted_text(node: ET.Element, t_tag: str, del_tag: str, out: L
         _collect_non_deleted_text(child, t_tag, del_tag, out)
 
 
-def extract_text_from_bytes(
+def extract_document_with_metadata(
     filename: str,
     data: bytes,
     *,
     max_bytes: int = DEFAULT_MAX_DOC_BYTES,
-) -> Tuple[str, int]:
-    """从上传的 PDF/DOCX/TXT 字节流中安全抽取文本与页数。"""
+) -> Tuple[str, int, Dict[str, Any]]:
+    """从上传的 PDF/DOCX/图像/TXT 字节流中抽取文本、页数及 OCR 元数据。"""
     if not data:
         raise ValueError("上传文件内容为空")
     if len(data) > max_bytes:
@@ -223,17 +249,42 @@ def extract_text_from_bytes(
     if ext not in SUPPORTED_DOC_EXTENSIONS:
         raise ValueError(f"不支持的文件扩展名 '{ext or '无'}'，仅支持: {', '.join(sorted(SUPPORTED_DOC_EXTENSIONS))}")
 
+    if ext in IMAGE_DOC_EXTENSIONS:
+        from domains.legal.documents.ocr_engine import extract_text_from_image_bytes
+
+        ocr_res = extract_text_from_image_bytes(data)
+        return (
+            ocr_res.text,
+            1,
+            {
+                "ocr_used": True,
+                "ocr_confidence": ocr_res.avg_confidence,
+                "ocr_warning": ocr_res.low_confidence_warning,
+            },
+        )
     if ext == ".pdf":
-        return _extract_pdf_bytes(data)
+        return _extract_pdf_bytes_with_meta(data)
     if ext == ".docx":
-        return _extract_docx_bytes(data)
+        text, pg = _extract_docx_bytes(data)
+        return text, pg, {"ocr_used": False, "ocr_confidence": None, "ocr_warning": None}
 
     for enc in ("utf-8", "gb18030"):
         try:
-            return data.decode(enc).strip(), 1
+            return data.decode(enc).strip(), 1, {"ocr_used": False, "ocr_confidence": None, "ocr_warning": None}
         except UnicodeDecodeError:
             continue
-    return data.decode("utf-8", errors="replace").strip(), 1
+    return data.decode("utf-8", errors="replace").strip(), 1, {"ocr_used": False, "ocr_confidence": None, "ocr_warning": None}
+
+
+def extract_text_from_bytes(
+    filename: str,
+    data: bytes,
+    *,
+    max_bytes: int = DEFAULT_MAX_DOC_BYTES,
+) -> Tuple[str, int]:
+    """从上传的 PDF/DOCX/图像/TXT 字节流中安全抽取文本与页数。"""
+    text, page_count, _ = extract_document_with_metadata(filename, data, max_bytes=max_bytes)
+    return text, page_count
 
 
 def split_contract_clauses(text: str) -> List[ContractClause]:
@@ -321,6 +372,9 @@ def parse_legal_text_document(
     content: Optional[str],
     *,
     page_count: int = 1,
+    ocr_used: bool = False,
+    ocr_confidence: Optional[float] = None,
+    ocr_warning: Optional[str] = None,
 ) -> ParsedLegalDocument:
     """将文本或已提取的文书内容解析为标准结构化法律证据与条款对象。"""
     raw = (content or filename or "").strip()
@@ -329,8 +383,14 @@ def parse_legal_text_document(
     amount_str, dates, parties = extract_legal_entities(raw)
     clauses = split_contract_clauses(raw)
 
+    ocr_line = ""
+    if ocr_used:
+        conf_pct = f"{(ocr_confidence or 0.0) * 100:.1f}%"
+        warn_suffix = f" ⚠️ {ocr_warning}" if ocr_warning else ""
+        ocr_line = f"\n• 离线 OCR 识别：已启用（平均置信度 {conf_pct}）{warn_suffix}"
+
     formatted_text = (
-        f"【物证/电子数据提取核验】附件《{filename}》（共 {page_count} 页，提取 {len(clauses)} 项条款/段落）\n"
+        f"【物证/电子数据提取核验】附件《{filename}》（共 {page_count} 页，提取 {len(clauses)} 项条款/段落）{ocr_line}\n"
         f"• 凭证种类：{inferred}\n"
         f"• 涉案当事人：{'、'.join(parties)}\n"
         f"• 关联标的金额：{amount_str}\n"
@@ -353,4 +413,7 @@ def parse_legal_text_document(
         three_attributes_rating={"authenticity": auth, "legality": leg, "relevance": rel},
         formatted_evidence_text=formatted_text,
         suggested_action="已完成凭证要素核验，建议点击下方按钮将结构化物证一键填入对话发起法庭质证或审查推演。",
+        ocr_used=ocr_used,
+        ocr_confidence=ocr_confidence,
+        ocr_warning=ocr_warning,
     )

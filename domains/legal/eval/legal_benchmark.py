@@ -17,7 +17,9 @@ from pydantic import BaseModel, Field
 
 from app.api.legal_stream_coordinator import LegalStreamCoordinator
 from domains.legal.agents.fact_extractor import FactExtractor
+from domains.legal.documents.document_parser import SUPPORTED_DOC_EXTENSIONS, extract_text_from_bytes
 from domains.legal.documents.redline_exporter import analyze_contract_redlines
+from domains.legal.eval.legal_judge import hybrid_legal_judge
 from domains.legal.gates.estoppel_detector import EstoppelDetector
 from domains.legal.gates.legal_calculators import (
     calculate_delay_execution_interest,
@@ -268,6 +270,40 @@ def _eval_playbook_admission(case: Dict[str, Any]) -> tuple[bool, str]:
     return ok is case["expected_valid"], f"valid={ok}, reason={reason}"
 
 
+def _eval_doc_ext_check(case: Dict[str, Any]) -> tuple[bool, str]:
+    req_ok = all(ext in SUPPORTED_DOC_EXTENSIONS for ext in case["required_extensions"])
+    rejected = False
+    try:
+        extract_text_from_bytes(case["forbidden_filename"], b"MZ\x90\x00")
+    except ValueError:
+        rejected = True
+    return req_ok and rejected, f"req_ok={req_ok}, rejected={rejected}"
+
+
+def _eval_judge_eval(case: Dict[str, Any]) -> tuple[bool, str]:
+    ledger = build_statute_registry_citations(case["cause"])
+    if case.get("use_first_registry_cid") and ledger:
+        cid = ledger[0]["citation_id"]
+        text = f"依据 [CITE:{cid}] 进行法定要件审核。{case.get('report_body', '')}"
+    else:
+        text = case.get("report_text", "")
+    score = hybrid_legal_judge.score_deterministic(
+        text,
+        citation_ledger=ledger,
+        contract_date=case.get("contract_date"),
+    )
+    ok = True
+    if "expected_max_citation_score" in case:
+        ok = score.citation_faithfulness <= float(case["expected_max_citation_score"])
+    if ok and "expected_min_penalties" in case:
+        ok = len(score.hard_penalties) >= int(case["expected_min_penalties"])
+    if ok and "expected_min_overall" in case:
+        ok = score.overall_score >= float(case["expected_min_overall"])
+    if ok and "expected_penalties" in case:
+        ok = len(score.hard_penalties) == int(case["expected_penalties"])
+    return ok, f"cit={score.citation_faithfulness}, overall={score.overall_score}, penalties={score.hard_penalties}"
+
+
 _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "gate_evaluate": _eval_gate_case,
     "limitation_calc": _eval_limitation_calc,
@@ -286,6 +322,8 @@ _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "temporal_guard": _eval_temporal_guard,
     "playbook_eval": _eval_playbook_eval,
     "playbook_admission": _eval_playbook_admission,
+    "doc_ext_check": _eval_doc_ext_check,
+    "judge_eval": _eval_judge_eval,
 }
 
 

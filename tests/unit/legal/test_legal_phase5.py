@@ -197,7 +197,7 @@ def test_legal_calculate_and_playbook_endpoints():
 
 def test_legal_adversarial_benchmark_42_cases_all_pass():
     report = LegalBenchmarkRunner().run_all()
-    assert report.total_cases == 42
-    assert report.passed_cases == 42, [r for r in report.results if not r.passed]
-    assert len(report.dimensions) == 11
+    assert report.total_cases >= 42
+    assert report.passed_cases == report.total_cases, [r for r in report.results if not r.passed]
+    assert len(report.dimensions) >= 11
     assert report.overall_pass_rate == 1.0

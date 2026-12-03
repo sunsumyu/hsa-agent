@@ -6,16 +6,17 @@ app/routes/legal_chat.py
 """
 
 import json
+import os
 from typing import Optional, List, Dict, Any, AsyncGenerator, Literal, Tuple
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.api.legal_stream_coordinator import _record_legal_session_turn
 from app.core.memory.history import history_manager
 from domains.legal.documents.document_parser import (
-    extract_text_from_bytes,
+    extract_document_with_metadata,
     parse_legal_text_document,
 )
 from domains.legal.documents.redline_exporter import (
@@ -295,15 +296,22 @@ async def parse_legal_document(req: DocumentParseRequest):
 
 @router.post("/parse-file")
 async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(...)):
-    """真实二进制法律文书解析接口（支持 PDF / DOCX / TXT 提取与条款切片）"""
+    """真实二进制法律文书解析接口（支持 PDF / 扫描件OCR / 图像 / DOCX / TXT 提取与条款切片）"""
     _enforce_legal_request_guard(request)
     filename = file.filename or "uploaded_document.txt"
     data = await file.read()
     try:
-        extracted_text, page_count = extract_text_from_bytes(filename, data)
+        extracted_text, page_count, ocr_meta = extract_document_with_metadata(filename, data)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return parse_legal_text_document(filename, extracted_text, page_count=page_count).model_dump()
+    return parse_legal_text_document(
+        filename,
+        extracted_text,
+        page_count=page_count,
+        ocr_used=bool(ocr_meta.get("ocr_used")),
+        ocr_confidence=ocr_meta.get("ocr_confidence"),
+        ocr_warning=ocr_meta.get("ocr_warning"),
+    ).model_dump()
 
 
 @router.post("/export-redline")
@@ -370,6 +378,16 @@ async def list_legal_playbooks(request: Request, enabled_only: bool = False):
     """查看机构级合同审校 Playbook 规则列表"""
     _enforce_legal_request_guard(request)
     return {"rules": [r.model_dump() for r in playbook_registry.list_rules(enabled_only=enabled_only)]}
+
+
+@router.get("/workbench")
+async def get_legal_workbench_page():
+    """提供轻量自包含法律智能体实务工作台界面"""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    page_path = os.path.join(repo_root, "html", "legal_workbench.html")
+    if not os.path.exists(page_path):
+        raise HTTPException(status_code=404, detail="法律工作台页面文件未找到")
+    return FileResponse(page_path, media_type="text/html; charset=utf-8")
 
 
 @router.post("/playbooks")

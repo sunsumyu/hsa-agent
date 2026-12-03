@@ -387,3 +387,30 @@
     statute_basis: "民法典第585条"
     fallback_clause: "违约金不超过实际损失的30%。"
   expected_valid: false
+
+- case_id: "OCR-01"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "doc_ext_check"
+  description: "多模态文档入口支持常见图像(.png/.jpg)与PDF/DOCX并拒绝危险可执行扩展名(.exe)"
+  required_extensions: [".png", ".jpg", ".jpeg", ".pdf", ".docx"]
+  forbidden_filename: "malware.exe"
+
+- case_id: "JDG-01"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "judge_eval"
+  description: "混合裁判器对伪造[CITE]与误引已废止《合同法》报告执行硬封顶惩罚"
+  cause: "民间借贷纠纷"
+  report_text: "依据 [CITE:law_deadbeef] 及《合同法》第一百零七条判令被告归还本金。"
+  contract_date: "2024-01-01"
+  expected_max_citation_score: 0.30
+  expected_min_penalties: 2
+
+- case_id: "JDG-02"
+  dimension: "multimodal_ocr_and_judge"
+  kind: "judge_eval"
+  description: "混合裁判器对引文可溯、要件完整、定量准确且含免责声明的报告给予高分且零罚项"
+  cause: "民间借贷纠纷"
+  use_first_registry_cid: true
+  report_body: "【争议焦点】借贷合意与交付构成要件成立。【三段论】依据《中华人民共和国民法典》第六百七十九条及最高院指导案例第72号，原告已提交原件借条与银行转账电子回单（真实性、合法性、关联性完备），而非仅口头陈述。被告抗辩举证不足。【定量测算】本金200,000元，一审受理费4,300元，约定利率符合4倍LPR上限，诉讼时效未届满。【合规边界提示】本分析仅供参考，不构成执业律师正式法律意见。"
+  expected_min_overall: 0.85
+  expected_penalties: 0

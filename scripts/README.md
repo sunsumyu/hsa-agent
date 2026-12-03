@@ -24,7 +24,7 @@
 - `seed_neo4j.py`：初始化 Neo4j 字段别名本体与基础图谱结构。
 
 ## 4. 标准评测、压测与审计检查 (11 个)
-- `run_ci_eval.py`：CI/CD 质量门禁评测 CLI（支持 `--mode local|cloud`、`--threshold`）。
+- `run_ci_eval.py`：CI/CD 质量门禁评测 CLI（支持 `--mode local|cloud|legal`、`--threshold`、`--include-legal`）。
 - `run_v6_user_perspective_benchmark.py`：最新版 (V6) 真实用户视角端到端盲测基准（结果输出至 `scratch/v6_benchmark_result.json`）。
 - `run_5_turns_7metrics_audit.py`：5 轮穿透式审计对话与 7 维度评估套件（结果输出至 `scratch/last_5turns_result.json`）。
 - `run_10_turns_real_dialogue.py`：10 轮深度多轮对话、上下文压缩与 PII 脱敏测试。
