@@ -14,8 +14,8 @@ Tests:
 import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 
-from app.skills.sql.sql_execution_pipeline import execute_audit_sql_pipeline
-from app.infra.db_conn import SqlExecError
+from domains.hsa.skills.sql.sql_execution_pipeline import execute_audit_sql_pipeline
+from domains.hsa.infra.db_conn import SqlExecError
 
 
 class MockClient:
@@ -102,7 +102,7 @@ async def test_sql_execution_infra_error_handling():
     assert isinstance(res, dict)
     assert res.get("status") == "ERROR"
     assert res.get("is_infra_error") is True
-    assert "ClickHouse 数据库未启动或不可达" in res.get("error_message")
+    assert "智能稽核服务暂时不可用" in res.get("error_message")
 
 
 @pytest.mark.asyncio
@@ -120,7 +120,7 @@ async def test_sql_execution_auto_healing_retry():
 
     # healing rule returns a modified sql to trigger retry
     healed_sql = "SELECT count(*) FROM fqz_gz_jzsj_all_ql WHERE setl_time >= '2024-01-01'"
-    with patch("app.core.protocol.clickhouse_error_healer.heal_clickhouse_execution_error", return_value=healed_sql):
+    with patch("domains.hsa.protocol.clickhouse_error_healer.heal_clickhouse_execution_error", return_value=healed_sql):
         res = await execute_audit_sql_pipeline(
             "SELECT count(*), toDate(start_date) FROM fqz_gz_jzsj_all_ql WHERE setl_time >= '2024-01-01'",
             return_raw=True,

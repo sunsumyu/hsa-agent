@@ -7,7 +7,7 @@ import asyncio
 
 
 def test_clickhouse_error_healer_import_and_code6():
-    from app.core.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
 
     sql_with_tab = "SELECT toDateTime('2024-01-01\t12:00:00') FROM test_table"
     err = "Code: 6. DB::Exception: CANNOT_PARSE_TEXT"
@@ -19,7 +19,7 @@ def test_clickhouse_error_healer_import_and_code6():
 
 
 def test_clickhouse_error_healer_code215():
-    from app.core.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
 
     sql = "SELECT dept_name, count(*) FROM fqz_gz_jzsj_all_ql GROUP BY setl_id"
     err = "Code: 215. DB::Exception: Column 'dept_name' is not under aggregate function and not in GROUP BY"
@@ -30,7 +30,7 @@ def test_clickhouse_error_healer_code215():
 
 
 def test_clickhouse_error_healer_code184():
-    from app.core.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
 
     sql = "SELECT count(*) AS setl_id FROM fqz_gz_jzsj_all_ql WHERE setl_id > 10"
     err = "Code: 184. DB::Exception: Aggregate function is found in WHERE in query"
@@ -42,7 +42,7 @@ def test_clickhouse_error_healer_code184():
 
 @pytest.mark.asyncio
 async def test_execute_with_auto_heal_success():
-    from app.core.protocol.clickhouse_error_healer import execute_with_auto_heal
+    from domains.hsa.protocol.clickhouse_error_healer import execute_with_auto_heal
 
     call_count = 0
 
@@ -59,3 +59,20 @@ async def test_execute_with_auto_heal_success():
     assert call_count == 2
     assert records == [{"ok": 1}]
     assert "bad_col" in final_sql
+
+
+def test_heal_group_by_215_does_not_leak_across_ctes():
+    """当报错来自无 GROUP BY 的内层 CTE `base` 时，严禁把列错塞进外层 `fp` 的 GROUP BY。"""
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+
+    sql = (
+        "WITH base AS (SELECT psn_no AS psn_id, any(psn_name) AS psn_name FROM fqz_fymx_test), "
+        "fp AS (SELECT psn_id, count(*) AS c FROM base GROUP BY psn_id) "
+        "SELECT * FROM fp"
+    )
+    err = (
+        "Code: 215. DB::Exception: Column 'default.fqz_fymx_test.psn_no' "
+        "is not under aggregate function and not in GROUP BY keys. In query base."
+    )
+    healed = heal_clickhouse_execution_error(sql, err)
+    assert healed is None or "GROUP BY psn_id, psn_no" not in healed

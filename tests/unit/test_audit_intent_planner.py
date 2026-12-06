@@ -4,7 +4,7 @@ Unit tests for AuditIntentPlanner (Plan-and-Solve 意图抽象规划器).
 """
 
 import pytest
-from app.core.planning.audit_intent_planner import (
+from domains.hsa.planning.audit_intent_planner import (
     AuditIntentPlanner,
     AuditIntent,
     AuditArchetype

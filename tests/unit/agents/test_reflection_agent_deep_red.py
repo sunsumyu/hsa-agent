@@ -1,9 +1,11 @@
 import pytest
 from unittest.mock import AsyncMock, patch
 from langchain_core.messages import AIMessage, HumanMessage
-from app.agents.reflection_diagnostic_policy import ReflectionDiagnosticPolicy
-from app.agents.reflection_prompt_assembler import ReflectionPromptAssembler
-from app.agents.reflection_agent import AuditReflectionAgent
+from domains.hsa.agents.reflection_agent import (
+    AuditReflectionAgent,
+    ReflectionDiagnosticPolicy,
+    ReflectionPromptAssembler,
+)
 
 
 def test_diagnostic_policy_escape_hatch_threshold():
@@ -17,6 +19,7 @@ def test_diagnostic_policy_escape_hatch_threshold():
     assert isinstance(escape_msg, AIMessage)
     assert "已进入降级报告模式" in escape_msg.content
     assert "受限核查报告" in escape_msg.content
+    assert "严禁向用户暴露" in escape_msg.content
 
 
 def test_reflection_prompt_assembler_truncation_and_context():

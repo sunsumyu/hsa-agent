@@ -8,7 +8,7 @@ Unit tests for usage and misc API routes and ResponseEnvelope deep module:
 - /agent/metrics & /agent/statistics
 - /agent/history
 - /agent/trajectory
-- ResponseEnvelope & APIExceptionHandler contracts
+- ResponseEnvelope & APIExceptionHandler contracts (未归类异常原文仅管理员可见)
 """
 
 import pytest
@@ -27,6 +27,23 @@ def app_client():
     app.include_router(usage_router)
     app.include_router(misc_router)
     return TestClient(app, raise_server_exceptions=False)
+
+
+ADMIN_TOKEN = "unit-admin-token"
+
+
+def _client_for(monkeypatch, *, admin: bool) -> TestClient:
+    """错误出口按受众分流：管理员身份只来自服务端令牌，测试客户端默认是普通用户。"""
+    monkeypatch.delenv("ARGUS_ADMIN_TOKEN", raising=False)
+    headers = {}
+    if admin:
+        monkeypatch.setenv("ARGUS_ADMIN_TOKEN", ADMIN_TOKEN)
+        headers["X-Argus-Admin-Token"] = ADMIN_TOKEN
+    app = FastAPI()
+    register_api_exception_handlers(app)
+    app.include_router(usage_router)
+    app.include_router(misc_router)
+    return TestClient(app, raise_server_exceptions=False, headers=headers)
 
 
 def test_usage_stats_and_reset(app_client):
@@ -69,30 +86,35 @@ def test_misc_routes(app_client):
     assert resp_traj.json()["status"] == "deprecated"
 
 
-def test_usage_stats_error_enveloped(app_client, monkeypatch):
+@pytest.mark.parametrize("admin", [False, True], ids=["end-user", "admin"])
+def test_usage_stats_error_enveloped(monkeypatch, admin):
+    """未归类异常：普通用户只收通用提示与追踪编号，管理员收原文。"""
     from app.infra.usage_tracker import usage_tracker
     def raise_err():
         raise RuntimeError("UsageTracker failure")
     monkeypatch.setattr(usage_tracker, "get_governance_snapshot", raise_err)
 
-    resp = app_client.get("/api/usage/stats")
+    resp = _client_for(monkeypatch, admin=admin).get("/api/usage/stats")
     assert resp.status_code == 500
     data = resp.json()
     assert data["ok"] is False
-    assert "UsageTracker failure" in data.get("error", "")
+    assert ("UsageTracker failure" in data.get("error", "")) is admin
+    assert ("追踪编号" in data.get("error", "")) is (not admin)
 
 
-def test_usage_reset_blacklists_error_enveloped(app_client, monkeypatch):
+@pytest.mark.parametrize("admin", [False, True], ids=["end-user", "admin"])
+def test_usage_reset_blacklists_error_enveloped(monkeypatch, admin):
     from app.infra.usage_tracker import usage_tracker
     def raise_reset_err():
         raise RuntimeError("Reset failed")
     monkeypatch.setattr(usage_tracker, "reset_blacklists", raise_reset_err)
 
-    resp = app_client.post("/api/usage/reset-blacklists")
+    resp = _client_for(monkeypatch, admin=admin).post("/api/usage/reset-blacklists")
     assert resp.status_code == 500
     data = resp.json()
     assert data["ok"] is False
-    assert "Reset failed" in data.get("error", "")
+    assert ("Reset failed" in data.get("error", "")) is admin
+    assert ("追踪编号" in data.get("error", "")) is (not admin)
 
 
 def test_response_envelope_contracts():
@@ -114,7 +136,8 @@ def test_response_envelope_contracts():
     assert err_data["details"] == {"field": "strategy"}
 
 
-def test_api_exception_handler_middleware():
+def test_api_exception_handler_middleware(monkeypatch):
+    monkeypatch.delenv("ARGUS_ADMIN_TOKEN", raising=False)
     test_app = FastAPI()
     register_api_exception_handlers(test_app)
 
@@ -154,8 +177,16 @@ def test_api_exception_handler_middleware():
     assert r_http.json()["ok"] is False
     assert "Access forbidden" in r_http.json()["error"]
 
-    # 4. 验证通用未捕获异常 -> 500
+    # 4. 验证通用未捕获异常 -> 500：普通用户只收通用提示与追踪编号，原始异常不外泄
     r_rt = client.get("/test/runtime-error")
     assert r_rt.status_code == 500
     assert r_rt.json()["ok"] is False
-    assert "Database connection dropped" in r_rt.json()["error"]
+    assert "Database connection dropped" not in r_rt.json()["error"]
+    assert "内部服务器错误" in r_rt.json()["error"]
+    assert "追踪编号" in r_rt.json()["error"]
+
+    # 5. 管理员（服务端令牌确认）仍拿到原文用于排查
+    monkeypatch.setenv("ARGUS_ADMIN_TOKEN", ADMIN_TOKEN)
+    r_admin = client.get("/test/runtime-error", headers={"Authorization": f"Bearer {ADMIN_TOKEN}"})
+    assert r_admin.status_code == 500
+    assert "Database connection dropped" in r_admin.json()["error"]

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 import pytest
 from unittest.mock import MagicMock
-from app.core.observability.feedback_collector import FeedbackCollector
+from app.core.observability.governance import FeedbackCollector
 
 def test_record_feedback_accepted():
     mock_client = MagicMock()

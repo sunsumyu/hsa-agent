@@ -143,25 +143,27 @@ class PromptRegistry:
 
     def _load_all(self) -> Dict[str, PromptEntry]:
         """实际加载逻辑; 调用方必须持有 self._lock。构建局部缓存并整体返回。"""
+        from cores.domains.registry import DomainRegistry
+
         cache: Dict[str, PromptEntry] = {}
+        search_dirs = [self._dir] + [Path(d) for d in DomainRegistry.collect_prompts_dirs()]
 
-        if not self._dir.exists():
-            logger.warning(f"[PromptRegistry] Prompts directory not found: {self._dir}")
-            return cache
-
-        for yaml_file in sorted(self._dir.glob("*.yaml")):
-            try:
-                with open(yaml_file, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                if not data or "system_template" not in data:
-                    logger.warning(f"[PromptRegistry] Skipping invalid file: {yaml_file.name}")
-                    continue
-                prompt_id = data.get("id", yaml_file.stem)
-                entry = PromptEntry(prompt_id, data)
-                cache[prompt_id] = entry
-                logger.debug(f"[PromptRegistry] Loaded {entry}")
-            except Exception as e:
-                logger.error(f"[PromptRegistry] Failed to load {yaml_file.name}: {e}")
+        for prompt_dir in search_dirs:
+            if not prompt_dir.exists():
+                continue
+            for yaml_file in sorted(prompt_dir.glob("*.yaml")):
+                try:
+                    with open(yaml_file, "r", encoding="utf-8") as f:
+                        data = yaml.safe_load(f)
+                    if not data or "system_template" not in data:
+                        logger.warning(f"[PromptRegistry] Skipping invalid file: {yaml_file.name}")
+                        continue
+                    prompt_id = data.get("id", yaml_file.stem)
+                    entry = PromptEntry(prompt_id, data)
+                    cache[prompt_id] = entry
+                    logger.debug(f"[PromptRegistry] Loaded {entry}")
+                except Exception as e:
+                    logger.error(f"[PromptRegistry] Failed to load {yaml_file.name}: {e}")
 
         return cache
 

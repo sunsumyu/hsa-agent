@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 
 from app.api.envelope import register_api_exception_handlers
 from app.api.routes.chat import router as chat_router
-from app.api.routes.legal_chat import router as legal_router
+from domains.legal.api.routes.legal_chat import router as legal_router
 from app.api.routes.streams import router as streams_router
 from app.api.stream_replay_buffer import StreamReplayBuffer, stream_replay_buffer
 
@@ -154,7 +154,7 @@ def test_http_resume_enforces_user_isolation_and_replays_chat_and_legal():
         yield "data: {\"node\": \"ALIGNER\"}\n\n"
         yield "data: [DONE]\n\n"
 
-    with patch("app.api.routes.legal_chat.legal_stream_generator", side_effect=fake_legal_gen):
+    with patch("domains.legal.api.routes.legal_chat.legal_stream_generator", side_effect=fake_legal_gen):
         legal_resp = client.post(
             "/legal/chat",
             json={"thread_id": "leg-1", "message": "借款合同核查"},

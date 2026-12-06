@@ -18,7 +18,7 @@ async def test_coordinate_stream_blocks_concurrent_same_session():
         yield False
 
     with patch("app.infra.redis_client.RedisClient.dist_lock", mock_dist_lock):
-        with patch("app.api.chat_stream_coordinator.get_graph_executor") as mock_executor:
+        with patch("domains.hsa.api.hsa_stream_coordinator.get_graph_executor") as mock_executor:
             generator = coordinator.coordinate_stream(
                 request=req,
                 background_tasks=bg_tasks,

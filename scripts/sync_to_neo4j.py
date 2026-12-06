@@ -1,6 +1,6 @@
 
 from loguru import logger
-from app.infra.db_conn import get_clickhouse_client
+from domains.hsa.infra.db_conn import get_clickhouse_client
 from app.infra.neo4j_manager import neo4j_manager
 from dotenv import load_dotenv
 

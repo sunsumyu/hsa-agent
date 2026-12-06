@@ -188,8 +188,10 @@ class ContextualQueryRewriter:
 
         # 2. 仅在内存无便签且非会话隔离模式时，检查物理便签文件
         if not notes:
-            from app.skills.federated.audit_note_store import audit_note_store
-            content = audit_note_store.read_raw_text()
+            from cores.domains.protocols import NoteStoreProtocol, resolve_typed_service
+
+            note_store = resolve_typed_service("audit_note_store", NoteStoreProtocol)
+            content = note_store.read_raw_text() if note_store is not None else ""
             if content:
                 m_paren = re.findall(r"[（(]([^\s，。：()（）]+(?:医院|卫生院|诊所|中心|门诊部|卫生室|药房|药店))[)）]", content)
                 for cand in reversed(m_paren):

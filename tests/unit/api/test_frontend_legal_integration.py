@@ -3,7 +3,7 @@ tests/unit/api/test_frontend_legal_integration.py
 ==================================================
 测试 argus-frontend (Rust Yew/WASM) 与后端 Legal Agent 接口全面打通契约:
 1. GET /agent/models: 包含置顶的 'legal-agent' 及其元数据
-2. POST /agent/chat (显式 modelId='legal-agent'): 前端协议事件流 (ENGINE, STATUS, Markdown, RESOURCE)
+2. POST /agent/chat (显式 modelId='legal-agent'): 前端协议事件流 (STATUS, Markdown；ENGINE/RESOURCE 仅管理员可见)
 3. POST /agent/chat (自动路由 modelId='auto' + 法律意图关键词): 智能路由到 Legal Agent
 4. GET /agent/history: 正确拉取历史记录
 """
@@ -15,6 +15,12 @@ from starlette.testclient import TestClient
 from app.api.routes.misc import router as misc_router
 from app.api.routes.chat import router as chat_router
 from app.api.envelope import register_api_exception_handlers
+
+
+@pytest.fixture(autouse=True)
+def _no_admin_token(monkeypatch):
+    """测试客户端非本机直连：受众恒为普通用户，断言不受本机环境影响。"""
+    monkeypatch.delenv("ARGUS_ADMIN_TOKEN", raising=False)
 
 
 @pytest.fixture
@@ -60,7 +66,7 @@ def test_chat_stream_explicit_legal_model(api_client):
     assert resp1.status_code == 200
     raw1 = resp1.text
 
-    assert "[[[ENGINE:Argus-Legal-Agent]]]" in raw1
+    assert "[[[ENGINE" not in raw1  # 引擎型号属诊断信息，普通用户不可见
     assert "[[[STATUS:" in raw1
     assert "### 📋 一、涉案案情事实认定与证据审查" in raw1
     assert "### 🎯 二、法定构成要件与争议焦点" in raw1
@@ -69,7 +75,7 @@ def test_chat_stream_explicit_legal_model(api_client):
     assert "法理门禁刚性拦截" in raw1 or "款项交付" in raw1
     assert "人工介入核验" in raw1
     assert "跳过" in raw1
-    assert "[[[RESOURCE:" in raw1
+    assert "[[[RESOURCE:" not in raw1  # 算力遥测仅管理员可见
 
     # 第 2 轮：用户补充提交转账回单原件 -> 自动从挂起点恢复，重新审查并通过门禁，出具法官心证
     payload_turn2 = {
@@ -97,7 +103,7 @@ def test_chat_stream_auto_routing_legal_keywords(api_client):
     assert resp.status_code == 200
     raw_text = resp.text
 
-    assert "[[[ENGINE:Argus-Legal-Agent]]]" in raw_text
+    assert "[[[ENGINE" not in raw_text  # 引擎型号属诊断信息，普通用户不可见
     assert "买卖合同纠纷" in raw_text
     assert "### 📋 一、涉案案情事实认定与证据审查" in raw_text
 

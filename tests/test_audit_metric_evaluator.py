@@ -6,7 +6,7 @@ tests/test_audit_metric_evaluator.py
 """
 
 import pytest
-from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
+from domains.hsa.reporting.audit_metric_evaluator import AuditMetricEvaluator
 
 
 def test_eval_exact_records_simple_list():

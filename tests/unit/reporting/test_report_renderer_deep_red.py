@@ -8,8 +8,8 @@ tests/unit/reporting/test_report_renderer_deep_red.py
 """
 
 import pytest
-from app.reporting.conclusion_prompt_builder import build_conclusion_prompt
-from app.reporting.report_renderer import AuditReportRenderer, RenderedReport
+from domains.hsa.reporting.conclusion_prompt_builder import build_conclusion_prompt
+from domains.hsa.reporting.report_renderer import AuditReportRenderer, RenderedReport
 
 
 def test_build_conclusion_prompt_restricted():
@@ -83,3 +83,43 @@ def test_report_renderer_six_chapters_assembly():
     # 敏感字段必须被脱敏或过滤
     assert "13800000000" not in md
     assert "张三" not in md
+
+
+def test_render_user_default_report_blocks_all_internal_leaks():
+    """默认用户报告不得泄露物理表名、英文列名、SQL 源码、Mermaid 源码与内部算力元数据。"""
+    renderer = AuditReportRenderer()
+    report = renderer.render(
+        user_question="帮我筛一下短期内高频反复开取慢病药、累计购药量明显超出常规用药周期的参保人名单",
+        llm_conclusion="经核查发现 1 名参保人存在跨机构超周期开药嫌疑。",
+        raw_data=[
+            {"psn_no": "P100", "fixmedins_code": "H001", "cnt": 8, "medfee_sumamt": 3200.0}
+        ],
+        sql_query="SELECT psn_no, fixmedins_code, count(*) AS cnt, sum(medfee_sumamt) FROM fqz_gz_jzsj_all_ql GROUP BY psn_no, fixmedins_code",
+        sql_history=["SELECT psn_no FROM fqz_gz_jzsj_all_ql"],
+        table_info="fqz_gz_jzsj_all_ql",
+        total_amount=3200.0,
+        finding_count=1,
+        methodology="滚动 90 天窗口，同一药品购药频次 >= 6 次",
+        audit_metadata={
+            "trace_id": "N/A",
+            "audit_model_id": "ppio-lightweight",
+            "audit_latency_ms": 20425.1,
+            "audit_timestamp": 1718000000,
+        },
+    )
+    md = report.markdown
+    assert "| 参保人编号 | 定点机构编码 | 记录数 | 医疗总费用 |" in md
+    assert "医保结算主记录" in md
+    for leaked in (
+        "fqz_gz_jzsj_all_ql",
+        "SELECT ",
+        "psn_no",
+        "fixmedins_code",
+        "medfee_sumamt",
+        "```mermaid",
+        "gantt",
+        "ppio-lightweight",
+        "推理总耗时",
+        "SQL 固化留痕",
+    ):
+        assert leaked not in md, f"默认用户报告泄露内部技术细节: {leaked}"

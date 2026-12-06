@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from langchain_core.messages import AIMessage
 
 # 待实现的深模块
-from app.agents.fast_route_executor import (
+from domains.hsa.agents.fast_route_executor import (
     execute_fast_route_bypass,
     FastRouteExecutionResult,
 )
@@ -45,8 +45,8 @@ async def test_fast_route_success_bypass():
 
     mock_results = [{"raw_data": '[{"psn_no": "P001", "fee": 100}]'}]
 
-    with patch("app.agents.fast_route_executor.invoke_tools_safely", new_callable=AsyncMock) as mock_invoke, \
-         patch("app.agents.fast_route_executor.tool_evidence_extractor") as mock_extractor:
+    with patch("domains.hsa.agents.fast_route_executor.invoke_tools_safely", new_callable=AsyncMock) as mock_invoke, \
+         patch("domains.hsa.agents.fast_route_executor.tool_evidence_extractor") as mock_extractor:
         
         mock_invoke.return_value = mock_results
         mock_evidence = MagicMock()
@@ -86,8 +86,8 @@ async def test_fast_route_fallback_to_llm_when_empty_result():
     }
     tracer = StructuredTracer(session_id="test_sess")
 
-    with patch("app.agents.fast_route_executor.invoke_tools_safely", new_callable=AsyncMock) as mock_invoke, \
-         patch("app.agents.fast_route_executor.tool_evidence_extractor") as mock_extractor:
+    with patch("domains.hsa.agents.fast_route_executor.invoke_tools_safely", new_callable=AsyncMock) as mock_invoke, \
+         patch("domains.hsa.agents.fast_route_executor.tool_evidence_extractor") as mock_extractor:
         
         mock_invoke.return_value = []
         mock_evidence = MagicMock()

@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock
 from langchain_core.messages import AIMessage
-from app.multi_agent.graph_detective_agent import GraphDetectiveSubagent
+from domains.hsa.multi_agent.graph_detective_agent import GraphDetectiveSubagent
 
 
 @pytest.mark.asyncio
@@ -66,7 +66,7 @@ async def test_graph_detective_gracefully_degrades_when_neo4j_offline():
 
 def test_graph_only_tools_schema_has_no_fqz_leak():
     import json
-    from app.multi_agent.graph_detective_agent import build_graph_only_tools
+    from domains.hsa.multi_agent.graph_detective_agent import build_graph_only_tools
 
     for tool in build_graph_only_tools():
         blob = json.dumps(

@@ -7,7 +7,7 @@ tests/unit/reporting/test_conclusion_orchestrator_red.py
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from langchain_core.messages import AIMessage
-from app.reporting.conclusion_orchestrator import resolve_conclusion
+from domains.hsa.reporting.conclusion_orchestrator import resolve_conclusion
 
 
 @pytest.mark.asyncio
@@ -96,7 +96,11 @@ async def test_resolve_conclusion_restricted_fallback():
         max_retries=1,
     )
     assert is_restricted is True
-    assert "受限" in conclusion or "未产出确切违规结论" in conclusion or "记录" in conclusion
+    assert "未产出确切违规结论" in conclusion
+    assert "不代表" in conclusion
+    # 内部错误原因只进后端日志，不得出现在用户可见结论中
+    assert "REACHED_MAX_RETRIES" not in conclusion
+    assert "尝试多次仍失败" not in conclusion
 
 
 @pytest.mark.asyncio
@@ -132,3 +136,30 @@ async def test_resolve_conclusion_injects_retrieved_citations_into_llm_prompt():
     sent_prompt = mock_chat.call_args.kwargs["messages"][0].content
     assert "[CITE:law_99887766]" in sent_prompt
     assert "《医疗保障基金使用监督管理条例》第十五条" in sent_prompt
+
+
+@pytest.mark.asyncio
+async def test_resolve_conclusion_rejects_contaminated_coder_summary():
+    """含 COUNT(*)/trim()/向量库 等技术术语的 Coder 总结严禁直通复用，必须交由 Reporter 重述。"""
+    contaminated = (
+        "## 核查结果\n经对明细费用表执行单阶段聚合核查，按 COUNT(*) 口径统计并经 trim() 清洗，"
+        "检出 98 条记录。本次核查未挂载向量库法条台账。"
+    )
+    state = {
+        "metadata": {"user_question": "排查高频开药"},
+        "sql_query": "SELECT psn_no FROM fqz_fymx_test",
+        "messages": [AIMessage(content=contaminated)],
+    }
+    mock_chat = AsyncMock(return_value=MagicMock(content="本次核查发现 98 条高频开药异常记录。"))
+    with patch("app.core.llm_provider.llm_provider.chat", mock_chat):
+        conclusion, is_restricted = await resolve_conclusion(
+            state=state,
+            raw_data_list=[{"psn_no": "P1", "medfee_sumamt": 100.0}],
+            hard_count=98,
+            hard_sum=4378.14,
+        )
+
+    assert not is_restricted
+    mock_chat.assert_awaited_once()
+    assert "COUNT(*)" not in conclusion
+    assert "向量库" not in conclusion

@@ -35,8 +35,12 @@ def test_allows_grounded_freeform_citation_and_blocks_hallucinated_statute():
     res = enforce_citation_grounding(text, _sample_ledger(), strict=True)
     assert "《医疗保障基金使用监督管理条例》第十五条" in res.sanitized_text
     assert "《中华人民共和国医保反欺诈特别法》第九十九条" not in res.sanitized_text
-    assert "[已拦截未核验法规引用]" in res.sanitized_text
+    assert "[已拦截未核验法规引用]" not in res.sanitized_text
+    assert "相关医保监管规定" in res.sanitized_text
     assert any("医保反欺诈特别法" in b for b in res.blocked_citations)
+
+    admin_res = enforce_citation_grounding(text, _sample_ledger(), strict=True, include_internal_metadata=True)
+    assert "[已拦截未核验法规引用]" in admin_res.sanitized_text
 
 
 def test_blocks_hallucinated_article_number_on_real_law():
@@ -105,7 +109,8 @@ def test_blocks_non_hex_fabricated_cite_markers():
     assert res.blocked_citations == ["[CITE:law_xyz]", "[CITE:FAKE_99]"]
     assert "[CITE:law_xyz]" not in res.sanitized_text
     assert "[CITE:FAKE_99]" not in res.sanitized_text
-    assert res.sanitized_text.count("[已拦截未核验法规引用]") == 2
+    assert "[已拦截未核验法规引用]" not in res.sanitized_text
+    assert res.sanitized_text.count("相关医保监管规定") == 2
 
 
 def test_non_strict_mode_still_redacts_fabricated_cite_marker():
@@ -114,7 +119,8 @@ def test_non_strict_mode_still_redacts_fabricated_cite_marker():
     assert res.passed is False
     assert res.blocked_citations == ["[CITE:law_deadbeef]"]
     assert "[CITE:law_deadbeef]" not in res.sanitized_text
-    assert "[已拦截未核验法规引用]" in res.sanitized_text
+    assert "[已拦截未核验法规引用]" not in res.sanitized_text
+    assert "相关医保监管规定" in res.sanitized_text
 
 
 def test_blocks_sub_article_suffix_hallucination_and_allows_exact_match():
@@ -157,7 +163,8 @@ def test_blocks_bare_doc_ref_when_unverified_and_preserves_grounded_ones():
     assert "医保发〔2023〕X号" not in res.sanitized_text
     assert "国家医保局第99号令第十条" not in res.sanitized_text
     assert res.blocked_citations == ["医保发〔2023〕X号", "国家医保局第99号令第十条"]
-    assert "医保发〔2021〕48号指引.md" in res.sanitized_text
+    assert "《医保发〔2021〕48号指引》第十条" in res.sanitized_text
+    assert ".md" not in res.sanitized_text
 
     grounded = "根据医保发〔2021〕48号第十条执行。"
     res_ok = enforce_citation_grounding(grounded, ledger, strict=True)

@@ -14,9 +14,11 @@ import pytest
 from fastapi import BackgroundTasks, FastAPI, Request
 from starlette.testclient import TestClient
 
-import app.api.legal_stream_coordinator as lsc_mod
-from app.api.chat_stream_coordinator import ChatStreamCoordinator, _is_legal_request
-from app.api.legal_stream_coordinator import LegalStreamCoordinator
+import domains.legal.api.legal_stream_coordinator as lsc_mod
+from app.api.chat_stream_coordinator import ChatStreamCoordinator
+from app.api.egress.contracts import Audience
+from domains.legal.api.legal_stream_coordinator import LegalStreamCoordinator
+from domains.legal.plugin import LegalDomainPlugin
 from app.api.routes.chat import router as chat_router
 from app.core.memory.history import HistoryManager
 from app.core.memory.session_store import SessionStore
@@ -24,14 +26,17 @@ from app.core.memory.session_store import SessionStore
 
 def test_is_legal_request_respects_explicit_audit_model_id():
     msg = "核查医院采购合同违约金与货款结算异常情况"
-    assert _is_legal_request("audit-agent", msg) is False
-    assert _is_legal_request("AUDIT", msg) is False
-    assert _is_legal_request("legal-agent", "排查骨水泥重复收费") is True
-    assert _is_legal_request(None, msg) is True
+    matcher = LegalDomainPlugin().matches_chat_request
+    assert matcher("audit-agent", msg) is False
+    assert matcher("AUDIT", msg) is False
+    assert matcher("legal-agent", "排查骨水泥重复收费") is True
+    assert matcher(None, msg) is True
 
 
 @pytest.mark.asyncio
-async def test_legal_stream_direct_mode_emits_typed_sse_and_title(tmp_path):
+@pytest.mark.parametrize("audience", [Audience.END_USER, Audience.ADMIN], ids=["end-user", "admin"])
+async def test_legal_stream_direct_mode_emits_typed_sse_and_title(tmp_path, audience):
+    """法律流 SSE：engine / version / resource 仅管理员可见；阶段状态、意见正文、标题与结束信封对所有受众下发"""
     store = SessionStore(db_path=str(tmp_path / "sessions.db"))
     history_mgr = HistoryManager(storage_dir=str(tmp_path / "history"))
     coord = LegalStreamCoordinator()
@@ -46,23 +51,27 @@ async def test_legal_stream_direct_mode_emits_typed_sse_and_title(tmp_path):
         chunks = [
             pkt
             async for pkt in coord.coordinate_legal_stream(
-                session_id="legal-sse-direct-1",
+                session_id=f"legal-sse-direct-{audience.value}",
                 message="【模式：合同审查】请审核采购合同违约金条款。",
                 background_tasks=bg_tasks,
                 is_sse=True,
+                audience=audience,
             )
         ]
 
     full_text = "".join(chunks)
-    assert "event: engine\ndata: Argus-Legal-Agent\n\n" in full_text
-    assert "event: version\ndata: Argus-Legal-v2.0\n\n" in full_text
+    for admin_only in (
+        "event: engine\ndata: Argus-Legal-Agent\n\n",
+        "event: version\ndata: Argus-Legal-v2.0\n\n",
+        "event: resource\n",
+    ):
+        assert (admin_only in full_text) is (audience is Audience.ADMIN), f"{admin_only!r} 可见性应为 {audience}"
     assert "event: status\n" in full_text
     assert "event: message\ndata: 【审查意见】违约金上限需按 LPR 校准。\n\n" in full_text
-    assert "event: resource\n" in full_text
     assert "event: session_title\n" in full_text
     assert "event: done\ndata: [DONE]\n\n" in full_text
     assert "[[[" not in full_text
-    assert len(history_mgr.get_history("legal-sse-direct-1")) == 2
+    assert len(history_mgr.get_history(f"legal-sse-direct-{audience.value}")) == 2
     bg_tasks.add_task.assert_called_once()
 
 
@@ -149,11 +158,11 @@ async def test_chat_coordinator_routes_audit_and_legal_with_sse():
     bg = MagicMock(spec=BackgroundTasks)
 
     with (
-        patch("app.api.chat_stream_coordinator.get_graph_executor", return_value=(mock_executor, "default")) as mock_exec,
+        patch("domains.hsa.api.hsa_stream_coordinator.get_graph_executor", return_value=(mock_executor, "default")) as mock_exec,
         patch("app.core.memory.history.HistoryManager.get_history", return_value=[]),
         patch("app.core.memory.history.HistoryManager.save_turn"),
         patch("app.core.memory.history.HistoryManager.dump_debug_history"),
-        patch("app.api.chat_stream_coordinator.session_store.record_turn", return_value={"title": "审计复核", "title_source": "fallback"}),
+        patch("domains.hsa.api.hsa_stream_coordinator.session_store.record_turn", return_value={"title": "审计复核", "title_source": "fallback"}),
     ):
         audit_chunks = [
             pkt
@@ -179,7 +188,7 @@ async def test_chat_coordinator_routes_audit_and_legal_with_sse():
         yield "event: message\ndata: 法律续聊响应\n\n"
         yield "event: done\ndata: [DONE]\n\n"
 
-    with patch("app.api.legal_stream_coordinator.legal_stream_coordinator.coordinate_legal_stream", side_effect=fake_legal_stream):
+    with patch("domains.legal.api.legal_stream_coordinator.legal_stream_coordinator.coordinate_legal_stream", side_effect=fake_legal_stream):
         legal_chunks = [
             pkt
             async for pkt in coord.coordinate_stream(
@@ -205,7 +214,7 @@ def test_http_legal_sse_roundtrip():
         yield "event: message\ndata: 法律流式测试正文\n\n"
         yield "event: done\ndata: [DONE]\n\n"
 
-    with patch("app.api.legal_stream_coordinator.legal_stream_coordinator.coordinate_legal_stream", side_effect=fake_legal_gen):
+    with patch("domains.legal.api.legal_stream_coordinator.legal_stream_coordinator.coordinate_legal_stream", side_effect=fake_legal_gen):
         resp = client.post(
             "/agent/chat?format=sse",
             json={"message": "核对借款合同利息", "model_id": "legal-agent", "session_id": "legal-http-1"},

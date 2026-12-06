@@ -9,15 +9,24 @@ from loguru import logger
 
 
 class ModelPoolRouter:
-    """算力池智能寻址与角色路由深模块"""
+    """算力池智能寻址与角色路由深模块。
+
+    封装三大核心路由能力：
+    1. 池内选优与自动降级链（`get_llm_from_pool`）：按权重/稳定性/余量选出主端点，
+       并将同池内其他未限流端点通过 LangChain `.with_fallbacks()` 串联为容灾链；
+    2. 按需自适应路由（`get_adaptive_llm`）：支持指定模型直连或按是否需要工具调用自动分池；
+    3. 角色绑定与冷却躲避（`get_llm_by_role`）：支持配置覆盖、角色优先端点绑定及冷却节点递归换绑。
+    """
 
     def __init__(self, pool_manager: Any = None, usage_tracker: Any = None, llm_factory: Any = None):
+        """支持按需延迟加载或外部注入池管理器、用量追踪器与模型工厂。"""
         self._pool_manager = pool_manager
         self._usage_tracker = usage_tracker
         self._llm_factory = llm_factory
 
     @property
     def pool_manager(self):
+        """延迟获取全局 `endpoint_pool_manager` 单例。"""
         if self._pool_manager is None:
             from app.infra.endpoint_pool_manager import endpoint_pool_manager
             self._pool_manager = endpoint_pool_manager
@@ -25,6 +34,7 @@ class ModelPoolRouter:
 
     @property
     def usage_tracker(self):
+        """延迟获取全局 `usage_tracker` 单例。"""
         if self._usage_tracker is None:
             from app.infra.usage_tracker import usage_tracker
             self._usage_tracker = usage_tracker
@@ -32,13 +42,14 @@ class ModelPoolRouter:
 
     @property
     def llm_factory(self):
+        """延迟构造 `LLMFactory` 实例。"""
         if self._llm_factory is None:
             from app.infra.llm_factory import LLMFactory
             self._llm_factory = LLMFactory()
         return self._llm_factory
 
     def get_llm_from_pool(self, pool_id: str) -> Tuple[Any, str]:
-        """从指定算力池中挑选最优端点与备用降级链"""
+        """从指定算力池选出最优主节点，并将其余健康备选节点挂载为 `with_fallbacks` 降级链。"""
         selected_ep = self.pool_manager.select_best_endpoint(pool_id)
         if not selected_ep:
             raise ValueError(f"!!! [算力枯竭] 池 {pool_id} 及其降级链已全部失效。")
@@ -49,6 +60,8 @@ class ModelPoolRouter:
         if pool:
             for ep in pool.endpoints:
                 if ep.id != selected_ep.id:
+                    if getattr(ep, "weight", 1) <= 0 or getattr(ep, "daily_quota", 1) <= 0:
+                        continue
                     is_safe, _, _, _ = self.usage_tracker.check_limit(ep.id)
                     if is_safe:
                         f_llm = self.llm_factory.create_llm(ep.id, ep)
@@ -66,7 +79,7 @@ class ModelPoolRouter:
         return main_llm, selected_ep.id
 
     def get_adaptive_llm(self, model_id: Optional[str] = None, require_tools: bool = True) -> Tuple[Any, str]:
-        """获取自适应降级 LLM 实例"""
+        """获取自适应降级 LLM 实例：指定 `model_id` 时精确匹配端点，否则按工具支持需求路由至 `tier-1-chat` 或 `tier-2-chat`。"""
         if model_id:
             for pool in self.pool_manager.pools.values():
                 for ep in pool.endpoints:
@@ -81,7 +94,7 @@ class ModelPoolRouter:
         retry_count: int = 0,
         config: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Any, str]:
-        """异步高可用角色路由与冷却换绑递归重试"""
+        """异步高可用角色路由：支持运行时 `model_override`、首试角色优先端点绑定及冷却节点最多 5 跳递归切换。"""
         model_override = None
         if config and isinstance(config, dict):
             model_override = config.get("configurable", {}).get("model_override")

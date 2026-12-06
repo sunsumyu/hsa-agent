@@ -1,5 +1,5 @@
 import pytest
-from app.core.context.direct_turn_handler import handle_direct_turn
+from app.core.context.direct_turn_dispatcher import handle_direct_turn
 from app.core.context.coreference_rewriter import coreference_rewriter
 
 

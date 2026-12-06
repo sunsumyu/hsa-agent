@@ -11,7 +11,7 @@ import pytest
 
 def test_consolidation_payload_contract_exists():
     # 尝试从 consolidator_agent 导入强类型契约
-    from app.agents.consolidator_agent import ConsolidationPayload, extract_consolidation_payload
+    from domains.hsa.agents.consolidator_agent import ConsolidationPayload, extract_consolidation_payload
     
     sample_state = {
         "tasks": ["排查超量开药"],
@@ -28,7 +28,7 @@ def test_consolidation_payload_contract_exists():
     assert payload.is_successful is True
 
 def test_consolidation_payload_identifies_failure():
-    from app.agents.consolidator_agent import ConsolidationPayload, extract_consolidation_payload
+    from domains.hsa.agents.consolidator_agent import ConsolidationPayload, extract_consolidation_payload
     
     failure_state = {
         "tasks": ["排查"],

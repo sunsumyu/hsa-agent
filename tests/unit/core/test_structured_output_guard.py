@@ -22,8 +22,8 @@ from app.core.protocol.structured_output_guard import (
     has_english_draft_leakage,
     parse_json_resilient,
 )
-from app.multi_agent.contracts import ExecutionTier
-from app.multi_agent.dynamic_supervisor import DynamicSupervisor, plan_execution_hybrid
+from domains.hsa.multi_agent.contracts import ExecutionTier
+from domains.hsa.multi_agent.dynamic_supervisor import DynamicSupervisor, plan_execution_hybrid
 
 
 class _SampleContract(BaseModel):

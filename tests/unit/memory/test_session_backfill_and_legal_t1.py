@@ -15,7 +15,7 @@ from fastapi import BackgroundTasks, FastAPI
 from starlette.testclient import TestClient
 
 from app.api.envelope import register_api_exception_handlers
-from app.api.legal_stream_coordinator import LegalStreamCoordinator
+from domains.legal.api.legal_stream_coordinator import LegalStreamCoordinator
 from app.api.routes import sessions as sessions_route
 from app.core.memory.history import HistoryManager
 from app.core.memory.session_backfill import backfill_legacy_history, infer_session_domain
@@ -91,7 +91,7 @@ def test_session_backfill_rest_endpoint(tmp_path, monkeypatch):
     resp = client.post("/agent/sessions/backfill")
     assert resp.status_code == 200
     assert resp.json()["data"]["imported"] == 1
-    assert client.get("/ins-fqz/agent/sessions/legacy_api_1").status_code == 200
+    assert client.get("/agent/sessions/legacy_api_1").status_code == 200
 
 
 @pytest.mark.asyncio
@@ -111,10 +111,10 @@ async def test_legal_stream_schedules_t1_title_refinement(tmp_path):
     bg_tasks = MagicMock(spec=BackgroundTasks)
 
     with (
-        patch("app.api.legal_stream_coordinator.session_store", store),
-        patch("app.api.legal_stream_coordinator.history_manager", history_mgr),
+        patch("domains.legal.api.legal_stream_coordinator.session_store", store),
+        patch("domains.legal.api.legal_stream_coordinator.history_manager", history_mgr),
         patch.dict(
-            "app.api.legal_stream_coordinator._DIRECT_MODE_SPECS",
+            "domains.legal.api.legal_stream_coordinator._DIRECT_MODE_SPECS",
             {"contract_review": ("审查中...", "REVIEWER", fake_reviewer, "areview")},
         ),
     ):
@@ -136,10 +136,10 @@ async def test_legal_stream_schedules_t1_title_refinement(tmp_path):
     bg_tasks.reset_mock()
     store.update_session("legal_t1_sess", title="人工锁定法律标题")
     with (
-        patch("app.api.legal_stream_coordinator.session_store", store),
-        patch("app.api.legal_stream_coordinator.history_manager", history_mgr),
+        patch("domains.legal.api.legal_stream_coordinator.session_store", store),
+        patch("domains.legal.api.legal_stream_coordinator.history_manager", history_mgr),
         patch.dict(
-            "app.api.legal_stream_coordinator._DIRECT_MODE_SPECS",
+            "domains.legal.api.legal_stream_coordinator._DIRECT_MODE_SPECS",
             {"contract_review": ("审查中...", "REVIEWER", fake_reviewer, "areview")},
         ),
     ):

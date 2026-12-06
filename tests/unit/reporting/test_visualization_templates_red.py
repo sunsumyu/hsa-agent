@@ -3,7 +3,7 @@ Red test for app/reporting/visualization_templates.py
 Testing deep module extraction of Mermaid visualization template rendering.
 """
 import pytest
-from app.reporting.visualization_templates import render_audit_visualization
+from domains.hsa.reporting.visualization_templates import render_audit_visualization
 
 
 class TestVisualizationTemplatesDeepModule:

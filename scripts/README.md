@@ -17,6 +17,8 @@
 - `sync_schema.py`：从 ClickHouse 物理库全量同步表结构至真相中心 (`schema_manager`)。
 - `sync_to_neo4j.py`：ClickHouse 到 Neo4j 图数据库的批量 ETL 同步流水线。
 
+- `build_kb_page_index.py`：为知识库 PDF（含扫描件，RapidOCR）构建「条文号 → 物理页码」索引 `data/knowledge_base/page_index.json`，供引文台账精准 `#page=N` 跳转。
+
 ## 3. 数据库初始化与造数 (4 个)
 - `init_discovery_db.py`：初始化 `data/cloud_discovery.db`（模型算力池发现库）。
 - `init_graph_schema.py`：初始化 Neo4j 图谱节点唯一性约束与索引。

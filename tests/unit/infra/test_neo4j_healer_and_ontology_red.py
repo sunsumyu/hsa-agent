@@ -6,7 +6,7 @@ tests/unit/infra/test_neo4j_healer_and_ontology_red.py
 
 import pytest
 from app.infra.neo4j_protocol_healer import Neo4jProtocolHealer
-from app.infra.neo4j_ontology_provider import Neo4jOntologyProvider
+from domains.hsa.infra.neo4j_ontology_provider import Neo4jOntologyProvider
 from app.infra.neo4j_manager import Neo4jManager
 
 

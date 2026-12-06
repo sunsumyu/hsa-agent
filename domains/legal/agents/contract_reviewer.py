@@ -7,8 +7,11 @@ domains/legal/agents/contract_reviewer.py
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Tuple
+from app.core.context.turn_history_compactor import estimate_tokens
+from app.core.documents import document_store
 from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.agents.llm_client import ainvoke_legal_text
 from domains.legal.gates.usury_evaluator import UsuryEvaluator
@@ -138,6 +141,15 @@ class ContractReviewer:
                 )
             notes.append("\n".join(pb_lines))
 
+        from domains.legal.documents.redline_exporter import analyze_contract_redlines
+
+        for ed in analyze_contract_redlines(contract_text, apply_playbook=False):
+            if ed.clause_ref in ("争议解决与仲裁效力红线", "担保方式、保证期间与公司决议条款"):
+                notes.append(
+                    "\n\n> [!WARNING]\n"
+                    f"> **{ed.clause_ref}**：{ed.comment} *(依据：{ed.statute_basis})*"
+                )
+
         return "".join(notes)
 
     async def areview(self, contract_text: str) -> Tuple[str, Dict[str, Any]]:
@@ -153,7 +165,13 @@ class ContractReviewer:
                 for h in pb_hits
             ) + "\n\n"
         ctx_block = f"{grounded_ctx}\n\n" if grounded_ctx else ""
-        user_prompt = f"{ctx_block}{pb_ctx}请审查以下合同文本或条款草案：\n\n```text\n{contract_text}\n```"
+        inline_limit = int(os.getenv("LEGAL_INLINE_DOC_TOKEN_LIMIT", "6000"))
+        review_body = contract_text
+        if estimate_tokens(contract_text) > inline_limit:
+            stored = document_store.register("contract_review.txt", contract_text)
+            prog = document_store.build_progressive_context(stored.doc_id, inline_token_limit=inline_limit)
+            review_body = prog["context"] or contract_text
+        user_prompt = f"{ctx_block}{pb_ctx}请审查以下合同文本或条款草案：\n\n```text\n{review_body}\n```"
         text, usage = await ainvoke_legal_text(_CONTRACT_REVIEW_SYSTEM_PROMPT, user_prompt)
         base_report = text if text else self.review_fallback(contract_text)
         redline_note = self._deterministic_redline_appendix(contract_text)

@@ -7,7 +7,7 @@ tests/unit/reporting/test_traceability_section_builder_red.py
 
 import time
 import pytest
-from app.reporting.traceability_section_builder import (
+from domains.hsa.reporting.traceability_section_builder import (
     build_risk_section,
     build_traceability_section,
     resolve_admin_name,
@@ -43,7 +43,42 @@ def test_build_traceability_section_empty():
     assert build_traceability_section({}) == ""
 
 
+def test_build_traceability_section_user_view_hides_internal_metadata():
+    """默认用户视图仅展示核查时间、有效追踪编号与法条引文台账，不暴露算力节点/耗时/N/A/伪指纹。"""
+    timestamp = 1718000000
+    metadata = {
+        "trace_id": "N/A",
+        "audit_model_id": "ppio-lightweight",
+        "audit_latency_ms": 20425.1,
+        "audit_timestamp": timestamp,
+        "retrieved_citations": [
+            {
+                "citation_id": "law_11223344",
+                "source_type": "law_rag",
+                "source_doc": "行政法规/医疗保障基金使用监督管理条例.pdf",
+                "page_num": 6,
+                "content_hash": "abc123def456",
+            }
+        ],
+    }
+
+    md = build_traceability_section(metadata)
+    assert "## 六、审计可追溯性凭证" in md
+    assert "| 核查时间 |" in md
+    assert "法条与知识引文溯源台账" in md
+    assert "`law_11223344`" in md
+    for leaked in ("物理算力节点", "ppio-lightweight", "推理总耗时", "20425.1", "数字存证指纹", "ARGUS-", "N/A", "全链路 TraceID"):
+        assert leaked not in md, f"默认用户视图泄露内部运维元数据: {leaked}"
+
+    # 若无有效核查信息且无引文台账，返回空字符串，不输出空壳第六章
+    empty_user_md = build_traceability_section(
+        {"trace_id": "N/A", "audit_model_id": "ppio-lightweight", "audit_latency_ms": 500.0}
+    )
+    assert empty_user_md == ""
+
+
 def test_build_traceability_section_full():
+    """管理员后台视图（include_internal_metadata=True）完整输出内部运行元数据。"""
     timestamp = 1718000000  # 2024-06-10 14:13:20 (local)
     metadata = {
         "trace_id": "tr-abc-123456",
@@ -51,8 +86,8 @@ def test_build_traceability_section_full():
         "audit_latency_ms": 125.67,
         "audit_timestamp": timestamp,
     }
-    
-    md = build_traceability_section(metadata)
+
+    md = build_traceability_section(metadata, include_internal_metadata=True)
     assert "## 六、审计可追溯性凭证" in md
     assert "| 物理算力节点 | `DeepSeek-V3` |" in md
     assert "| 全链路 TraceID | `tr-abc-123456` |" in md

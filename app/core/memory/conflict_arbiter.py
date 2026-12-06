@@ -12,6 +12,7 @@ app/core/memory/conflict_arbiter.py
 5. 时效区间自然逾期失效 (Time-Bounded Scope & Expiration Invalidation)
 """
 
+import math
 import re
 import datetime
 from typing import List, Dict, Any, Optional, Tuple
@@ -29,6 +30,7 @@ class MemoryAssertion:
     polarity: str  # "POSITIVE", "NEGATIVE", "NEUTRAL", "EXPIRED"
     timestamp: datetime.datetime
     original_index: int
+    confidence: float = 0.8
     is_superseded: bool = False
     superseded_by: Optional[str] = None
 
@@ -133,23 +135,41 @@ class MemoryConflictArbiter:
                 attribute = attribute or inferred_attr
                 polarity = polarity or inferred_pol
 
+            conf_raw = item.metadata.get("confidence")
+            if conf_raw is not None:
+                confidence = max(0.0, min(1.0, float(conf_raw)))
+            elif str(item.metadata.get("source") or "").lower() == "user_explicit":
+                confidence = 1.0
+            elif str(item.metadata.get("source") or "").lower() == "llm_inferred":
+                confidence = 0.5
+            else:
+                confidence = 0.8
+
             assertions.append(MemoryAssertion(
                 raw_text=content_str,
                 entity=entity,
                 attribute=attribute,
                 polarity=polarity,
                 timestamp=ts,
-                original_index=idx
+                original_index=idx,
+                confidence=confidence,
             ))
 
         resolved = self._arbitrate_assertions(assertions)
         survived_indices = {a.original_index for a in resolved.active_assertions if not a.is_superseded}
         return [item for idx, item in enumerate(items) if idx in survived_indices]
 
+    @staticmethod
+    def _effective_score(assertion: MemoryAssertion, ref_now: datetime.datetime, decay_rate: float = 0.05) -> float:
+        """Compute confidence * exponential time decay for conflict resolution."""
+        days_passed = max(0.0, (ref_now - assertion.timestamp).total_seconds() / 86400.0)
+        return assertion.confidence * math.exp(-decay_rate * days_passed)
+
     def _arbitrate_slot_group(
         self,
         key: Tuple[str, str],
         group: List[MemoryAssertion],
+        ref_now: Optional[datetime.datetime] = None,
     ) -> Tuple[List[MemoryAssertion], List[MemoryAssertion], int]:
         active: List[MemoryAssertion] = []
         superseded: List[MemoryAssertion] = []
@@ -180,18 +200,21 @@ class MemoryConflictArbiter:
             return unexpired_group, superseded, conflicts
 
         conflicts += 1
-        latest = unexpired_group[-1]
+        now_dt = ref_now or max(x.timestamp for x in unexpired_group)
+        winner = max(unexpired_group, key=lambda x: (self._effective_score(x, now_dt), x.timestamp))
         logger.info(
             f"⚔️ [MemoryConflictArbiter] 发现语义事实冲突: 实体『{key[0]}』维度『{key[1]}』 "
-            f"最新事实 ({latest.timestamp.strftime('%Y-%m-%d %H:%M:%S')}) 自动覆写 {len(unexpired_group)-1} 条旧记录！"
+            f"胜出事实 ({winner.timestamp.strftime('%Y-%m-%d %H:%M:%S')}, conf={winner.confidence:.2f}) 自动覆写 {len(unexpired_group)-1} 条记录！"
         )
-        latest.is_superseded = False
-        latest.superseded_by = f"覆盖了历史 {len(unexpired_group)-1} 条矛盾声明"
-        active.append(latest)
-        for older in unexpired_group[:-1]:
-            older.is_superseded = True
-            older.superseded_by = f"已被最新事实 ({latest.timestamp.strftime('%Y-%m-%d')}) 覆盖作废"
-            superseded.append(older)
+        winner.is_superseded = False
+        winner.superseded_by = f"覆盖了历史 {len(unexpired_group)-1} 条矛盾声明"
+        active.append(winner)
+        for loser in unexpired_group:
+            if loser is winner:
+                continue
+            loser.is_superseded = True
+            loser.superseded_by = f"已被高权重/最新事实 ({winner.timestamp.strftime('%Y-%m-%d')}) 覆盖作废"
+            superseded.append(loser)
         return active, superseded, conflicts
 
     def _apply_specificity_overrides(

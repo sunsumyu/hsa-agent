@@ -6,7 +6,7 @@ tests/unit/agents/test_coder_quality_guard_red.py
 """
 
 import pytest
-from app.agents.coder_quality_guard import (
+from domains.hsa.agents.coder_quality_guard import (
     check_pre_execution_gate,
     check_post_execution_gate,
     PreExecutionGateResult,
@@ -56,7 +56,7 @@ def test_post_execution_gate_no_sql():
 
 
 def test_post_execution_gate_linter_failed(monkeypatch):
-    from app.skills.sql.sql_validator import sql_validator
+    from domains.hsa.skills.sql.sql_validator import sql_validator
     monkeypatch.setattr(sql_validator, "agentic_linter", lambda sql: (False, "语法缺少 FROM"))
 
     res = check_post_execution_gate(
@@ -70,9 +70,9 @@ def test_post_execution_gate_linter_failed(monkeypatch):
 
 
 def test_post_execution_gate_reflection_eval(monkeypatch):
-    from app.skills.sql.sql_validator import sql_validator
+    from domains.hsa.skills.sql.sql_validator import sql_validator
     from app.core.booster import booster
-    from app.core.reflection.audit_reflection_engine import AuditReflectionEngine, ReflectionResult
+    from domains.hsa.reflection.audit_reflection_engine import AuditReflectionEngine, ReflectionResult
 
     # Linter 和数值通过
     monkeypatch.setattr(sql_validator, "agentic_linter", lambda sql: (True, ""))
@@ -101,7 +101,7 @@ def test_post_execution_gate_reflection_eval(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_coder_agent_max_retries_resolves_core_sql_without_name_error():
-    from app.agents.coder_agent import AuditCoderAgent
+    from domains.hsa.agents.coder_agent import AuditCoderAgent
 
     agent = AuditCoderAgent(max_retries=1)
     state = {

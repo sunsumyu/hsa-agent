@@ -22,6 +22,9 @@ def clean_container():
     ServiceProvider.reset()
     yield
     ServiceProvider.reset()
+    from app.core.bootstrap import register_services
+
+    register_services()
 
 
 def test_concurrent_first_resolve_creates_exactly_one_instance():

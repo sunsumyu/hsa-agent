@@ -5,8 +5,7 @@ tests/unit/schema/test_scene_match_evaluator_deep_red.py
 """
 
 import pytest
-from app.core.schema.scene_match_evaluator import SceneMatchEvaluator
-from app.core.schema.table_relation_linker import TableRelationLinker
+from app.core.scene_table_selector import SceneMatchEvaluator, TableRelationLinker
 
 
 def test_scene_match_evaluator_specificity_entropy_weighting():

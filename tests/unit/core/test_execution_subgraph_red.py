@@ -31,7 +31,7 @@ def setup_di():
 
 def test_subgraph_state_isolation():
     """断言 1: 子图拥有独立的状态定义，包含内部私有临时变量"""
-    from app.orchestration.subgraphs.execution_subgraph import ExecutionSubState
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import ExecutionSubState
     annotations = ExecutionSubState.__annotations__
 
     # 必须具备的内部自愈变量
@@ -47,7 +47,7 @@ def test_subgraph_state_isolation():
 @pytest.mark.asyncio
 async def test_execution_subgraph_direct_success():
     """断言 2: 一次性执行成功直通路径，不触发 Critic 反思"""
-    from app.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
 
     subgraph = build_execution_subgraph(max_retries=2)
     assert subgraph is not None
@@ -59,9 +59,9 @@ async def test_execution_subgraph_direct_success():
         "error_log": None,
     }
 
-    with patch("app.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
+    with patch("domains.hsa.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
          patch("app.core.context.gates.QualityGate.validate_result_matching", return_value={"passed": True}) as mock_gate, \
-         patch("app.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect:
+         patch("domains.hsa.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect:
 
         mock_exec.return_value = mock_coder_res
 
@@ -86,7 +86,7 @@ async def test_execution_subgraph_direct_success():
 @pytest.mark.asyncio
 async def test_execution_subgraph_self_healing_loop():
     """断言 3: 首次执行失败触发 Critic 自愈诊断，次轮修正成功后平滑退出"""
-    from app.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
 
     subgraph = build_execution_subgraph(max_retries=2)
 
@@ -110,8 +110,8 @@ async def test_execution_subgraph_self_healing_loop():
         "retry_count": 1,
     }
 
-    with patch("app.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
-         patch("app.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect, \
+    with patch("domains.hsa.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
+         patch("domains.hsa.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect, \
          patch("app.core.context.gates.QualityGate.validate_result_matching", return_value={"passed": True}):
 
         mock_exec.side_effect = [fail_res, success_res]
@@ -139,7 +139,7 @@ async def test_execution_subgraph_self_healing_loop():
 @pytest.mark.asyncio
 async def test_parent_projection_clean_seam():
     """断言 4: [深模块接缝] execution_engine_node 对父图交付时必须做投影收敛，杜绝局部脏数据泄漏"""
-    from app.orchestration.subgraphs.execution_subgraph import execution_engine_node
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import execution_engine_node
 
     parent_state = {
         "metadata": {"user_question": "排查保妇康栓"},
@@ -162,7 +162,7 @@ async def test_parent_projection_clean_seam():
         "sql_history": ["SELECT 1", "SELECT 2"],
     }
 
-    with patch("app.orchestration.subgraphs.execution_subgraph.compiled_execution_subgraph.ainvoke", new_callable=AsyncMock) as mock_sub:
+    with patch("domains.hsa.orchestration.subgraphs.execution_subgraph.compiled_execution_subgraph.ainvoke", new_callable=AsyncMock) as mock_sub:
         mock_sub.return_value = mock_sub_res
 
         output_patch = await execution_engine_node(parent_state, RunnableConfig())
@@ -181,7 +181,7 @@ async def test_parent_projection_clean_seam():
 @pytest.mark.asyncio
 async def test_execution_subgraph_escape_hatch():
     """断言 5: 达到最大重试次数时逃生舱熔断，优雅退出至 END，防止死循环"""
-    from app.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import build_execution_subgraph
 
     subgraph = build_execution_subgraph(max_retries=1)
 
@@ -196,8 +196,8 @@ async def test_execution_subgraph_escape_hatch():
         "retry_count": 1,
     }
 
-    with patch("app.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
-         patch("app.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect:
+    with patch("domains.hsa.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_exec, \
+         patch("domains.hsa.agents.reflection_agent.reflection_agent.reflect", new_callable=AsyncMock) as mock_reflect:
 
         mock_exec.return_value = persistent_fail
         mock_reflect.return_value = critic_guidance
@@ -226,7 +226,7 @@ async def test_execution_subgraph_escape_hatch():
 async def test_sqlexec_node_subgraph_feature_flag_routing():
     """断言 6: [平滑迁移特性开关] sqlexec_node 在 use_execution_subgraph=True 时无缝分流至子图"""
     from app.core.config import settings
-    from app.orchestration.agent_graph import sqlexec_node
+    from domains.hsa.orchestration.agent_graph import sqlexec_node
 
     parent_state = {
         "metadata": {"user_question": "排查保妇康栓"},
@@ -239,7 +239,7 @@ async def test_sqlexec_node_subgraph_feature_flag_routing():
 
     # 1. 默认 use_execution_subgraph = False 时走向经典 Coder 流程
     with patch.object(settings, "use_execution_subgraph", False), \
-         patch("app.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_coder:
+         patch("domains.hsa.agents.coder_agent.coder_agent.execute", new_callable=AsyncMock) as mock_coder:
         mock_coder.return_value = {"sql_query": "SELECT 1", "raw_data": "ok", "sql_validated": True}
         res_legacy = await sqlexec_node(parent_state, RunnableConfig())
         assert mock_coder.call_count == 1
@@ -247,7 +247,7 @@ async def test_sqlexec_node_subgraph_feature_flag_routing():
 
     # 2. 开启 use_execution_subgraph = True 时无缝分流至 execution_engine_node
     with patch.object(settings, "use_execution_subgraph", True), \
-         patch("app.orchestration.subgraphs.execution_subgraph.execution_engine_node", new_callable=AsyncMock) as mock_engine:
+         patch("domains.hsa.orchestration.subgraphs.execution_subgraph.execution_engine_node", new_callable=AsyncMock) as mock_engine:
         mock_engine.return_value = {"sql_query": "SELECT 2", "raw_data": "subgraph_ok", "sql_validated": True}
         res_subgraph = await sqlexec_node(parent_state, RunnableConfig())
         assert mock_engine.call_count == 1

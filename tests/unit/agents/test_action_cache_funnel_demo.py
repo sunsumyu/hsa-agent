@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 from loguru import logger
 
-from app.agents.planner_evaluator import evaluate_action_cache
+from domains.hsa.agents.planner_evaluator import evaluate_action_cache
 from app.core.memory.action_cache import ActionCacheManager
 
 
@@ -251,7 +251,7 @@ def test_evaluate_returns_plan_on_valid_hit(fake_redis, monkeypatch, tmp_path):
 
 async def test_planner_plan_short_circuit_on_cache_hit(fake_redis, monkeypatch, tmp_path):
     """命中经验缓存 → plan() 在第一道漏斗直接返回，不触达 FastRoute 与 LLM"""
-    from app.agents.planner_agent import AuditPlannerAgent
+    from domains.hsa.agents.planner_agent import AuditPlannerAgent
 
     mgr = _fresh_manager(tmp_path)
     sql = "SELECT psn_no, SUM(det_item_fee_sumamt) FROM fqz_fymx WHERE gend = '1' GROUP BY psn_no"
@@ -275,8 +275,8 @@ async def test_planner_plan_short_circuit_on_cache_hit(fake_redis, monkeypatch, 
         async def chat(self, **kwargs):
             raise AssertionError("缓存命中时不应调用 LLM")
 
-    monkeypatch.setattr("app.agents.planner_agent.fast_router", SpyRouter())
-    monkeypatch.setattr("app.agents.planner_agent.llm_provider", BoomLLM())
+    monkeypatch.setattr("domains.hsa.agents.planner_agent.fast_router", SpyRouter())
+    monkeypatch.setattr("domains.hsa.agents.planner_agent.llm_provider", BoomLLM())
 
     agent = AuditPlannerAgent()
     state = {

@@ -1,7 +1,7 @@
 import json
 import pytest
 from app.core.tool_engine.tool_evidence_extractor import ToolEvidenceExtractor
-from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
+from domains.hsa.reporting.audit_metric_evaluator import AuditMetricEvaluator
 
 def test_truncate_data_under_limit():
     """验证未超限的小数据集原样返回，不破坏数据原始格式"""

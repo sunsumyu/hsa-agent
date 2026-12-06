@@ -10,7 +10,7 @@ import pytest
 
 def test_healer_module_exists_and_heals_shadowing_alias():
     # 尝试从预期的独立深模块中导入
-    from app.core.protocol.clickhouse_healer import ClickHouseDialectHealer
+    from domains.hsa.protocol.clickhouse_healer import ClickHouseDialectHealer
     
     dirty_sql = "SELECT min(setl_time) AS setl_time FROM fqz_fymx_test WHERE setl_time >= '2023-01-01'"
     healed = ClickHouseDialectHealer.heal(dirty_sql)
@@ -20,7 +20,7 @@ def test_healer_module_exists_and_heals_shadowing_alias():
     assert "min(setl_time) AS setl_time" not in healed
 
 def test_healer_handles_non_ascii_alias():
-    from app.core.protocol.clickhouse_healer import ClickHouseDialectHealer
+    from domains.hsa.protocol.clickhouse_healer import ClickHouseDialectHealer
     
     raw_sql = "SELECT count(*) AS 费用总笔数 FROM fqz_fymx_test"
     healed = ClickHouseDialectHealer.heal(raw_sql)

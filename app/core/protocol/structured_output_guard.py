@@ -236,6 +236,7 @@ class StructuredOutputGuard:
         policy: Optional[StructuredOutputPolicy] = None,
         normalizer: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         fallback_fn: Optional[Callable[[List[str]], T]] = None,
+        config: Optional[Any] = None,
     ) -> StructuredOutputResult[T]:
         """Try native with_structured_output when preferred, then fall back to text + parse_or_repair."""
         pol = policy or StructuredOutputPolicy()
@@ -243,7 +244,11 @@ class StructuredOutputGuard:
         if pol.prefer_native_schema and hasattr(llm, "with_structured_output"):
             try:
                 structured_llm = llm.with_structured_output(schema_cls)
-                native_out = await structured_llm.ainvoke(list(messages))
+                native_out = (
+                    await structured_llm.ainvoke(list(messages), config=config)
+                    if config is not None
+                    else await structured_llm.ainvoke(list(messages))
+                )
                 if isinstance(native_out, schema_cls):
                     return StructuredOutputResult[T](value=native_out, source="native", attempts=1)
                 validated = schema_cls.model_validate(native_out)
@@ -252,13 +257,22 @@ class StructuredOutputGuard:
                 logger.warning(f"[StructuredOutputGuard] native structured output failed, falling back: {exc}")
                 native_errors.append(f"native schema error: {exc}")
 
-        resp = await llm.ainvoke(list(messages))
+        resp = (
+            await llm.ainvoke(list(messages), config=config)
+            if config is not None
+            else await llm.ainvoke(list(messages))
+        )
         raw_text = str(getattr(resp, "content", resp) or "")
 
         async def _repair_via_llm(repair_prompt: str) -> Any:
             from langchain_core.messages import HumanMessage
 
-            return await llm.ainvoke(list(messages) + [HumanMessage(content=repair_prompt)])
+            repair_msgs = list(messages) + [HumanMessage(content=repair_prompt)]
+            return (
+                await llm.ainvoke(repair_msgs, config=config)
+                if config is not None
+                else await llm.ainvoke(repair_msgs)
+            )
 
         res = await self.parse_or_repair(
             raw_text=raw_text,

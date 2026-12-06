@@ -34,6 +34,7 @@ _CN_DIGIT_MAP = {
 }
 _DOC_EXT_RE = re.compile(r"\.(pdf|md|txt|docx?)$", re.IGNORECASE)
 _REDACTED_TAG = "[已拦截未核验法规引用]"
+_USER_REDACTED_TAG = "相关医保监管规定"
 
 
 class CitationGuardResult(BaseModel):
@@ -60,10 +61,12 @@ def _resolve_display_title(rec: Dict[str, Any]) -> str:
     return "法规条款"
 
 
-def _format_authoritative_citation(rec: Dict[str, Any]) -> str:
-    """将核验通过的引文记录格式化为带溯源锚点的权威引用。"""
+def _format_authoritative_citation(rec: Dict[str, Any], include_internal_metadata: bool = False) -> str:
+    """将核验通过的引文记录格式化为带溯源锚点的权威引用（默认用户视图屏蔽内部来源与 ID）。"""
     title = _resolve_display_title(rec)
     article = str(rec.get("article_num") or "").strip()
+    if not include_internal_metadata:
+        return f"《{title}》{article}"
     page = f", 第{rec['page_num']}页" if rec.get("page_num") else ""
     origin = "向量库实查" if rec.get("source_type") in {"law_rag", "vector_rag"} else "规则库基准"
     return f"《{title}》{article}（[{origin}] 来源: {rec.get('source_doc', '')}{page}, ID: {rec['citation_id']}）"
@@ -72,19 +75,21 @@ def _format_authoritative_citation(rec: Dict[str, Any]) -> str:
 def _resolve_cite_markers(
     text: str,
     ledger_by_id: Dict[str, Dict[str, Any]],
+    include_internal_metadata: bool = False,
 ) -> Tuple[str, Set[str], List[str]]:
     """展开合法的 [CITE:<id>] 锚点并拦截伪造锚点。"""
     verified: Set[str] = set()
     blocked: List[str] = []
+    redacted_tag = _REDACTED_TAG if include_internal_metadata else _USER_REDACTED_TAG
 
     def _replace(match: re.Match[str]) -> str:
         cid = match.group(1)
         rec = ledger_by_id.get(cid)
         if rec is None:
             blocked.append(f"[CITE:{cid}]")
-            return _REDACTED_TAG
+            return redacted_tag
         verified.add(cid)
-        return _format_authoritative_citation(rec)
+        return _format_authoritative_citation(rec, include_internal_metadata=include_internal_metadata)
 
     return _CITE_TOKEN_RE.sub(_replace, text), verified, blocked
 
@@ -108,10 +113,12 @@ def _audit_freeform_statutes(
     text: str,
     ledger: List[Dict[str, Any]],
     strict: bool,
+    include_internal_metadata: bool = False,
 ) -> Tuple[str, Set[str], List[str]]:
     """逐条审计文本中的自由法条引用，未命中台账时记录并按 strict 策略拦截。"""
     verified: Set[str] = set()
     blocked: List[str] = []
+    redacted_tag = _REDACTED_TAG if include_internal_metadata else _USER_REDACTED_TAG
 
     def _check(match: re.Match[str]) -> str:
         full = match.group(0)
@@ -123,7 +130,7 @@ def _audit_freeform_statutes(
                     verified.add(str(rec["citation_id"]))
                 return full
         blocked.append(full)
-        return _REDACTED_TAG if strict else full
+        return redacted_tag if strict else full
 
     return _FREEFORM_STATUTE_RE.sub(_check, text), verified, blocked
 
@@ -132,11 +139,13 @@ def _audit_bare_doc_refs(
     text: str,
     ledger: List[Dict[str, Any]],
     strict: bool,
+    include_internal_metadata: bool = False,
 ) -> Tuple[str, Set[str], List[str]]:
     """审计无书名号的红头文件文号与部委令号引用，跳过已展开的权威锚点括号。"""
     protected = [(m.start(), m.end()) for m in _AUTHORITATIVE_SPAN_RE.finditer(text)]
     verified: Set[str] = set()
     blocked: List[str] = []
+    redacted_tag = _REDACTED_TAG if include_internal_metadata else _USER_REDACTED_TAG
 
     def _check(match: re.Match[str]) -> str:
         s, e = match.span("ref")
@@ -157,7 +166,7 @@ def _audit_bare_doc_refs(
                     verified.add(str(rec["citation_id"]))
                 return match.group(0)
         blocked.append(ref)
-        return f"{lead}{_REDACTED_TAG}" if strict else match.group(0)
+        return f"{lead}{redacted_tag}" if strict else match.group(0)
 
     return _BARE_DOC_REF_RE.sub(_check, text), verified, blocked
 
@@ -226,6 +235,7 @@ def enforce_citation_grounding(
     text: str,
     ledger: List[Dict[str, Any]],
     strict: bool = True,
+    include_internal_metadata: bool = False,
 ) -> CitationGuardResult:
     """System 2 确定性法条引用门禁：反查合法 ID、拦截伪造 ID 与未召回的编造条款。"""
     if not text:
@@ -234,12 +244,14 @@ def enforce_citation_grounding(
     ledger_list = [r for r in (ledger or []) if isinstance(r, dict)]
     ledger_by_id = {str(r["citation_id"]): r for r in ledger_list if r.get("citation_id")}
 
-    expanded_text, id_verified, id_blocked = _resolve_cite_markers(text, ledger_by_id)
+    expanded_text, id_verified, id_blocked = _resolve_cite_markers(
+        text, ledger_by_id, include_internal_metadata=include_internal_metadata
+    )
     free_text, free_verified, free_blocked = _audit_freeform_statutes(
-        expanded_text, ledger_list, strict=strict
+        expanded_text, ledger_list, strict=strict, include_internal_metadata=include_internal_metadata
     )
     final_text, bare_verified, bare_blocked = _audit_bare_doc_refs(
-        free_text, ledger_list, strict=strict
+        free_text, ledger_list, strict=strict, include_internal_metadata=include_internal_metadata
     )
 
     all_blocked = id_blocked + free_blocked + bare_blocked

@@ -31,17 +31,19 @@ class SkillRegistry:
         logger.info(f"✅ [Registry] 工具注册成功: {name}")
 
     def register_default_skills(self):
-        """自动导入并注册所有定义好的工具"""
+        """自动导入并注册已启用域插件声明的默认工具模块"""
         try:
-            import app.skills.federated.tools as tools_mod
             import inspect
             from langchain_core.tools import BaseTool
-            
+            from app.core.container import ServiceProvider
+
+            modules = ServiceProvider.try_resolve("domain_tools_modules") or ()
             count = 0
-            for name, obj in inspect.getmembers(tools_mod):
-                if isinstance(obj, BaseTool):
-                    self.register(obj)
-                    count += 1
+            for tools_mod in modules:
+                for _name, obj in inspect.getmembers(tools_mod):
+                    if isinstance(obj, BaseTool):
+                        self.register(obj)
+                        count += 1
             logger.info(f"✨ [Registry] 自动加载并注册了 {count} 个默认工具。")
         except Exception as e:
             logger.error(f"❌ [Registry] 自动加载默认工具失败: {e}")

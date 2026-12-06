@@ -649,6 +649,65 @@
         .toast.visible { opacity: 1; transform: translateY(0); }
         .toast.error { border-color: var(--danger); color: var(--danger); }
 
+        .cleanup-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.36);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 60;
+            padding: 20px;
+        }
+        .cleanup-backdrop.open { display: flex; }
+        .cleanup-modal {
+            width: min(640px, 100%);
+            max-height: 82vh;
+            background: var(--surface-panel);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-stage);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .cleanup-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .cleanup-header h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+        .cleanup-body { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+        .cleanup-test-box {
+            padding: 12px 14px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface-subtle);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .cluster-list { display: flex; flex-direction: column; gap: 8px; }
+        .cluster-card {
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--surface-panel);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .cluster-meta { min-width: 0; flex: 1; }
+        .cluster-title { font-size: 0.88rem; font-weight: 600; color: var(--text-primary); }
+        .cluster-sub { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .badge-test { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+
         @media (max-width: 1440px) and (min-width: 901px) {
             .sidebar { width: 196px; padding: 20px 12px; }
             .session-column { width: 284px; }
@@ -673,10 +732,8 @@
         <div class="brand">Argus <span>Console</span></div>
         <a class="nav-item" href="index.html">概览首页</a>
         <a class="nav-item active" href="session_history.html">对话历史</a>
-        <a class="nav-item" href="legal_workbench.html">法律工作台</a>
         <a class="nav-item" href="endpoint_management.html">算力监控</a>
         <a class="nav-item" href="token_governance.html">成本治理</a>
-        <a class="nav-item" href="audit_history.html">审计历史</a>
         <a class="nav-item" href="memory_health.html">记忆中枢</a>
         <a class="nav-item" href="prompts_manager.html">提示词管理</a>
         <div class="sidebar-footer">Enterprise Version 2026.Q2</div>
@@ -688,6 +745,7 @@
                 <h1>历史会话</h1>
                 <div class="heading-actions">
                     <button class="btn btn-primary btn-quiet" id="newSessionBtn" type="button">新建</button>
+                    <button class="btn btn-quiet" id="cleanupBtn" type="button" title="清理测试对话或按时间/内容聚合清理">清理</button>
                     <button class="btn btn-quiet" id="backfillBtn" type="button" title="扫描并导入旧版 JSON 对话记录">同步</button>
                     <button class="btn btn-quiet" id="refreshBtn" type="button">刷新</button>
                 </div>
@@ -706,6 +764,10 @@
                     <input id="archiveToggle" type="checkbox">
                     <span>显示已归档</span>
                 </label>
+                <label class="archive-toggle" title="仅在开启时显示自动化测试产生的会话">
+                    <input id="testToggle" type="checkbox">
+                    <span>显示测试对话</span>
+                </label>
                 <span id="totalBadge">共 0 条</span>
             </div>
         </div>
@@ -720,6 +782,29 @@
             </div>
         </div>
     </main>
+
+    <div id="cleanupModal" class="cleanup-backdrop" role="dialog" aria-modal="true" aria-label="对话聚合与清理">
+        <div class="cleanup-modal">
+            <div class="cleanup-header">
+                <h2>对话清理与聚合管理</h2>
+                <button class="btn btn-quiet" id="closeCleanupBtn" type="button">关闭</button>
+            </div>
+            <div class="cleanup-body">
+                <div class="cleanup-test-box">
+                    <div>
+                        <div class="cluster-title">测试对话专项清理</div>
+                        <div class="cluster-sub" id="testCleanupSummary">正在统计测试对话数量...</div>
+                    </div>
+                    <button class="btn btn-danger btn-quiet" id="cleanTestBtn" type="button">一键清理测试对话</button>
+                </div>
+                <div class="segmented" role="tablist" aria-label="聚合维度">
+                    <button class="seg-btn active" id="clusterTimeTab" type="button" data-cluster-by="time">按时间聚合</button>
+                    <button class="seg-btn" id="clusterContentTab" type="button" data-cluster-by="content">按内容聚合</button>
+                </div>
+                <div id="clusterList" class="cluster-list"></div>
+            </div>
+        </div>
+    </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -791,6 +876,8 @@
             domain: "",
             query: "",
             includeArchived: false,
+            includeTest: localStorage.getItem("argus_show_test_sessions") === "true",
+            clusterBy: "time",
             offlineDemo: false,
             renaming: false,
             confirmDeleteId: null,
@@ -811,7 +898,12 @@
         const elTotal = document.getElementById("totalBadge");
         const elSearch = document.getElementById("searchInput");
         const elArchive = document.getElementById("archiveToggle");
+        const elTestToggle = document.getElementById("testToggle");
         const elToast = document.getElementById("toast");
+        const elCleanupModal = document.getElementById("cleanupModal");
+        const elClusterList = document.getElementById("clusterList");
+        const elTestSummary = document.getElementById("testCleanupSummary");
+        elTestToggle.checked = state.includeTest;
 
         function showToast(msg, isError) {
             elToast.textContent = msg;
@@ -918,6 +1010,7 @@
                 const badges = document.createElement("div");
                 badges.className = "row-badges";
                 if (s.pinned) badges.appendChild(createBadge("置顶", "badge-pinned"));
+                if (s.is_test) badges.appendChild(createBadge("测试", "badge-test"));
                 if (s.archived) badges.appendChild(createBadge("已归档", ""));
                 badges.appendChild(createBadge(DOMAIN_LABELS[s.domain] || s.domain, ""));
                 badges.appendChild(createBadge(SOURCE_LABELS[s.title_source] || s.title_source, s.title_source === "llm" ? "badge-accent" : ""));
@@ -1399,6 +1492,7 @@
             state.offlineDemo = false;
             const params = new URLSearchParams({
                 include_archived: String(state.includeArchived),
+                include_test: String(state.includeTest),
                 limit: "50",
                 offset: "0"
             });
@@ -2063,7 +2157,7 @@
 
         async function handleDeleteClick() {
             const id = state.activeId;
-            if (!id) return;
+            if (!id || state.deletingId === id) return;
             if (state.confirmDeleteId !== id) {
                 state.confirmDeleteId = id;
                 renderStage();
@@ -2080,6 +2174,7 @@
                 showToast("已从演示列表移除", false);
                 return;
             }
+            state.deletingId = id;
             try {
                 const res = await fetch(API_HOST + "/agent/sessions/" + encodeURIComponent(id), { method: "DELETE" });
                 const json = await res.json();
@@ -2092,6 +2187,8 @@
                 showToast("已级联删除会话及历史记录", false);
             } catch (err) {
                 showToast("删除失败：" + err.message, true);
+            } finally {
+                if (state.deletingId === id) state.deletingId = null;
             }
         }
 
@@ -2118,6 +2215,125 @@
             state.includeArchived = elArchive.checked;
             if (state.offlineDemo) applyDemoFilter();
             else fetchSessions();
+        };
+
+        elTestToggle.onchange = () => {
+            state.includeTest = elTestToggle.checked;
+            localStorage.setItem("argus_show_test_sessions", String(state.includeTest));
+            if (state.offlineDemo) applyDemoFilter();
+            else fetchSessions();
+        };
+
+        async function loadCleanupClusters() {
+            clearNode(elClusterList);
+            elTestSummary.textContent = "正在统计测试对话数量...";
+            try {
+                const [dryRes, clusterRes] = await Promise.all([
+                    fetch(API_HOST + "/agent/sessions/cleanup", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ mode: "test", dry_run: true })
+                    }),
+                    fetch(
+                        API_HOST + "/agent/sessions/clusters?by=" + encodeURIComponent(state.clusterBy)
+                        + "&include_archived=" + String(state.includeArchived)
+                        + "&include_test=" + String(state.includeTest)
+                    )
+                ]);
+                const dryJson = await dryRes.json();
+                const clusterJson = await clusterRes.json();
+                const testCnt = dryJson?.data?.matched_count ?? 0;
+                elTestSummary.textContent = "当前共有 " + testCnt + " 条测试对话（默认在列表中隐藏）";
+
+                const clusters = clusterJson?.data?.clusters || [];
+                if (clusters.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "cluster-sub";
+                    empty.textContent = "当前筛选范围内暂无可聚类的对话。";
+                    elClusterList.appendChild(empty);
+                    return;
+                }
+                clusters.forEach((c) => {
+                    const card = document.createElement("div");
+                    card.className = "cluster-card";
+                    const meta = document.createElement("div");
+                    meta.className = "cluster-meta";
+                    const title = document.createElement("div");
+                    title.className = "cluster-title";
+                    title.textContent = c.label + "（" + c.count + " 条" + (c.pinned_count ? "，含 " + c.pinned_count + " 条置顶保护" : "") + "）";
+                    const sub = document.createElement("div");
+                    sub.className = "cluster-sub";
+                    sub.textContent = (c.sample_previews && c.sample_previews[0]) || ("共 " + c.total_messages + " 条消息");
+                    meta.appendChild(title);
+                    meta.appendChild(sub);
+
+                    const cleanBtn = document.createElement("button");
+                    cleanBtn.className = "btn btn-danger btn-quiet";
+                    cleanBtn.type = "button";
+                    cleanBtn.textContent = "清理该组";
+                    cleanBtn.disabled = (c.count - c.pinned_count) <= 0;
+                    cleanBtn.onclick = async () => {
+                        const res = await fetch(API_HOST + "/agent/sessions/cleanup", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                mode: state.clusterBy,
+                                cluster_key: c.cluster_key,
+                                include_test: state.includeTest,
+                                include_archived: true,
+                                exclude_pinned: true
+                            })
+                        });
+                        const j = await res.json();
+                        if (!res.ok || !j.ok) {
+                            showToast(j.error || "清理失败", true);
+                            return;
+                        }
+                        showToast("已清理 " + (j.data?.deleted_count ?? 0) + " 条对话", false);
+                        await Promise.all([loadCleanupClusters(), fetchSessions()]);
+                    };
+                    card.appendChild(meta);
+                    card.appendChild(cleanBtn);
+                    elClusterList.appendChild(card);
+                });
+            } catch (err) {
+                elTestSummary.textContent = "加载清理视图失败：" + (err.message || "网络异常");
+            }
+        }
+
+        document.getElementById("cleanupBtn").onclick = () => {
+            elCleanupModal.classList.add("open");
+            loadCleanupClusters();
+        };
+        document.getElementById("closeCleanupBtn").onclick = () => elCleanupModal.classList.remove("open");
+        elCleanupModal.onclick = (e) => {
+            if (e.target === elCleanupModal) elCleanupModal.classList.remove("open");
+        };
+        document.querySelectorAll("[data-cluster-by]").forEach((btn) => {
+            btn.onclick = () => {
+                document.querySelectorAll("[data-cluster-by]").forEach((b) => b.classList.remove("active"));
+                btn.classList.add("active");
+                state.clusterBy = btn.dataset.clusterBy || "time";
+                loadCleanupClusters();
+            };
+        });
+        document.getElementById("cleanTestBtn").onclick = async () => {
+            try {
+                const res = await fetch(API_HOST + "/agent/sessions/cleanup", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mode: "test", exclude_pinned: false })
+                });
+                const j = await res.json();
+                if (!res.ok || !j.ok) {
+                    showToast(j.error || "清理测试对话失败", true);
+                    return;
+                }
+                showToast("已清理 " + (j.data?.deleted_count ?? 0) + " 条测试对话", false);
+                await Promise.all([loadCleanupClusters(), fetchSessions()]);
+            } catch (err) {
+                showToast(err.message || "网络异常", true);
+            }
         };
 
         document.getElementById("newSessionBtn").onclick = () => startNewSession();

@@ -1,7 +1,6 @@
 import pytest
 from app.skills.security import SecurityViolationError
-from app.skills.sql.sql_injection_guard import SQLInjectionGuard
-from app.skills.sql.sql_ast_security_auditor import SQLASTSecurityAuditor
+from domains.hsa.skills.sql.sql_ast_security_auditor import SQLASTSecurityAuditor, SQLInjectionGuard
 
 
 class TestSQLInjectionGuard:

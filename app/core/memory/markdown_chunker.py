@@ -13,7 +13,9 @@ Markdown 标题感知分割、Token 校准与分块引擎（Deep Module）
 from __future__ import annotations
 
 import re
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+
+_PAGE_MARKER_RE = re.compile(r"^\[第(\d+)页\]$")
 
 
 def approx_token_len(text: str) -> int:
@@ -34,8 +36,8 @@ def preprocess_markdown_for_embedding(text: str) -> str:
     """
     if not text:
         return ""
-    # 移除图片链接 ![alt](url)
-    text = re.sub(r"!\[.*?\]\(.*?\)", "", text)
+    # 保留图片说明 alt 文本并移除 URL，避免图注语义丢失
+    text = re.sub(r"!\[(.*?)\]\(.*?\)", r"\1", text)
     # 移除常规链接 [text](url) -> text
     text = re.sub(r"\[(.*?)\]\(.*?\)", r"\1", text)
     # 移除 HTML 标签
@@ -60,6 +62,7 @@ def split_paragraphs_with_headings(text: str) -> List[Dict[str, Any]]:
     paragraphs: List[Dict[str, Any]] = []
     buf: List[str] = []
     char_pos = 0
+    current_page: Optional[int] = None
 
     def flush_buf(end_pos: int):
         if not buf:
@@ -72,10 +75,20 @@ def split_paragraphs_with_headings(text: str) -> List[Dict[str, Any]]:
             "heading_path": " > ".join(heading_stack) if heading_stack else "ROOT",
             "start": max(0, end_pos - len(content)),
             "end": end_pos,
+            "page_num": current_page,
         })
 
     for ln in lines:
-        if ln.strip().startswith("#"):
+        stripped = ln.strip()
+        page_m = _PAGE_MARKER_RE.match(stripped)
+        if page_m:
+            flush_buf(char_pos)
+            buf = []
+            current_page = int(page_m.group(1))
+            char_pos += len(ln) + 1
+            continue
+
+        if stripped.startswith("#"):
             flush_buf(char_pos)
             level = len(ln) - len(ln.lstrip("#"))
             title = ln.lstrip("#").strip()
@@ -88,7 +101,7 @@ def split_paragraphs_with_headings(text: str) -> List[Dict[str, Any]]:
             buf = []
             continue
 
-        if ln.strip() == "":
+        if stripped == "":
             flush_buf(char_pos)
             buf = []
         else:
@@ -96,7 +109,17 @@ def split_paragraphs_with_headings(text: str) -> List[Dict[str, Any]]:
         char_pos += len(ln) + 1
 
     flush_buf(char_pos)
-    return paragraphs if paragraphs else [{"content": text, "heading_path": "ROOT", "start": 0, "end": len(text)}]
+    return paragraphs if paragraphs else [{"content": text, "heading_path": "ROOT", "start": 0, "end": len(text), "page_num": current_page}]
+
+
+def _attach_page_span(chunk: Dict[str, Any], batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """从段落批次提取起止页码与跨页状态，写入切片字典。"""
+    pages = [p["page_num"] for p in batch if p.get("page_num") is not None]
+    if pages:
+        chunk["page_num"] = pages[0]
+        chunk["end_page"] = pages[-1]
+        chunk["is_cross_page"] = pages[-1] > pages[0]
+    return chunk
 
 
 def chunk_paragraphs(
@@ -125,11 +148,11 @@ def chunk_paragraphs(
                 "ROOT"
             )
 
-            chunks.append({
+            chunks.append(_attach_page_span({
                 "content": combined_content,
                 "heading_path": last_heading,
                 "tokens": cur_tokens,
-            })
+            }, cur_batch))
 
             # 处理重叠
             if overlap_tokens > 0:
@@ -148,10 +171,10 @@ def chunk_paragraphs(
                 cur_tokens = p_tokens
 
     if cur_batch:
-        chunks.append({
+        chunks.append(_attach_page_span({
             "content": "\n\n".join(x["content"] for x in cur_batch),
             "heading_path": cur_batch[-1].get("heading_path", "ROOT"),
             "tokens": cur_tokens,
-        })
+        }, cur_batch))
 
     return chunks

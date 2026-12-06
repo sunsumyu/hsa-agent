@@ -18,11 +18,18 @@ import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel, Field
 
+from app.core.documents import DocumentStructureMetadata, document_store, extract_pdf_structure_with_fitz, extract_text_structure_metadata
+
 IMAGE_DOC_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 SUPPORTED_DOC_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv", ".json"} | IMAGE_DOC_EXTENSIONS
 DEFAULT_MAX_DOC_BYTES = 10 * 1024 * 1024  # 10 MB
 
 _PAGE_MARKER_RE = re.compile(r"^\[第(\d+)页\]$")
+_PART_HEADING_RE = re.compile(r"^第[一二三四五六七八九十百0-9]+编[^\n]{0,40}$")
+_CHAPTER_HEADING_RE = re.compile(r"^第[一二三四五六七八九十百0-9]+章[^\n]{0,40}$")
+_SECTION_HEADING_RE = re.compile(r"^第[一二三四五六七八九十百0-9]+节[^\n]{0,40}$")
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_ARTICLE_NUM_RE = re.compile(r"(第[一二三四五六七八九十百千0-9]+条(?:之[一二三四五六七八九十0-9]+)?)")
 _CLAUSE_HEADING_RE = re.compile(
     r"^(?:第[一二三四五六七八九十百千0-9]+条[^\n]{0,40}|"
     r"[一二三四五六七八九十]+、[^\n]{1,40}|"
@@ -119,12 +126,20 @@ _DEFAULT_DOCUMENT_PROFILE = (
 
 
 class ContractClause(BaseModel):
-    """结构化合同或文书条款切片。"""
+    """结构化合同或文书条款切片（含层级路径与跨页状态）。"""
 
     clause_index: int
     heading: str
     body: str
     page_num: int = 1
+    chapter: str = ""
+    section: str = ""
+    article_num: str = ""
+    heading_level: int = 4
+    heading_path: str = ""
+    start_page: int = 1
+    end_page: int = 1
+    is_cross_page: bool = False
 
 
 class ParsedLegalDocument(BaseModel):
@@ -146,43 +161,25 @@ class ParsedLegalDocument(BaseModel):
     ocr_used: bool = False
     ocr_confidence: Optional[float] = None
     ocr_warning: Optional[str] = None
+    structure: Optional[DocumentStructureMetadata] = None
+    doc_id: str = ""
 
 
 def _extract_pdf_bytes_with_meta(data: bytes) -> Tuple[str, int, Dict[str, Any]]:
-    """优先使用 PyMuPDF (fitz) 提取 PDF 逐页文本，纯图像扫描页自动触发离线 OCR 回退。"""
-    pages: List[str] = []
-    ocr_scores: List[float] = []
-    ocr_warnings: List[str] = []
-    ocr_used = False
+    """优先使用 PyMuPDF (fitz) 提取 PDF 结构化正文与版面元信息，纯图像扫描页自动触发离线 OCR 回退。"""
     enable_ocr = os.getenv("LEGAL_ENABLE_OCR", "1") != "0"
 
     try:
         import fitz
+        from domains.legal.documents.ocr_engine import ocr_scanned_pdf_page
 
         doc = fitz.open(stream=data, filetype="pdf")
         try:
             page_count = max(1, len(doc))
-            for idx, page in enumerate(doc, 1):
-                page_txt = (page.get_text("text") or "").strip()
-                if enable_ocr and len(re.sub(r"\s+", "", page_txt)) < 15:
-                    from domains.legal.documents.ocr_engine import ocr_scanned_pdf_page
-
-                    ocr_res = ocr_scanned_pdf_page(page)
-                    if ocr_res.text:
-                        page_txt = ocr_res.text.strip()
-                        ocr_used = True
-                        ocr_scores.append(ocr_res.avg_confidence)
-                        if ocr_res.low_confidence_warning:
-                            ocr_warnings.append(ocr_res.low_confidence_warning)
-                    elif ocr_res.low_confidence_warning:
-                        ocr_warnings.append(ocr_res.low_confidence_warning)
-                pages.append(f"[第{idx}页]\n{page_txt}")
-            meta = {
-                "ocr_used": ocr_used,
-                "ocr_confidence": round(sum(ocr_scores) / len(ocr_scores), 4) if ocr_scores else None,
-                "ocr_warning": ocr_warnings[0] if ocr_warnings else None,
-            }
-            return "\n\n".join(pages).strip(), page_count, meta
+            joined_text, _, meta = extract_pdf_structure_with_fitz(
+                doc, enable_ocr=enable_ocr, ocr_fn=ocr_scanned_pdf_page
+            )
+            return joined_text, page_count, meta
         finally:
             doc.close()
     except ImportError:
@@ -191,11 +188,18 @@ def _extract_pdf_bytes_with_meta(data: bytes) -> Tuple[str, int, Dict[str, Any]]
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
+    pages: List[str] = []
     page_count = max(1, len(reader.pages))
     for idx, page in enumerate(reader.pages, 1):
         page_txt = (page.extract_text() or "").strip()
         pages.append(f"[第{idx}页]\n{page_txt}")
-    return "\n\n".join(pages).strip(), page_count, {"ocr_used": False, "ocr_confidence": None, "ocr_warning": None}
+    joined_text = "\n\n".join(pages).strip()
+    return joined_text, page_count, {
+        "ocr_used": False,
+        "ocr_confidence": None,
+        "ocr_warning": None,
+        "structure": extract_text_structure_metadata(joined_text),
+    }
 
 
 def _extract_docx_bytes(data: bytes) -> Tuple[str, int]:
@@ -287,27 +291,53 @@ def extract_text_from_bytes(
     return text, page_count
 
 
+def _build_heading_path(parts: Tuple[str, ...]) -> str:
+    """按顺序去重拼接章节层级路径。"""
+    seen: List[str] = []
+    for item in parts:
+        if item and item not in seen:
+            seen.append(item)
+    return " > ".join(seen)
+
+
 def split_contract_clauses(text: str) -> List[ContractClause]:
-    """将文书正文按条款标题与页码标记切分为结构化条款列表。"""
+    """将文书正文按编/章/节/条与页码标记切分为带层级和跨页状态的结构化条款列表。"""
     if not (text or "").strip():
         return []
 
     clauses: List[ContractClause] = []
     current_page = 1
+    current_part = ""
+    current_chapter = ""
+    current_section = ""
     cur_heading = "正文引言"
+    cur_level = 4
+    cur_start_page = 1
+    cur_end_page = 1
     cur_lines: List[str] = []
+    cur_is_container = False
 
-    def _flush():
+    def _flush(force_container: bool = False):
         body = "\n".join(cur_lines).strip()
-        if body or cur_heading != "正文引言":
-            clauses.append(
-                ContractClause(
-                    clause_index=len(clauses) + 1,
-                    heading=cur_heading,
-                    body=body or cur_heading,
-                    page_num=current_page,
-                )
+        if not body and (cur_heading == "正文引言" or (cur_is_container and not force_container)):
+            return
+        art_m = _ARTICLE_NUM_RE.search(cur_heading)
+        clauses.append(
+            ContractClause(
+                clause_index=len(clauses) + 1,
+                heading=cur_heading,
+                body=body or cur_heading,
+                page_num=cur_start_page,
+                chapter=current_chapter,
+                section=current_section,
+                article_num=art_m.group(1) if art_m else "",
+                heading_level=cur_level,
+                heading_path=_build_heading_path((current_part, current_chapter, current_section, cur_heading)),
+                start_page=cur_start_page,
+                end_page=cur_end_page,
+                is_cross_page=cur_end_page > cur_start_page,
             )
+        )
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -317,14 +347,42 @@ def split_contract_clauses(text: str) -> List[ContractClause]:
         if page_m:
             current_page = int(page_m.group(1))
             continue
-        if _CLAUSE_HEADING_RE.match(line) and len(line) <= 45:
+
+        md_m = _MD_HEADING_RE.match(line)
+        clean_title = md_m.group(2).strip() if md_m else line
+
+        if _PART_HEADING_RE.match(clean_title):
             _flush()
-            cur_heading = line
+            current_part, current_chapter, current_section = clean_title, "", ""
+            cur_heading, cur_level, cur_is_container = clean_title, 1, True
+            cur_start_page = cur_end_page = current_page
+            cur_lines = []
+        elif _CHAPTER_HEADING_RE.match(clean_title):
+            _flush()
+            current_chapter, current_section = clean_title, ""
+            cur_heading, cur_level, cur_is_container = clean_title, 2, True
+            cur_start_page = cur_end_page = current_page
+            cur_lines = []
+        elif _SECTION_HEADING_RE.match(clean_title):
+            _flush()
+            current_section = clean_title
+            cur_heading, cur_level, cur_is_container = clean_title, 3, True
+            cur_start_page = cur_end_page = current_page
+            cur_lines = []
+        elif md_m or (_CLAUSE_HEADING_RE.match(line) and len(line) <= 45):
+            _flush()
+            cur_heading = clean_title
+            cur_level = len(md_m.group(1)) if md_m else 4
+            cur_is_container = False
+            cur_start_page = cur_end_page = current_page
             cur_lines = []
         else:
+            if not cur_lines and cur_heading == "正文引言":
+                cur_start_page = current_page
             cur_lines.append(line)
+            cur_end_page = max(cur_end_page, current_page)
 
-    _flush()
+    _flush(force_container=True)
     return clauses
 
 
@@ -375,6 +433,7 @@ def parse_legal_text_document(
     ocr_used: bool = False,
     ocr_confidence: Optional[float] = None,
     ocr_warning: Optional[str] = None,
+    structure: Optional[DocumentStructureMetadata] = None,
 ) -> ParsedLegalDocument:
     """将文本或已提取的文书内容解析为标准结构化法律证据与条款对象。"""
     raw = (content or filename or "").strip()
@@ -383,14 +442,31 @@ def parse_legal_text_document(
     amount_str, dates, parties = extract_legal_entities(raw)
     clauses = split_contract_clauses(raw)
 
+    resolved_structure = structure or extract_text_structure_metadata(raw)
+    if not resolved_structure.heading_outline and clauses:
+        resolved_structure.heading_outline = [
+            {"level": c.heading_level, "title": c.heading, "page_num": c.start_page}
+            for c in clauses
+            if c.heading != "正文引言"
+        ]
+    doc_id = document_store.register(filename, raw, structure=resolved_structure).doc_id
+
     ocr_line = ""
     if ocr_used:
         conf_pct = f"{(ocr_confidence or 0.0) * 100:.1f}%"
         warn_suffix = f" ⚠️ {ocr_warning}" if ocr_warning else ""
         ocr_line = f"\n• 离线 OCR 识别：已启用（平均置信度 {conf_pct}）{warn_suffix}"
 
+    cross_cnt = sum(1 for c in clauses if c.is_cross_page)
+    struct_line = ""
+    if cross_cnt or resolved_structure.tables or resolved_structure.footnotes or resolved_structure.captions:
+        struct_line = (
+            f"\n• 文档结构还原：跨页条款 {cross_cnt} 项、结构化表格 {len(resolved_structure.tables)} 张、"
+            f"脚注 {len(resolved_structure.footnotes)} 条、图注 {len(resolved_structure.captions)} 条"
+        )
+
     formatted_text = (
-        f"【物证/电子数据提取核验】附件《{filename}》（共 {page_count} 页，提取 {len(clauses)} 项条款/段落）{ocr_line}\n"
+        f"【物证/电子数据提取核验】附件《{filename}》（共 {page_count} 页，提取 {len(clauses)} 项条款/段落）{ocr_line}{struct_line}\n"
         f"• 凭证种类：{inferred}\n"
         f"• 涉案当事人：{'、'.join(parties)}\n"
         f"• 关联标的金额：{amount_str}\n"
@@ -416,4 +492,6 @@ def parse_legal_text_document(
         ocr_used=ocr_used,
         ocr_confidence=ocr_confidence,
         ocr_warning=ocr_warning,
+        structure=resolved_structure,
+        doc_id=doc_id,
     )

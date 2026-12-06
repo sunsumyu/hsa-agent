@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
+from domains.hsa.reporting.audit_metric_evaluator import AuditMetricEvaluator
 
 def test_negative_compliance_eval_passes_when_report_proves_zero_findings():
     report = """

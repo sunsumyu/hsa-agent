@@ -4,8 +4,8 @@ Unit tests for AuditReflectionEngine (Evaluator-Optimizer 自愈反思器).
 """
 
 import pytest
-from app.core.planning.audit_intent_planner import AuditIntent, AuditArchetype
-from app.core.reflection.audit_reflection_engine import (
+from domains.hsa.planning.audit_intent_planner import AuditIntent, AuditArchetype
+from domains.hsa.reflection.audit_reflection_engine import (
     AuditReflectionEngine,
     ReflectionResult
 )

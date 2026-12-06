@@ -26,14 +26,19 @@ class IntentValidator:
 
         # 1. 校验 RANKING/TOP_N 意图
         if query_type in (QueryType.RANKING, QueryType.TOP_N):
-            forbidden_words = ["基线", "分位数", "quantile", "先计算", "计算阈值", "计算基线"]
-            for word in forbidden_words:
-                if word in methodology_lower:
-                    passed = False
-                    errors.append(
-                        f"排名类/Top-N查询（{query_type.value}）方法论中包含了不必要的前置基线计算特征: '{word}'。"
-                        f"此类查询应该直接对主表记录执行 ORDER BY ... DESC LIMIT N，不应包含计算分位数或基线的前置步骤。"
-                    )
+            needs_baseline_filter = any(
+                w in original_query
+                for w in ("超出常规", "超周期", "超量", "超标", "明显超出", "高频反复", "异常偏高", "高于平均", "高于基线")
+            )
+            if not needs_baseline_filter:
+                forbidden_words = ["基线", "分位数", "quantile", "先计算", "计算阈值", "计算基线"]
+                for word in forbidden_words:
+                    if word in methodology_lower:
+                        passed = False
+                        errors.append(
+                            f"排名类/Top-N查询（{query_type.value}）方法论中包含了不必要的前置基线计算特征: '{word}'。"
+                            f"此类查询应该直接对主表记录执行 ORDER BY ... DESC LIMIT N，不应包含计算分位数或基线的前置步骤。"
+                        )
             
             # 排名类问题不允许包含 GROUP BY 聚合倾向，但允许复合意图（如统计频次、累计金额）
             is_composite = any(w in original_query for w in ["频繁", "频次", "次数", "累计", "汇总", "哪些医院", "哪些患者", "统计"])

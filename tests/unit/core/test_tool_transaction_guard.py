@@ -21,7 +21,7 @@ from app.core.tool_engine.transaction_guard import (
     ToolErrorPolicy,
     ToolExecutionSpec,
 )
-from app.multi_agent.contracts import (
+from domains.hsa.multi_agent.contracts import (
     ExecutionTier,
     GraphClueArtifact,
     OrchestrationPlan,
@@ -29,7 +29,7 @@ from app.multi_agent.contracts import (
     SQLAuditArtifact,
     SubTaskSpec,
 )
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
 
 
 @pytest.mark.asyncio
@@ -175,7 +175,7 @@ async def test_lifo_saga_rollback_order_failure_isolation_and_ephemeral_cleanup(
 async def test_hub_orchestrator_discloses_graph_degradation_and_cleans_temp_on_sql_error(monkeypatch):
     dropped: List[str] = []
     monkeypatch.setattr(
-        "app.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
+        "domains.hsa.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
         lambda tbl: dropped.append(tbl) or True,
     )
 

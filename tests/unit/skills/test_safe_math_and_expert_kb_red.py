@@ -7,7 +7,7 @@ from app.skills.security.safe_math_evaluator import (
     safe_eval_math_expression,
     is_safe_math_expr,
 )
-from app.skills.federated.expert_knowledge_retriever import (
+from domains.hsa.skills.federated.expert_knowledge_retriever import (
     search_expert_knowledge_hints,
     resolve_medical_code_mapping,
 )

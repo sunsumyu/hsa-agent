@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from app.multi_agent.contracts import GraphClueArtifact, SubTaskSpec
-from app.multi_agent.sql_auditor_agent import SQLAuditorSubagent
+from domains.hsa.multi_agent.contracts import GraphClueArtifact, SubTaskSpec
+from domains.hsa.multi_agent.sql_auditor_agent import SQLAuditorSubagent
 
 
 @pytest.mark.asyncio

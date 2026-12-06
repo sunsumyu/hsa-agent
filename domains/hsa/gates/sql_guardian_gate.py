@@ -6,7 +6,7 @@ Implements the generic BaseSymbolicGate interface for ClickHouse medical audit S
 """
 
 from typing import Dict, Any
-from cores.gates.base_gate import BaseSymbolicGate, GateResult
+from cores.base import BaseSymbolicGate, GateResult
 from app.skills.security.security import SQLGuardian, SecurityViolationError
 
 

@@ -1,7 +1,7 @@
 # tests/unit/core/observability/test_adaptive_sampler.py
 import pytest
 from unittest.mock import patch
-from app.core.observability.adaptive_sampler import AdaptiveSampler
+from app.core.observability.governance import AdaptiveSampler
 
 def test_should_sample_always_on_error():
     sampler = AdaptiveSampler(sample_rate=0.0) # 即使基础采样率为0

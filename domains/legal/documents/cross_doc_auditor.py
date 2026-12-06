@@ -12,12 +12,16 @@ domains/legal/documents/cross_doc_auditor.py
 
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
 
 from domains.legal.agents.fact_extractor import extract_case_metrics
-from domains.legal.documents.document_parser import ParsedLegalDocument, parse_legal_text_document
+from domains.legal.documents.document_parser import (
+    ParsedLegalDocument,
+    extract_document_with_metadata,
+    parse_legal_text_document,
+)
 from domains.legal.gates.lpr_table import normalize_date_str
 from domains.legal.registry.statute_registry import statute_registry
 
@@ -57,6 +61,16 @@ class ElementCoverageItem(BaseModel):
     matched_docs: List[str] = Field(default_factory=list)
 
 
+class TimelineEvent(BaseModel):
+    """按规范化日期升序排列的跨文档证据时间轴事件。"""
+
+    date: str
+    filename: str
+    doc_role: str
+    event_summary: str
+    is_anomaly: bool = False
+
+
 class CrossDocAuditResult(BaseModel):
     """多文档交叉审计与要件覆盖度综合报告。"""
 
@@ -65,6 +79,7 @@ class CrossDocAuditResult(BaseModel):
     conflicts: List[CrossDocConflict] = Field(default_factory=list)
     element_coverage: List[ElementCoverageItem] = Field(default_factory=list)
     coverage_ratio: float = 0.0
+    timeline: List[TimelineEvent] = Field(default_factory=list)
     risk_summary: str
 
 
@@ -242,6 +257,38 @@ def _compute_element_coverage(
     return coverage, ratio
 
 
+def _build_evidence_timeline(
+    records: List[Dict[str, object]],
+    conflicts: List[CrossDocConflict],
+) -> List[TimelineEvent]:
+    inverted_files: Set[str] = set()
+    for c in conflicts:
+        if c.conflict_type == "DATE_INVERSION":
+            inverted_files.update(c.docs_involved)
+
+    events: List[TimelineEvent] = []
+    for rec in records:
+        dates = list(rec.get("dates") or [])
+        if not dates:
+            continue
+        dt = str(min(dates))
+        fn = str(rec["filename"])
+        role = str(rec["role"])
+        amt_note = f"金额 {float(rec['principal']):,.0f} 元" if rec.get("principal") else ""
+        summary = f"{rec['inferred_type']}" + (f"（{amt_note}）" if amt_note else "")
+        events.append(
+            TimelineEvent(
+                date=dt,
+                filename=fn,
+                doc_role=role,
+                event_summary=summary,
+                is_anomaly=(fn in inverted_files),
+            )
+        )
+    events.sort(key=lambda ev: (ev.date, ev.filename))
+    return events
+
+
 def audit_cross_documents(
     docs: List[CrossDocInput],
     *,
@@ -272,6 +319,7 @@ def audit_cross_documents(
     conflicts.extend(_check_rate_and_forum_conflicts(records))
 
     coverage, ratio = _compute_element_coverage(records, cause_of_action)
+    timeline = _build_evidence_timeline(records, conflicts)
     if conflicts:
         risk_summary = f"共审计 {len(docs)} 份文书，检出 {len(conflicts)} 项跨文档矛盾/高危风险，法定要件覆盖率 {ratio * 100:.0f}%。"
     else:
@@ -283,5 +331,30 @@ def audit_cross_documents(
         conflicts=conflicts,
         element_coverage=coverage,
         coverage_ratio=ratio,
+        timeline=timeline,
         risk_summary=risk_summary,
     )
+
+
+def audit_uploaded_files(
+    file_blobs: List[Tuple[str, bytes]],
+    *,
+    cause_of_action: str = "民间借贷纠纷",
+) -> Tuple[CrossDocAuditResult, List[Dict[str, Any]]]:
+    """批量解包多份真实二进制文书/扫描件（PDF/DOCX/图片/TXT），提取正文并执行交叉质证与时间轴排序。"""
+    inputs: List[CrossDocInput] = []
+    file_summaries: List[Dict[str, Any]] = []
+    for filename, data in file_blobs:
+        raw_text, page_count, meta = extract_document_with_metadata(filename, data)
+        inputs.append(CrossDocInput(filename=filename, content=raw_text))
+        file_summaries.append(
+            {
+                "filename": filename,
+                "page_count": page_count,
+                "ocr_used": bool(meta.get("ocr_used")),
+                "ocr_confidence": meta.get("ocr_confidence"),
+                "char_count": len(raw_text),
+            }
+        )
+    audit_result = audit_cross_documents(inputs, cause_of_action=cause_of_action)
+    return audit_result, file_summaries

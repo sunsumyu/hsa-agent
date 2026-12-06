@@ -4,10 +4,21 @@ Adheres to Matt Pocock's Deep Module design: encapsulates low-cost ping probe
 dispatch, provider credential resolution, and network error containment behind
 a clean, focused async interface.
 """
+import contextlib
 import os
 from typing import Any, Optional
 from loguru import logger
 from langchain_core.messages import HumanMessage
+
+
+def _suppress_tracing():
+    """Suppress LangSmith tracing for synthetic endpoint ping probes."""
+    try:
+        from langsmith.run_helpers import tracing_context
+
+        return tracing_context(enabled=False)
+    except Exception:
+        return contextlib.nullcontext()
 
 
 class EndpointPingProbe:
@@ -43,11 +54,12 @@ class EndpointPingProbe:
                 )
             elif provider == "anthropic":
                 from langchain_anthropic import ChatAnthropic
-                base_url = base_url or os.getenv("ANTHROPIC_BASE_URL", "http://103.236.76.197:11223/anthropic")
+                from app.infra.llm_factory import LLMFactory
+                anthropic_url = LLMFactory.normalize_anthropic_base_url(base_url)
                 llm = ChatAnthropic(
                     model_name=ep.model_name,
                     anthropic_api_key=api_key,
-                    anthropic_api_url=base_url,
+                    anthropic_api_url=anthropic_url,
                     temperature=0.0,
                     timeout=10.0,
                     max_retries=0,
@@ -68,7 +80,8 @@ class EndpointPingProbe:
                     default_headers=default_headers,
                 )
 
-            await llm.ainvoke([HumanMessage(content="ping")], max_tokens=1)
+            with _suppress_tracing():
+                await llm.ainvoke([HumanMessage(content="ping")], max_tokens=1)
             return True
         except Exception as e:
             logger.debug(f"拨测 {ep_id} 发生异常 (预期中): {e}")

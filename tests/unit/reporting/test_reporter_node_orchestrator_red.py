@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from langchain_core.messages import AIMessage, HumanMessage
 
 # 待实现的深模块
-from app.reporting.reporter_node_orchestrator import (
+from domains.hsa.reporting.reporter_node_orchestrator import (
     handle_synthesis_bypass,
     orchestrate_reporter_node,
 )
@@ -62,8 +62,8 @@ async def test_orchestrate_reporter_node_full_report_generation():
         "messages": [AIMessage(content="SQL已执行", additional_kwargs={"source": "ClickHouse"})],
     }
 
-    with patch("app.reporting.reporter_node_orchestrator.resolve_conclusion", new_callable=AsyncMock) as mock_resolve, \
-         patch("app.reporting.report_renderer.AuditReportRenderer.render") as mock_render, \
+    with patch("domains.hsa.reporting.reporter_node_orchestrator.resolve_conclusion", new_callable=AsyncMock) as mock_resolve, \
+         patch("domains.hsa.reporting.report_renderer.AuditReportRenderer.render") as mock_render, \
          patch("app.core.booster.PrecisionBooster.verify_semantic_alignment") as mock_booster:
 
         mock_resolve.return_value = ("排查发现异常 1 例，涉案金额 1,500.00 元", False)

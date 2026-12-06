@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from app.skills import law_rag_tools
+from domains.hsa.skills.federated import law_rag_tools
 
 
 class _FakeResponse:

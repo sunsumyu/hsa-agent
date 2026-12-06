@@ -8,7 +8,6 @@ ring-buffer bounding, TTL cleanup, and tenant+user ownership enforcement.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 import uuid
 from collections import deque
@@ -17,6 +16,7 @@ from typing import AsyncGenerator, Deque, Dict, List, Optional, Tuple
 
 from loguru import logger
 
+from app.api.egress.frames import stream_failure_frame, transport_frame
 from app.core.context import tenant_context, user_context
 
 
@@ -155,13 +155,10 @@ class StreamReplayBuffer:
                     continue
                 await self._append_frame(handle, text)
         except Exception as exc:
+            # 原始异常只进日志与句柄（服务端可读）；下发的错误帧由出口门禁提供，仅含用户安全提示
             logger.warning(f"[StreamReplayBuffer] producer failed stream={handle.stream_id}: {exc}")
             handle.error = str(exc)
-            err_payload = json.dumps(
-                {"stream_id": handle.stream_id, "error": str(exc)},
-                ensure_ascii=False,
-            )
-            await self._append_frame(handle, f"event: error\ndata: {err_payload}\n\n")
+            await self._append_frame(handle, stream_failure_frame(handle.stream_id))
         finally:
             if hasattr(source, "aclose"):
                 try:
@@ -201,11 +198,7 @@ class StreamReplayBuffer:
         """Replay missed frames after last_event_id and live-tail until stream completes."""
         handle = self.get_handle(stream_id, tenant_id=tenant_id, user_id=user_id)
         if handle is None:
-            expired_payload = json.dumps(
-                {"stream_id": stream_id, "reason": "expired_or_not_found"},
-                ensure_ascii=False,
-            )
-            yield f"event: stream_expired\ndata: {expired_payload}\n\n"
+            yield transport_frame("stream_expired", {"stream_id": stream_id, "reason": "expired_or_not_found"})
             return
 
         cursor = max(0, int(last_event_id or 0))
@@ -215,16 +208,12 @@ class StreamReplayBuffer:
             async with handle.condition:
                 if not sent_truncated and cursor > 0 and handle.first_seq > cursor + 1:
                     sent_truncated = True
-                    trunc_payload = json.dumps(
-                        {
-                            "stream_id": stream_id,
-                            "first_available_seq": handle.first_seq,
-                            "requested_after": cursor,
-                            "session_id": handle.session_id,
-                        },
-                        ensure_ascii=False,
-                    )
-                    batch.append(f"event: stream_truncated\ndata: {trunc_payload}\n\n")
+                    batch.append(transport_frame("stream_truncated", {
+                        "stream_id": stream_id,
+                        "first_available_seq": handle.first_seq,
+                        "requested_after": cursor,
+                        "session_id": handle.session_id,
+                    }))
                 for item in handle.frames:
                     if item.seq > cursor:
                         batch.append(item.frame)

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from langchain_core.messages import AIMessage, HumanMessage
 
 # 待提取的深模块
-from app.agents.coder_inference_coordinator import (
+from domains.hsa.agents.coder_inference_coordinator import (
     coordinate_coder_inference,
     CoderInferenceResult,
 )

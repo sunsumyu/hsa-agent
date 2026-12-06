@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from app.infra.db_conn import get_clickhouse_client
+from domains.hsa.infra.db_conn import get_clickhouse_client
 
 def test_golden_dataset_has_verifiable_cross_hospital_records():
     client = get_clickhouse_client()

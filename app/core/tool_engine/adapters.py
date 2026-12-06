@@ -35,10 +35,14 @@ class IDbExecutionAdapter(ABC):
 
 
 class ClickHouseAdapter(IDbExecutionAdapter):
-    """真实 ClickHouse 物理数据库适配器"""
+    """物理数据库适配器（通过 ServiceProvider 解析已启用域的 db_client_factory）"""
     async def query(self, sql: str) -> List[Dict[str, Any]]:
-        from app.infra.db_conn import get_clickhouse_client
-        client = get_clickhouse_client()
+        from app.core.container import ServiceProvider
+
+        factory = ServiceProvider.try_resolve("db_client_factory")
+        if factory is None:
+            raise RuntimeError("No db_client_factory registered (enable 'hsa' domain in ARGUS_ENABLED_DOMAINS).")
+        client = factory()
         return await asyncio.to_thread(client.query, sql)
 
 

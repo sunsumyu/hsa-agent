@@ -8,10 +8,10 @@ HSA Domain-Specific Multi-Agent Roles:
 - ConsolidatorAgent / AuditConsolidatorAgent: Experience mining and knowledge distillation
 """
 
-from app.agents.coder_agent import AuditCoderAgent, coder_agent
-from app.agents.planner_agent import AuditPlannerAgent, planner_agent
-from app.agents.reflection_agent import AuditReflectionAgent, reflection_agent
-from app.agents.consolidator_agent import AuditConsolidatorAgent, consolidator_agent
+from domains.hsa.agents.coder_agent import AuditCoderAgent
+from domains.hsa.agents.planner_agent import AuditPlannerAgent
+from domains.hsa.agents.reflection_agent import AuditReflectionAgent
+from domains.hsa.agents.consolidator_agent import AuditConsolidatorAgent
 
 # Standardized aliases
 CoderAgent = AuditCoderAgent
@@ -28,8 +28,4 @@ __all__ = [
     "PlannerAgent",
     "ReflectionAgent",
     "ConsolidatorAgent",
-    "coder_agent",
-    "planner_agent",
-    "reflection_agent",
-    "consolidator_agent",
 ]

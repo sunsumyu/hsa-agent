@@ -28,41 +28,54 @@ def _build_semantic_chunk_item(
     heading_path = str(chunk.get("heading_path") or "ROOT")
     law_title, article_num = extract_law_and_article(f"{heading_path} {raw_content}", doc_name)
     doc_id = hashlib.sha256(doc_name.encode("utf-8")).hexdigest()[:12]
+    metadata: Dict[str, Any] = {
+        "doc_id": doc_id,
+        "source": doc_name,
+        "chunk_index": idx,
+        "heading_path": heading_path,
+        "law_title": law_title,
+        "article_num": article_num,
+        "content_hash": make_content_hash(processed_content),
+        "tokens": chunk.get("tokens", 0),
+        "raw_len": len(raw_content),
+        "ingestion_type": "rag_structured",
+    }
+    if chunk.get("page_num") is not None:
+        metadata["page_num"] = chunk["page_num"]
+    if chunk.get("end_page") is not None:
+        metadata["end_page"] = chunk["end_page"]
+        metadata["is_cross_page"] = bool(chunk.get("is_cross_page"))
+
     return MemoryItem(
         content=processed_content,
         memory_type="semantic",
         importance=importance,
-        metadata={
-            "doc_id": doc_id,
-            "source": doc_name,
-            "chunk_index": idx,
-            "heading_path": heading_path,
-            "law_title": law_title,
-            "article_num": article_num,
-            "content_hash": make_content_hash(processed_content),
-            "tokens": chunk.get("tokens", 0),
-            "raw_len": len(raw_content),
-            "ingestion_type": "rag_structured",
-        },
+        metadata=metadata,
     )
 
 
 class MetadataMappingLayer:
     """[V110.0] 企业级“语义—物理”映射层：解决业务术语混淆及字段幻觉 (SSOT)"""
-    def __init__(self, kb_path: str = "configs/audit_knowledge_base.json"):
+    def __init__(self, kb_path: Optional[str] = None):
         self.kb_path = kb_path
         self.ontology = self._load_ontology()
 
     def _load_ontology(self) -> dict:
-        """从外部知识库动态加载审计本体与红线"""
+        """从已启用域注册的知识库动态加载本体配置"""
+        path = self.kb_path
+        if path is None:
+            from cores.domains.registry import DomainRegistry
+
+            resolved = DomainRegistry.collect_config_path("semantic_kb_path")
+            path = str(resolved) if resolved is not None else None
         try:
-            if os.path.exists(self.kb_path):
-                with open(self.kb_path, 'r', encoding='utf-8') as f:
+            if path and os.path.exists(path):
+                with open(path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     return data.get("ontology", {})
         except Exception as e:
-            logger.error(f"加载审计知识库失败: {e}")
-        return {"职工医保": {"physical": "insutype='310'", "caveats": "注意区分统筹与个账"}}
+            logger.error(f"加载知识库失败: {e}")
+        return {}
 
     def detect(self, text: str) -> str:
         """识别关键词（支持多候选词/拆分）并返回格式化避坑指南"""

@@ -6,7 +6,7 @@ Matt Pocock 契约测试：字段知识图谱与语义意图扩展深模块
 """
 
 import pytest
-from app.infra.field_knowledge_graph import (
+from domains.hsa.infra.field_knowledge_graph import (
     FieldKnowledgeGraph,
     expand_medical_intent,
     MEDICAL_KNOWLEDGE_MAP,

@@ -23,8 +23,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.agents.consolidator_agent import AuditConsolidatorAgent, extract_consolidation_payload
-from app.agents.planner_evaluator import evaluate_action_cache
+from domains.hsa.agents.consolidator_agent import AuditConsolidatorAgent, extract_consolidation_payload
+from domains.hsa.agents.planner_evaluator import evaluate_action_cache
 from app.core.memory.action_cache import ActionCacheManager
 from app.core.memory.base import MemoryItem
 from app.core.memory.consolidation_guard import is_sql_safe_for_consolidation, validate_sql_for_consolidation
@@ -178,8 +178,8 @@ async def test_consolidator_and_planner_evaluator_enforce_validation_and_schema_
     cache_mgr = ActionCacheManager(cache_file=str(tmp_path / "ac.json"))
     exp_mgr = ExperienceManager(vector_adapter=MagicMock())
     monkeypatch.setattr("app.core.memory.experience.POOL_FILE", str(tmp_path / "pool.json"))
-    monkeypatch.setattr("app.agents.consolidator_agent.action_cache_manager", cache_mgr)
-    monkeypatch.setattr("app.agents.consolidator_agent.experience_manager", exp_mgr)
+    monkeypatch.setattr("domains.hsa.agents.consolidator_agent.action_cache_manager", cache_mgr)
+    monkeypatch.setattr("domains.hsa.agents.consolidator_agent.experience_manager", exp_mgr)
     monkeypatch.setattr("app.core.memory.semantic_memory.action_cache_manager", cache_mgr)
 
     mock_episodic = MagicMock(record_episode=AsyncMock())
@@ -187,7 +187,7 @@ async def test_consolidator_and_planner_evaluator_enforce_validation_and_schema_
     fake_redis = MagicMock()
     fake_redis.get_cache.return_value = None
     monkeypatch.setattr("app.core.memory.action_cache.redis_manager", fake_redis)
-    monkeypatch.setattr("app.agents.consolidator_agent.schema_registry.get_schema_hash", lambda: "hash_curr_01")
+    monkeypatch.setattr("domains.hsa.agents.consolidator_agent.schema_registry.get_schema_hash", lambda: "hash_curr_01")
     monkeypatch.setattr("app.core.registry.schema_registry.schema_registry.get_schema_hash", lambda: "hash_curr_01")
 
     agent = AuditConsolidatorAgent()

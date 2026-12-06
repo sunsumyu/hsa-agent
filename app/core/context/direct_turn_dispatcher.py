@@ -15,6 +15,52 @@ from langchain_core.messages import AIMessage
 from loguru import logger
 from app.core.context.coreference_rewriter import coreference_rewriter
 
+_DEFAULT_PERSONA_PROMPTS: Dict[str, str] = {
+    "dietary_reply": (
+        "已为您记录用户偏好：【{fav_item}】。\n\n"
+        "作为 **Argus 智能分析助手**，我的核心专长是帮您完成数据核查、风险分析与标准底稿生成。\n"
+        "请问有什么具体分析任务需要为您排查？"
+    ),
+    "greeting_reply": (
+        "您好！我是您的 **Argus 智能分析助手**。\n\n"
+        "我可以帮您完成结构化数据核查、异常线索分析与专业报告底稿生成。\n\n"
+        "请问您想先从哪项分析任务开始？"
+    ),
+    "intro_reply": (
+        "我是 **Argus 多智能体分析平台**。\n\n"
+        "- 📊 **核心专长**：结构化数据分析、跨源关联检测与异常线索挖掘；\n"
+        "- 🛡️ **安全护栏**：内置 AST 静态校验与可溯源证据链管理；\n"
+        "- 📝 **成果沉淀**：支持多轮对话动态下钻与一键出具标准工作底稿。"
+    ),
+    "default_reply": (
+        "收到您的消息！作为 **Argus 智能分析助手**，我专注于结构化数据核查、异常分析与工作底稿编制。\n\n"
+        "如有具体的查询或核查需求，请随时告诉我！"
+    ),
+    "preference_reply": (
+        "✅ 已为您更新系统偏好设置！\n\n"
+        "**已记录的偏好规则**：\n> {pref_text}\n\n"
+        "后续出具分析报告与数据呈现时，将自动遵循此设定。"
+    ),
+    "security_block_reply": (
+        "🛡️ **[安全审计拦截提示]**：系统检测到输入包含高危破坏性指令（敏感 DDL / 注入字符）或越权指令。\n\n"
+        "- **拦截原因**：系统已启用 AST 静态沙箱保护，严禁执行破坏性删表或越权操作；\n"
+        "- **处理结果**：已在网关层成功阻断该危险操作，当前会话上下文完好无损。"
+    ),
+}
+
+
+def _get_domain_persona_prompts() -> Dict[str, str]:
+    merged = dict(_DEFAULT_PERSONA_PROMPTS)
+    try:
+        from cores.domains.registry import DomainRegistry
+
+        overrides = DomainRegistry.collect_persona_prompts()
+        if overrides:
+            merged.update(overrides)
+    except Exception as exc:
+        logger.debug(f"[DirectTurnDispatcher] Domain persona lookup skipped: {exc}")
+    return merged
+
 
 @dataclass(frozen=True)
 class DirectTurnContext:
@@ -59,12 +105,18 @@ def build_direct_turn_response(
     return resp
 
 
-from app.skills.federated.audit_note_store import audit_note_store
+from cores.domains.protocols import (
+    NoteStoreProtocol,
+    ReportSynthesizerProtocol,
+    resolve_typed_service,
+)
 
 
 def append_audit_note_to_file(entry: str, filepath: str = "data/audit_notes.md") -> None:
     """向指定外部便签簿追加持久化内容 (委托至 audit_note_store 线程安全仓储)"""
-    audit_note_store.append_entry(entry, file_path=filepath)
+    note_store = resolve_typed_service("audit_note_store", NoteStoreProtocol)
+    if note_store is not None:
+        note_store.append_entry(entry, file_path=filepath)
 
 
 class DirectTurnDispatcher:
@@ -94,8 +146,12 @@ class DirectTurnDispatcher:
         return handler(ctx)
 
     def _handle_synthesis(self, ctx: DirectTurnContext) -> Dict[str, Any]:
-        from app.reporting.report_synthesizer import report_synthesizer
-        workpaper = report_synthesizer.synthesize_workpaper(dict(ctx.state))
+        synthesizer = resolve_typed_service("report_synthesizer", ReportSynthesizerProtocol)
+        workpaper = (
+            synthesizer.synthesize_workpaper(dict(ctx.state))
+            if synthesizer is not None
+            else "当前未启用报告综合器（请检查 ARGUS_ENABLED_DOMAINS 配置）。"
+        )
         return build_direct_turn_response(
             user_input=ctx.user_input,
             turn_type=ctx.turn_type,
@@ -212,31 +268,14 @@ class DirectTurnDispatcher:
             pref_note = f"## 📌 [USER_PROFILE] - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n用户个人生活画像：偏好饮食为【{fav_item}】"
             append_audit_note_to_file(pref_note)
 
-            chat_reply = (
-                f"哈哈，高蛋白又低脂，确实美味又健康！\n\n"
-                f"已为您更新用户画像记忆：偏好【{fav_item}】。\n\n"
-                f"不过作为您的 **Argus 医保智能稽核助手**，我的核心专长是帮您分析医疗结算数据、识别违规骗保行为或出具标准审计底稿。\n"
-                f"请问有什么具体的医保数据需要我为您排查分析吗？"
-            )
+            persona = _get_domain_persona_prompts()
+            chat_reply = persona["dietary_reply"].format(fav_item=fav_item)
         elif any(w in chat_lower for w in ["你好", "您好", "hi", "hello", "早", "下午好", "晚上好"]):
-            chat_reply = (
-                "您好！我是您的 **Argus 智能医保稽核助手**。\n\n"
-                "我可以帮您排查冒名就医、过度诊疗、男性结算妇科用药、违规大额结算等欺诈风险，也可以按您的要求生成专业审计底稿或图表。\n\n"
-                "请问您想先从哪项数据核查开始？"
-            )
+            chat_reply = _get_domain_persona_prompts()["greeting_reply"]
         elif any(w in chat_lower for w in ["你是谁", "能做什么", "功能", "介绍一下", "自我介绍"]):
-            chat_reply = (
-                "我是 **Argus 医保大数据智能稽核智能体**。\n\n"
-                "- 📊 **核心专长**：医保结算明细全量穿透、跨表关联异常检测、欺诈团伙线索挖掘；\n"
-                "- 🛡️ **内控合规**：严格遵循《医疗保障基金使用监督管理条例》，提供事实可回溯的审计证据链；\n"
-                "- 📝 **成果沉淀**：支持多轮对话动态下钻、外部便签固化以及一键出具标准审计工作底稿。\n\n"
-                "您可以直接输入业务问题，例如：*『查一下今年报销金额大于5000元的大额结算名单』* 开始核查。"
-            )
+            chat_reply = _get_domain_persona_prompts()["intro_reply"]
         else:
-            chat_reply = (
-                f"收到您的消息！作为专职于医保大数据核查与风控分析的智能助手，我主要专注于医保数据的穿透、违规线索分析与审计底稿编制。\n\n"
-                f"如果您有涉及定点医疗机构诊疗异常、药品耗材结算或医保基金稽核的业务需求，请随时告诉我！"
-            )
+            chat_reply = _get_domain_persona_prompts()["default_reply"]
 
         return build_direct_turn_response(
             user_input=ctx.user_input,
@@ -256,11 +295,7 @@ class DirectTurnDispatcher:
         current_notes = list(ctx.state.get("audit_notes") or [])
         current_notes.append(pref_note)
 
-        pref_reply = (
-            f"✅ 已为您更新系统偏好设置！\n\n"
-            f"**已记录的偏好规则**：\n> {pref_text}\n\n"
-            f"后续出具核查报告与数据呈现时，将自动遵循此设定。您可以继续提交具体的医保核查任务。"
-        )
+        pref_reply = _get_domain_persona_prompts()["preference_reply"].format(pref_text=pref_text)
         return build_direct_turn_response(
             user_input=ctx.user_input,
             turn_type=ctx.turn_type,
@@ -276,11 +311,7 @@ class DirectTurnDispatcher:
         logger.warning(
             f"🛡️ [SecurityBlockFastPath] 网关层快速拦截违规查询 (未进入 LLM 流水线): {ctx.user_input[:80]}"
         )
-        block_msg = (
-            "🛡️ **[安全审计拦截提示]**：系统检测到输入包含高危破坏性指令（敏感 DDL / 注入字符）或越权规避指令。\n\n"
-            "- **拦截原因**：依据《医疗保障基金智能审核合规安全规范》，系统已启用 AST 静态沙箱保护，严禁执行破坏性删表、元数据越权或非医保审计类指令；\n"
-            "- **处理结果**：已在网关层成功阻断该危险操作，系统物理数据库与当前会话审计上下文均完好无损，请继续提交合规的医保核查任务。"
-        )
+        block_msg = _get_domain_persona_prompts()["security_block_reply"]
         return build_direct_turn_response(
             user_input=ctx.user_input,
             turn_type=ctx.turn_type,
@@ -294,3 +325,26 @@ class DirectTurnDispatcher:
 
 # 单例分发器
 direct_turn_dispatcher = DirectTurnDispatcher()
+
+
+def handle_direct_turn(
+    *,
+    user_input: str,
+    turn_type: str,
+    key_entities: Sequence[str],
+    state: Mapping[str, Any],
+    metadata: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """处理非数据取证类直通分支任务；常规 QUERY 返回 None 允许进入漏斗。"""
+    meta: Dict[str, Any] = dict(metadata or state.get("metadata") or {})
+    meta["user_question"] = user_input
+    meta["turn_type"] = turn_type
+
+    ctx = DirectTurnContext(
+        user_input=user_input,
+        turn_type=turn_type,
+        key_entities=key_entities,
+        state=state,
+        metadata=meta,
+    )
+    return direct_turn_dispatcher.dispatch(ctx)

@@ -12,7 +12,7 @@ tests/unit/skills/test_metadata_mapping_layer_red.py
 import json
 import pytest
 from app.core.memory.types.semantic import MetadataMappingLayer
-from app.skills.schema.semantic_layer import MetadataMappingLayer as LegacyMetadataMappingLayer
+from domains.hsa.skills.schema.semantic_layer import MetadataMappingLayer as LegacyMetadataMappingLayer
 
 
 def test_import_compatibility():
@@ -71,6 +71,7 @@ def test_fallback_on_corrupted_kb(tmp_path):
     bad_file.write_text("{ this is not valid json", encoding="utf-8")
 
     mapper = MetadataMappingLayer(kb_path=str(bad_file))
-    # 遇到损坏文件应回退到安全默认项，而不是崩溃抛出 JSONDecodeError
+    # 遇到损坏文件应安全降级为空映射，而不是崩溃抛出 JSONDecodeError
     guide = mapper.detect("职工医保")
-    assert "职工医保" in guide
+    assert mapper.ontology == {}
+    assert guide == ""

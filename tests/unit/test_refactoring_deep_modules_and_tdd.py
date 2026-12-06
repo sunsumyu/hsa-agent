@@ -186,7 +186,7 @@ class TestPromptSanitizationContracts:
         [红灯测试] 验证 prompts/coder.yaml 严禁包含强制加 LIMIT 100 及放弃全量扫描的投毒指令！
         在修复前，coder.yaml 第 72 行存在投毒，此测试必须精确红灯报错。
         """
-        coder_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "configs", "prompts", "coder.yaml")
+        coder_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "domains", "hsa", "configs", "prompts", "coder.yaml")
         assert os.path.exists(coder_yaml_path), f"找不到 Prompt 文件: {coder_yaml_path}"
         with open(coder_yaml_path, "r", encoding="utf-8") as f:
             content = f.read()
@@ -195,19 +195,19 @@ class TestPromptSanitizationContracts:
         assert "强制加 LIMIT 100" not in content, "发现投毒指令：'强制加 LIMIT 100' 存在于 coder.yaml！"
         assert "放弃在主 SQL 中进行大范围的表关联和全量扫描" not in content, "发现投毒指令：诱导放弃全量扫描！"
 
-    def test_coder_prompt_includes_all_core_physical_tables(self):
+    def test_coder_prompt_decouples_physical_tables_to_schema_slot(self):
         """
-        [红灯测试] 验证 prompts/coder.yaml 核心表清单必须完整包含 5 张底表：
-        fqz_fymx_test, fqz_gz_jzsj_all_ql, fqz_all_yy_yd, fqz_admdvs, fqz_drug_mcs_info_list。
-        在修复前缺少 fqz_all_yy_yd 和 fqz_admdvs，此测试必须精确红灯报错。
+        验证 prompts/coder.yaml 已与硬编码物理表名解耦，表与字段唯一事实源由 {schema_info}
+        通过 <database_schema_context> 动态注入。
         """
-        coder_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "configs", "prompts", "coder.yaml")
+        coder_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "domains", "hsa", "configs", "prompts", "coder.yaml")
         with open(coder_yaml_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        assert "fqz_admdvs" in content, "coder.yaml 缺少核心表 fqz_admdvs 说明！"
-        # 必须直接包含 fqz_all_yy_yd（而非只有带后缀的 fqz_all_yy_yd_1）
-        assert re.search(r"fqz_all_yy_yd(?!\w)", content), "coder.yaml 缺少核心底表 fqz_all_yy_yd 说明！"
+        assert not re.search(r"\bfqz_[a-z0-9_]+\b", content), "coder.yaml 不得硬编码 fqz_* 物理表名！"
+        assert "<database_schema_context>" in content and "{schema_info}" in content, (
+            "coder.yaml 必须通过 <database_schema_context> 包裹 {schema_info} 接收动态 Schema！"
+        )
 
 
 class TestFailClosedIntegrity:
@@ -218,7 +218,7 @@ class TestFailClosedIntegrity:
         [红灯测试] 验证系统在执行异常或表名不存在时不产生假合规。
         检查 prompts/reporter.yaml 中是否有明确指示：若数据执行失败，严禁出具‘高度合规’假结论。
         """
-        reporter_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "configs", "prompts", "reporter.yaml")
+        reporter_yaml_path = os.path.join(os.path.dirname(__file__), "..", "..", "domains", "hsa", "configs", "prompts", "reporter.yaml")
         assert os.path.exists(reporter_yaml_path), f"找不到 Prompt 文件: {reporter_yaml_path}"
         with open(reporter_yaml_path, "r", encoding="utf-8") as f:
             content = f.read()
@@ -229,7 +229,7 @@ class TestFailClosedIntegrity:
 
     def test_restricted_mode_prompt_does_not_claim_high_compliance(self):
         """[红灯测试] 当 is_restricted=True 时，提示词中绝对不能诱导‘高度合规’或‘扫描基数 > 0’"""
-        from app.reporting.report_renderer import report_renderer
+        from domains.hsa.reporting.report_renderer import report_renderer
         prompt = report_renderer.prepare_conclusion_prompt(
             user_question="测试受限核查",
             methodology="逻辑受限",

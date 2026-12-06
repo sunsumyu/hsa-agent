@@ -19,11 +19,9 @@ from typing import Dict, Any, List, Optional
 from loguru import logger
 from langchain_core.runnables import RunnableConfig
 
-from app.core.observability.pii_sanitizer import PIISanitizer
-from app.core.observability.adaptive_sampler import AdaptiveSampler
+from app.core.observability.governance import AdaptiveSampler, FeedbackCollector, PIISanitizer
 from app.core.observability.hardened_tracer import HardenedTracer
 from app.core.observability.session_manager import SessionContextManager
-from app.core.observability.feedback_collector import FeedbackCollector
 
 
 def sanitize_pii_payload(val: Any) -> Any:
@@ -31,14 +29,37 @@ def sanitize_pii_payload(val: Any) -> Any:
     return PIISanitizer.sanitize(val)
 
 
+def _parse_env_float(env_name: str, default: float, *, clamp_unit: bool = False) -> float:
+    raw = os.getenv(env_name)
+    if raw is None or not str(raw).strip():
+        val = default
+    else:
+        try:
+            val = float(str(raw).strip())
+        except ValueError:
+            logger.warning(f"⚠️ [Observability] 非法 {env_name}={raw!r}，回退默认值 {default}")
+            val = default
+    if clamp_unit:
+        val = max(0.0, min(1.0, val))
+    return val
+
+
 class ObservabilityService:
     """[Matt Pocock Deep Module] 受控可观测深模块服务实现"""
 
-    def __init__(self, sample_rate: float = 0.05, slow_threshold: float = 8.0):
-        self.sample_rate = sample_rate
-        self.slow_threshold = slow_threshold
+    def __init__(self, sample_rate: Optional[float] = None, slow_threshold: Optional[float] = None):
+        self.sample_rate = (
+            max(0.0, min(1.0, float(sample_rate)))
+            if sample_rate is not None
+            else _parse_env_float("LANGSMITH_SAMPLE_RATE", 1.0, clamp_unit=True)
+        )
+        self.slow_threshold = (
+            float(slow_threshold)
+            if slow_threshold is not None
+            else _parse_env_float("LANGSMITH_SLOW_THRESHOLD", 8.0)
+        )
 
-        self.sampler = AdaptiveSampler(sample_rate=sample_rate, slow_threshold=slow_threshold)
+        self.sampler = AdaptiveSampler(sample_rate=self.sample_rate, slow_threshold=self.slow_threshold)
         self.feedback_collector: Optional[FeedbackCollector] = None
 
         self._langsmith_client = None
@@ -122,7 +143,13 @@ class ObservabilityService:
         endpoint = os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com")
         project = os.getenv("LANGSMITH_PROJECT", "argus-agent")
 
-        # 双向环境变量对齐
+        if not self.sampler.is_network_reachable(endpoint):
+            os.environ["LANGSMITH_TRACING"] = "false"
+            os.environ["LANGCHAIN_TRACING_V2"] = "false"
+            logger.warning("⚠️ [Observability] LangSmith 终端不可达，已自动旁路")
+            return
+
+        # 双向环境变量对齐 (仅在探活确认可达后激活)
         os.environ["LANGSMITH_API_KEY"] = api_key
         os.environ["LANGCHAIN_API_KEY"] = api_key
         os.environ["LANGSMITH_TRACING"] = "true"
@@ -130,21 +157,23 @@ class ObservabilityService:
         os.environ["LANGSMITH_PROJECT"] = project
         os.environ["LANGSMITH_ENDPOINT"] = endpoint
 
-        if not self.sampler.is_network_reachable(endpoint):
-            logger.warning("⚠️ [Observability] LangSmith 终端不可达，已自动旁路")
-            return
-
         try:
             from langsmith import Client
 
-            self._langsmith_client = Client(api_key=api_key, api_url=endpoint)
+            self._langsmith_client = Client(
+                api_key=api_key,
+                api_url=endpoint,
+                anonymizer=PIISanitizer.sanitize,
+            )
             self._langsmith_tracer = HardenedTracer(
                 project_name=project,
                 client=self._langsmith_client,
                 sampler=self.sampler
             )
             self.feedback_collector = FeedbackCollector(client=self._langsmith_client)
-            logger.success(f"🎉 [Observability] LangSmith 原生链路就绪 (脱敏 + 采样激活)")
+            logger.success(
+                f"🎉 [Observability] LangSmith 原生链路就绪 (脱敏激活 | sample_rate={self.sample_rate})"
+            )
         except Exception as e:
             logger.warning(f"⚠️ [Observability] LangSmith 初始化失败: {e}")
 
@@ -169,17 +198,20 @@ class ObservabilityService:
         """
         [接缝收口] 统一为节点调用生成挂载好回调与通用元数据的配置字典。
         """
-        cfg = base_config.copy() if base_config else {}
+        cfg = dict(base_config) if base_config else {}
         callbacks = self.get_stream_callbacks()
 
-        if "callbacks" not in cfg or cfg["callbacks"] is None:
-            cfg["callbacks"] = callbacks
-        elif isinstance(cfg["callbacks"], list):
-            cfg["callbacks"].extend(callbacks)
+        existing_cbs = cfg.get("callbacks")
+        if existing_cbs is None:
+            cfg["callbacks"] = list(callbacks)
+        elif isinstance(existing_cbs, list):
+            merged_cbs = list(existing_cbs)
+            for cb in callbacks:
+                if not any(isinstance(existing, type(cb)) for existing in merged_cbs):
+                    merged_cbs.append(cb)
+            cfg["callbacks"] = merged_cbs
 
-        if "metadata" not in cfg:
-            cfg["metadata"] = {}
-
+        cfg["metadata"] = dict(cfg.get("metadata") or {})
         cfg["metadata"].update({
             "node": node_name,
             "session_id": session_id,
@@ -254,6 +286,16 @@ class ObservabilityService:
 
     def shutdown(self) -> None:
         """安全离场，强制刷新缓存数据入盘"""
+        if self._langsmith_tracer and hasattr(self._langsmith_tracer, "wait_for_futures"):
+            try:
+                self._langsmith_tracer.wait_for_futures()
+            except Exception as exc:
+                logger.debug(f"[Observability] langsmith tracer flush skipped: {exc}")
+        elif self._langsmith_client and hasattr(self._langsmith_client, "flush"):
+            try:
+                self._langsmith_client.flush()
+            except Exception as exc:
+                logger.debug(f"[Observability] langsmith client flush skipped: {exc}")
         if self._tracer_provider:
             try:
                 self._tracer_provider.force_flush(2000)

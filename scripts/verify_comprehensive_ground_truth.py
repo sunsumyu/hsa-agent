@@ -22,7 +22,7 @@ for k in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY",
     os.environ.pop(k, None)
 os.environ["NO_PROXY"] = "*"
 
-from app.infra.db_conn import get_clickhouse_client
+from domains.hsa.infra.db_conn import get_clickhouse_client
 ck = get_clickhouse_client()
 
 print("=" * 85)

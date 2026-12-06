@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from app.infra import db_conn
+from domains.hsa.infra import db_conn
 
 
 class FakeHTTPClient:
@@ -26,8 +26,12 @@ class FakeHTTPClient:
 @pytest.fixture
 def clean_global_client():
     db_conn._CK_GLOBAL_CLIENT = None
+    if hasattr(db_conn, "_CK_LAST_BUILD_FAIL_TS"):
+        db_conn._CK_LAST_BUILD_FAIL_TS = 0.0
     yield
     db_conn._CK_GLOBAL_CLIENT = None
+    if hasattr(db_conn, "_CK_LAST_BUILD_FAIL_TS"):
+        db_conn._CK_LAST_BUILD_FAIL_TS = 0.0
 
 
 def test_concurrent_first_connect_builds_single_client(clean_global_client, monkeypatch):

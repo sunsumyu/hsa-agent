@@ -36,6 +36,7 @@ def _default_message_reducer(left: List, right: List) -> List:
 
 
 def _merge_dict(left: Dict, right: Dict) -> Dict:
+    """字典浅合并 reducer：保留 left 旧键并以 right 新键增量覆写，防止节点局部更新抹除 metadata。"""
     new = (left or {}).copy()
     new.update(right or {})
     return new
@@ -66,7 +67,7 @@ def _merge_citations(left: List, right: List) -> List:
 # ── Layer 1: 框架通用状态 ──────────────────────────────────────
 
 class WorkflowState(TypedDict, total=False):
-    """任何 LangGraph Agent 都需要的通用字段。"""
+    """Layer 1 框架通用状态：控制消息流转（带去重压缩 reducer）、重试计数、错误日志与 HITL 挂起标志。"""
     messages: Annotated[Sequence[BaseMessage], _default_message_reducer]
     session_id: str
     retry_count: int
@@ -83,7 +84,7 @@ class WorkflowState(TypedDict, total=False):
 # ── Layer 2: 任务中间态 ────────────────────────────────────────
 
 class TaskArtifacts(TypedDict, total=False):
-    """与 "执行某项数据任务" 相关的中间产物, 不依赖具体行业。"""
+    """Layer 2 任务中间态：存储拆解任务、SQL 文本与历史、原始结果集、校验标志、追踪链及去重引文台账。"""
     tasks: List[str]
     sql_query: str
     sql_history: Annotated[List[str], _overwrite_list]
@@ -94,62 +95,6 @@ class TaskArtifacts(TypedDict, total=False):
     schema_hint: Optional[str]
     metadata: Annotated[Dict[str, Any], _merge_dict]
     retrieved_citations: Annotated[List[Dict[str, Any]], _merge_citations]
-
-
-# ── Layer 3: 领域专属上下文 ────────────────────────────────────
-
-class AuditFinding(BaseModel):
-    violation_type: str = Field(description="认定的违规类型")
-    evidence: str = Field(description="证据描述，必须包含核心数值")
-    amount: float = Field(description="涉及金额")
-    count: int = Field(description="涉及违规次数")
-    policy_basis: str = Field(description="政策依据")
-
-
-class AuditReport(BaseModel):
-    summary: str = Field(description="任务总结")
-    findings: List[AuditFinding] = Field(description="发现列表")
-    total_amount: float = Field(description="总计金额")
-    finding_count: int = Field(default=0, description="发现的记录总数")
-    risk_level: str = Field(description="高/中/低")
-    risk_scores: Dict[str, int] = Field(
-        default_factory=lambda: {
-            "取证清晰度": 80,
-            "经济影响": 50,
-            "再犯风险": 30,
-            "政策复杂性": 40,
-            "发现隐蔽性": 60,
-        }
-    )
-
-
-class AuditFeedback(BaseModel):
-    decision: str = Field(description="判定结果: PASS 或 REJECT")
-    reason: str = Field(description="拒绝或通过的详细理由")
-    corrective_action: Optional[str] = Field(
-        default=None, description="如果拒绝，给出的具体修正指令"
-    )
-
-
-class AuditDomainContext(TypedDict, total=False):
-    """医保稽核领域专属字段。切换领域时替换此类即可。"""
-    audit_findings: List[AuditFinding]
-    structured_report: Optional[AuditReport]
-    audit_feedback: Optional[AuditFeedback]
-    methodology: str
-    temp_table: Optional[str]
-    # [V227.0 SPEC-227] 多轮状态机解耦与长链上下文治理字段
-    current_turn_query: Optional[str]
-    accumulated_findings: Annotated[List[Dict[str, Any]], _overwrite_list]
-    turn_type: Optional[str]
-    audit_notes: Annotated[List[str], _overwrite_list]
-
-
-# ── 组合: 最终 State ──────────────────────────────────────────
-
-class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
-    """完整的医保稽核 Agent 状态, 由三层组合而成。"""
-    pass
 
 
 # ── 状态生命周期与清洗标准化导出 (Matt Pocock Deep Module) ─────────

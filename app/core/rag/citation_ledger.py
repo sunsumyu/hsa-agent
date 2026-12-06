@@ -25,7 +25,7 @@ _LAW_BLOCK_RE = re.compile(
 )
 
 _RAG_BLOCK_RE = re.compile(
-    r"\[CITE:(?P<cid>[a-z]+_[a-f0-9]+)\]\s*\[来源:\s*(?P<src>[^\]]+)\]\s*\|\s*\[层级:\s*(?P<path>[^\]]+)\]"
+    r"\[CITE:(?P<cid>[a-z]+_[a-f0-9]+)\]\s*\[来源:\s*(?P<src>[^|\]]+?)(?:\s*\|\s*第(?P<page>\d+)页)?\]\s*\|\s*\[层级:\s*(?P<path>[^\]]+)\]"
     r"(?:\s*\|\s*\[哈希:\s*(?P<chash>[a-f0-9]+)\])?\s*\n\s*内容:\s*(?P<body>.*?)(?=\n\d+\.\s*\[CITE:|\n（引用|\Z)",
     re.DOTALL,
 )
@@ -112,6 +112,7 @@ def _parse_rag_blocks(output_text: str) -> List[CitationRecord]:
                 source_type="vector_rag",
                 source_doc=src,
                 section_path=path,
+                page_num=int(m.group("page")) if m.group("page") else None,
                 law_title=law_title,
                 article_num=article_num,
                 snippet=body[:300],
@@ -143,11 +144,14 @@ def build_policy_registry_citations(policy_basis: str) -> List[CitationRecord]:
             continue
         law_title, article_num = extract_law_and_article(text)
         cid = make_citation_id("policy_registry", law_title or "policy_registry", article_num, text)
+        from cores.domains.registry import DomainRegistry
+
+        policy_doc = DomainRegistry.collect_config_path("policy_registry_path") or "policy_registry"
         records.append(
             CitationRecord(
                 citation_id=cid,
                 source_type="policy_registry",
-                source_doc="configs/policy_registry.yaml",
+                source_doc=str(policy_doc),
                 section_path=article_num,
                 law_title=law_title,
                 article_num=article_num,

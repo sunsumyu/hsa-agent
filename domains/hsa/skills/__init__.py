@@ -9,7 +9,8 @@ HSA Medical Insurance Audit Domain Skills:
 - federated: Graph queries and entity sideloader
 """
 
-from app.skills import sql, schema, security, rules, federated
+from domains.hsa.skills import sql, schema, rules, federated
+from app.skills import security
 
 __all__ = [
     "sql",

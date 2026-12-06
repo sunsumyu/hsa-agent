@@ -23,13 +23,16 @@ def validate_sql_for_consolidation(sql: str) -> Tuple[bool, Optional[str]]:
         return False, "EPHEMERAL_TEMP_TABLE"
 
     try:
-        from app.skills.sql.sql_ast_security_auditor import SQLASTSecurityAuditor
-        from app.skills.sql.sql_injection_guard import SQLInjectionGuard
+        from cores.domains.protocols import SQLSecurityGatewayProtocol, resolve_typed_service
 
-        clean_sql = SQLInjectionGuard.clean_and_check_injection(raw)
-        expression = SQLASTSecurityAuditor.parse_ast(clean_sql)
-        SQLASTSecurityAuditor.audit_disallowed_nodes(expression)
-        if any(tbl.startswith("fqz_temp_") for tbl in SQLASTSecurityAuditor.extract_tables(expression)):
+        gateway = resolve_typed_service("sql_security_gateway", SQLSecurityGatewayProtocol)
+        if gateway is None:
+            return False, "SQL_GUARD_NOT_REGISTERED"
+
+        clean_sql = gateway.clean_and_check_injection(raw)
+        expression = gateway.parse_ast(clean_sql)
+        gateway.audit_disallowed_nodes(expression)
+        if any(tbl.startswith("fqz_temp_") for tbl in gateway.extract_tables(expression)):
             return False, "EPHEMERAL_TEMP_TABLE"
     except Exception as exc:
         return False, f"AST_SECURITY_REJECTED:{exc}"

@@ -27,7 +27,7 @@ from loguru import logger
 
 os.environ["ARGUS_DB_READWRITE"] = "true"
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from app.infra.db_conn import get_clickhouse_client
+from domains.hsa.infra.db_conn import get_clickhouse_client
 
 
 def _clean_existing_golden_records(client: Any) -> None:
@@ -111,7 +111,7 @@ def seed_fixtures():
     _insert_base_golden_records(client, all_records)
     _verify_base_golden_records(client)
 
-    from app.infra.fraud_ring_fixture_builder import (
+    from domains.hsa.infra.fraud_ring_fixture_builder import (
         build_golden_fraud_ring_rows,
         seed_fraud_rings_to_clickhouse,
         sync_fraud_rings_to_neo4j,

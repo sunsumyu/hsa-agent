@@ -21,7 +21,10 @@ from app.core.observability import build_obs_config
 from app.core.memory.manager import memory_hub
 
 class LLMProvider:
+    """统一工业级大模型供应门面：解耦上层智能体与底层算力池、上下文治理、遥测和重试细节。"""
+
     def __init__(self):
+        """初始化默认兜底模型标识。"""
         self.default_model = "doubao-pro-32k"
 
     def _bind_llm_options(
@@ -30,6 +33,7 @@ class LLMProvider:
         tools: Optional[List[Any]],
         max_tokens_val: Any,
     ) -> Any:
+        """按需为底层 LangChain ChatModel 绑定工具定义（`bind_tools`）与输出 Token 预算上限。"""
         if tools:
             llm = llm.bind_tools(tools)
         if max_tokens_val:
@@ -45,6 +49,7 @@ class LLMProvider:
         session_id: str,
         latency_ms: float,
     ) -> Any:
+        """后置收尾：记录 Token 用量与延迟、向消息写入可溯源审计元数据、并同步写入工作记忆。"""
         self._record_usage(role, response, actual_model_id, messages, latency_ms=latency_ms)
         if hasattr(response, "additional_kwargs"):
             response.additional_kwargs.update({
@@ -66,7 +71,14 @@ class LLMProvider:
         temperature: float = 0.0,
         **kwargs,
     ) -> Any:
-        """[V168.0] 增强型 Chat 接口：支持 config/kwargs 覆盖、Tier 映射与协议自愈重试。"""
+        """[V168.0] 统一异步对话调用入口：串联路由寻址、上下文治理、协议净化与 3 次自动换绑重试。
+
+        流程：
+        1. 通过 `model_manager.get_llm_by_role` 获取绑定当前角色算力池的主模型与降级链；
+        2. 对 `planner_heavy`/`coder` 角色运行 GSSC 上下文治理流水线；
+        3. 绑定工具与 `max_tokens`，调用 `sanitize_dialogue_protocol` 修复非法消息序列；
+        4. 最多尝试 3 次调用，失败后自动重新寻址换绑其他可用端点重试，成功则执行用量与记忆收尾。
+        """
         from app.core.protocol.dialogue_sanitizer import sanitize_dialogue_protocol
 
         conf = (config or {}).get("configurable", {})
@@ -191,6 +203,7 @@ class LLMProvider:
         return os.getenv("LIGHT_MODEL", "doubao-smart") # 默认 Lite 模型
 
     def _extract_last_user_message(self, messages: List[Union[BaseMessage, tuple]]) -> str:
+        """逆序提取消息列表中的最后一条用户提问文本，兼容 BaseMessage 与 `(role, text)` 元组格式。"""
         for msg in reversed(messages):
             if hasattr(msg, "type") and msg.type == "human":
                 return str(msg.content)
@@ -199,6 +212,7 @@ class LLMProvider:
         return ""
 
     def _record_usage(self, role: str, response: Any, model_id: str, messages: List[Union[BaseMessage, tuple]], latency_ms: float = 0):
+        """提取响应中的 input/output token 统计并上报 `usage_tracker` 进行滑动窗口计费与稳定性追踪。"""
         usage = getattr(response, "usage_metadata", {})
         if not usage and hasattr(response, "response_metadata"):
             usage = response.response_metadata.get("token_usage", {})

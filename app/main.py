@@ -1,3 +1,17 @@
+"""
+app/main.py
+===========
+Argus-Agent 后端应用唯一主入口（FastAPI + Windows 事件循环兼容基线）。
+
+核心职责：
+1. 运行时避灾：在任何异步循环创建前配置 WindowsSelectorEventLoopPolicy（兼容 psycopg 异步连接池），
+   并强制避开 Windows 保留端口段（PHOENIX_GRPC_PORT=4517）。
+2. 生命周期治理（lifespan）：按序完成 DI 容器注册、历史会话回填、LangGraph Checkpointer 挂载、
+   双重可观测栈初始化、首启算力拨测与后台三维记忆 GC 调度，并在关机时优雅释放全部单例资源。
+3. 路由装配与安全护栏：挂载审计对话、法律辩法、会话管理、SSE 回放及评测门禁路由，配置 CORS 白名单与静态前端；
+   注册出口门禁的路由分面守卫（运维面仅管理员可达，出站内容经 app/api/egress 统一放行）。
+"""
+
 import os
 import asyncio
 import sys
@@ -26,9 +40,22 @@ from app.infra.model_manager import model_manager
 from app.infra.usage_tracker import usage_tracker
 from app.core.observability import init_observability
 from app.core.bootstrap import register_services
+from app.api.egress import log_admin_trust_mode, register_plane_guard
+from app.api.egress.policy import sync_domain_egress_policies
+from cores.domains.registry import DomainRegistry
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """FastAPI 应用生命周期管理器（启动初始化与优雅关机资源回收）。
+
+    启动顺序：
+    1. 注册全部基础设施与领域服务至 ServiceProvider DI 容器；
+    2. 自动回填存量历史会话至 SessionStore；
+    3. 创建 LangGraph Checkpointer 并绑定至 LegalStreamCoordinator；
+    4. 初始化 Langfuse/Phoenix 可观测栈，并在今日首启时异步拨测算力池；
+    5. 启动 MemoryHub 后台周期性三维记忆 GC（间隔 3600 秒）。
+    关机顺序：停止记忆 GC -> 刷盘可观测数据 -> 调用 ServiceProvider.dispose_all() 释放连接池。
+    """
     # [V211.0] Register all services into the DI container before anything else
     register_services()
     try:
@@ -45,12 +72,14 @@ async def lifespan(app: FastAPI):
     # [V220.0] 统一状态持久化层抽象工厂 (支持 SQLite / Postgres / Memory 配置切换)
     async with create_checkpointer() as saver_instance:
         app.state.saver = saver_instance
-        from app.api.legal_stream_coordinator import legal_stream_coordinator
-        legal_stream_coordinator.bind_checkpointer(saver_instance)
+        DomainRegistry.bind_all_checkpointers(saver_instance)
         logger.info(f">>> [系统启动] 状态持久化层已就绪: {saver_instance.__class__.__name__}")
         
         # [V4.9.8] 初始化双重观测栈 (Langfuse & Phoenix)
         init_observability()
+
+        # [出口门禁] 提示管理员信任模式：生产环境必须配置 ARGUS_ADMIN_TOKEN
+        log_admin_trust_mode()
         
         # [V5.5.2] 算力自愈：每日首次启动时执行全量状态体检
         if usage_tracker.should_run_startup_probe():
@@ -78,9 +107,9 @@ async def lifespan(app: FastAPI):
     # 持久化连接池已随上下文退出关闭，重置全局状态指针防止测试或热重载复用已关闭句柄
     from langgraph.checkpoint.memory import MemorySaver
     app.state.saver = None
-    legal_stream_coordinator.bind_checkpointer(MemorySaver())
+    DomainRegistry.bind_all_checkpointers(MemorySaver())
 
-app = FastAPI(title="Argus - Medical Audit Agent", lifespan=lifespan)
+app = FastAPI(title=os.getenv("ARGUS_APP_TITLE", "Argus - Generic Agent Base"), lifespan=lifespan)
 
 # [Matt Pocock Deep Module] 注入统一 API 响应信封与全局异常拦截器
 from app.api.envelope import register_api_exception_handlers
@@ -94,9 +123,10 @@ from app.api.routes.chat import router as chat_router
 from app.api.routes.memory import router as memory_router
 from app.api.routes.usage import router as usage_router
 from app.api.routes.prompts import router as prompts_router # [V192.0] 提示词版本管理
-from app.api.routes.legal_chat import router as legal_chat_router # [Legal Agent] 法律辩法多轮流式路由
 from app.api.routes.sessions import router as sessions_router
 from app.api.routes.streams import router as streams_router
+from app.api.routes.evaluation import router as evaluation_router
+from app.api.routes.capabilities import router as capabilities_router
 app.include_router(palace_router)
 app.include_router(misc_router)
 app.include_router(graph_state_router)
@@ -104,9 +134,17 @@ app.include_router(chat_router)
 app.include_router(memory_router)
 app.include_router(usage_router)
 app.include_router(prompts_router) # [V192.0]
-app.include_router(legal_chat_router) # [Legal Agent]
 app.include_router(sessions_router)
 app.include_router(streams_router)
+app.include_router(evaluation_router)
+app.include_router(capabilities_router)
+
+# ── Pluggable Domain Extensions ───────────────────────────────
+DomainRegistry.load_enabled_domains()
+sync_domain_egress_policies()
+_mounted_domain_routers = DomainRegistry.mount_routers(app)
+if _mounted_domain_routers:
+    logger.info(f"[DomainRegistry] Mounted domain routers: {_mounted_domain_routers}")
 
 # 跨域配置: 从环境变量读取允许的来源, 默认仅本地开发
 # 生产环境必须设置 CORS_ALLOWED_ORIGINS="https://app.example.com,https://admin.example.com"
@@ -124,6 +162,10 @@ if _allow_credentials and "*" in _cors_origins:
     logger.warning("[SECURITY] CORS 配置不安全: allow_origins=['*'] 与 allow_credentials=True 冲突, 已强制禁用 credentials")
     _allow_credentials = False
 
+# [出口门禁] 路由分面守卫：运维面（提示词/评测/算力治理/记忆/调试）仅管理员可达。
+# 须先于 CORS 注册，使 403 响应同样携带跨域头。策略见 app/api/egress/policy.py。
+register_plane_guard(app)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -134,19 +176,13 @@ app.add_middleware(
 )
 logger.info(f"[CORS] allowed_origins={_cors_origins} allow_credentials={_allow_credentials}")
 
-# [Frontend Static Files] 若前端已构建 dist 目录，挂载到 FastAPI 作为统一或备用访问点 (http://127.0.0.1:18883/legal)
+# [Frontend Static Files] 若前端已构建 dist 目录，挂载到 FastAPI 作为统一或备用访问点
 _frontend_dist = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "argus-frontend", "dist"))
 if os.path.exists(_frontend_dist):
     from fastapi.staticfiles import StaticFiles
-    from starlette.responses import FileResponse
-    
-    @app.get("/legal")
-    @app.get("/legal/")
-    async def serve_legal_page():
-        return FileResponse(os.path.join(_frontend_dist, "index.html"))
-        
+
     app.mount("/", StaticFiles(directory=_frontend_dist, html=True), name="frontend_static")
-    logger.info(f"[Frontend] 前端静态资源已就绪: http://127.0.0.1:18883/legal (源目录: {_frontend_dist})")
+    logger.info(f"[Frontend] 前端静态资源已就绪 (源目录: {_frontend_dist})")
 
 if __name__ == "__main__":
     import uvicorn

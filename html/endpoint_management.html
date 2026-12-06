@@ -736,6 +736,15 @@
             try {
                 // 1. 尝试从运行中的 API 端口进行实时获取
                 const response = await fetch(`${API_HOST}/api/usage/stats`);
+                if (response.status === 403) {
+                    if (pollTimer) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                    }
+                    if (statusBanner) statusBanner.className = 'status-banner offline';
+                    if (statusText) statusText.textContent = '🔒 运维接口仅限管理员访问（403），已停止自动轮询';
+                    return;
+                }
                 const json = await response.json();
                 
                 if (json.ok && json.data) {
@@ -989,10 +998,11 @@
         }
 
         // 初始化
+        let pollTimer = null;
         loadData();
         
         // 自动轮询机制（15秒）
-        setInterval(() => {
+        pollTimer = setInterval(() => {
             loadData();
         }, 15000);
     </script>

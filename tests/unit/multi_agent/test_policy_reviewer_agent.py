@@ -1,8 +1,8 @@
 import pytest
 from langchain_core.messages import AIMessage
 
-from app.multi_agent.contracts import SQLAuditArtifact
-from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
+from domains.hsa.multi_agent.contracts import SQLAuditArtifact
+from domains.hsa.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
 
 
 @pytest.mark.asyncio
@@ -58,7 +58,7 @@ async def test_policy_reviewer_splits_semicolon_citations_and_handles_empty_matc
     )
 
     monkeypatch.setattr(
-        "app.multi_agent.policy_reviewer_agent.match_policies",
+        "domains.hsa.multi_agent.policy_reviewer_agent.match_policies",
         lambda q: "法规条款A；法规条款B",
     )
     reviewer = PolicyReviewerSubagent(llm_caller=fake_llm)
@@ -67,7 +67,7 @@ async def test_policy_reviewer_splits_semicolon_citations_and_handles_empty_matc
     assert verdict.risk_level == "低"
 
     monkeypatch.setattr(
-        "app.multi_agent.policy_reviewer_agent.match_policies",
+        "domains.hsa.multi_agent.policy_reviewer_agent.match_policies",
         lambda q: "",
     )
     empty_verdict = await reviewer.review(user_query="常规核查", sql_artifacts=[sql_art])
@@ -109,7 +109,7 @@ async def test_policy_reviewer_executes_tool_calls_and_synthesizes_review(monkey
             return "《医疗保障基金使用监督管理条例》第十五条"
 
     monkeypatch.setattr(
-        "app.multi_agent.policy_reviewer_agent._REVIEW_TOOLS",
+        "domains.hsa.multi_agent.policy_reviewer_agent._REVIEW_TOOLS",
         [FakeTool()],
     )
 

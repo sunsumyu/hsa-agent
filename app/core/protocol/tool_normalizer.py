@@ -5,7 +5,7 @@ from typing import Any, List, Optional
 import sqlglot
 from loguru import logger
 
-from app.core.protocol.clickhouse_healer import ClickHouseDialectHealer
+from cores.domains.protocols import SQLSecurityGatewayProtocol, resolve_typed_service
 
 
 @dataclass(frozen=True)
@@ -23,13 +23,15 @@ class ToolResponseNormalizer:
 
     @classmethod
     def fix_shadowing_aliases(cls, sql: str) -> str:
-        """[Seam 接缝委托] 委托给专门的 ClickHouseDialectHealer 深模块治理 AST"""
-        return ClickHouseDialectHealer.heal(sql)
+        """[Seam 接缝委托] 委托给已注册的 SQL 安全门面执行方言自愈"""
+        gateway = resolve_typed_service("sql_security_gateway", SQLSecurityGatewayProtocol)
+        return gateway.heal_dialect(sql) if gateway is not None else sql
 
     @classmethod
     def clean_sql_ast(cls, sql: str) -> str:
-        """[Seam 接缝委托] 委托给 ClickHouseDialectHealer 消除语法杂质与别名遮蔽"""
-        return ClickHouseDialectHealer.heal(sql)
+        """[Seam 接缝委托] 委托给已注册的 SQL 安全门面消除语法杂质与别名遮蔽"""
+        gateway = resolve_typed_service("sql_security_gateway", SQLSecurityGatewayProtocol)
+        return gateway.heal_dialect(sql) if gateway is not None else sql
 
     TOOL_ALIASES = {
         "write_audit_notes": "write_audit_note",
@@ -53,6 +55,12 @@ class ToolResponseNormalizer:
                     args = json.loads(args)
                 except (json.JSONDecodeError, ValueError, TypeError) as exc:
                     logger.debug(f"[ToolResponseNormalizer] JSON args parse skipped: {exc}")
+            if isinstance(args, dict) and "raw_arguments" in args and "sql" not in args:
+                # 模型输出截断导致工具参数 JSON 未闭合时，在网关层直接丢弃残缺调用，避免透传给 Pydantic 报错
+                logger.warning(
+                    f"🧹 [ToolResponseNormalizer] 丢弃截断残缺的工具调用 `{tc_name}` (raw_arguments len={len(str(args.get('raw_arguments', '')))})"
+                )
+                continue
             if isinstance(args, dict) and "sql" in args:
                 clean_s = cls.clean_sql_ast(args["sql"])
                 if not first_sql and clean_s:

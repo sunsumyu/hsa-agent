@@ -100,7 +100,7 @@ async def retrieve_grounded_statutes(
         rag_timeout = float(os.getenv("LEGAL_LAW_RAG_TIMEOUT", "3.0"))
         search_query = f"{cause} {(query_text or '').strip()[:120]}".strip()
         try:
-            from app.skills.federated.law_rag_tools import query_law_database
+            from domains.hsa.skills.federated.law_rag_tools import query_law_database
 
             raw_report = await asyncio.wait_for(
                 query_law_database.ainvoke({"query": search_query, "top_k": top_k}),

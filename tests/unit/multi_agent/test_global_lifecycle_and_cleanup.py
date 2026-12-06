@@ -1,11 +1,11 @@
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-from app.agents.consolidator_agent import AuditConsolidatorAgent, ConsolidationPayload
+from domains.hsa.agents.consolidator_agent import AuditConsolidatorAgent, ConsolidationPayload
 from app.core.state_governance import create_turn_reset_patch
-from app.multi_agent.contracts import GraphClueArtifact, ReviewVerdictArtifact, SQLAuditArtifact
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
-from app.skills.federated.federated_sideload_buffer import FederatedSideloadBuffer
+from domains.hsa.multi_agent.contracts import GraphClueArtifact, ReviewVerdictArtifact, SQLAuditArtifact
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.skills.federated.federated_sideload_buffer import FederatedSideloadBuffer
 
 
 def test_turn_reset_patch_clears_execution_tier_and_plan():
@@ -27,8 +27,8 @@ def test_turn_reset_patch_clears_execution_tier_and_plan():
 async def test_consolidator_skips_single_sql_action_cache_for_l2_multi_sql(monkeypatch):
     mock_action_cache = MagicMock()
     mock_exp = MagicMock()
-    monkeypatch.setattr("app.agents.consolidator_agent.action_cache_manager", mock_action_cache)
-    monkeypatch.setattr("app.agents.consolidator_agent.experience_manager", mock_exp)
+    monkeypatch.setattr("domains.hsa.agents.consolidator_agent.action_cache_manager", mock_action_cache)
+    monkeypatch.setattr("domains.hsa.agents.consolidator_agent.experience_manager", mock_exp)
 
     mock_episodic = MagicMock()
     mock_episodic.record_episode = AsyncMock()
@@ -67,7 +67,7 @@ def test_sideload_buffer_drops_only_prefixed_temp_tables():
 async def test_hub_cleans_up_sideload_temp_table_even_if_sql_fails(monkeypatch):
     dropped = []
     monkeypatch.setattr(
-        "app.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
+        "domains.hsa.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
         lambda tbl: dropped.append(tbl) or True,
     )
 

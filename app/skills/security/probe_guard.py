@@ -93,6 +93,16 @@ def _is_simple_count_or_dict_probe(sql: str, sql_upper: str, has_group_by: bool,
     return False
 
 
+def is_statistical_baseline_query(sql: str) -> bool:
+    """识别两阶段审计中的全局统计基线计算 SQL（如 quantile/avg/sum），不应被前置探针拦截误杀。"""
+    if not sql:
+        return False
+    sql_upper = sql.upper().strip()
+    has_group_by = "GROUP BY" in sql_upper
+    has_join = "JOIN" in sql_upper
+    return _classify_statistical_baseline(sql, sql_upper, has_group_by, has_join) is True
+
+
 def is_probe_query(sql: str) -> bool:
     """Determine whether a SQL string is a metadata/probe query."""
     if not sql:

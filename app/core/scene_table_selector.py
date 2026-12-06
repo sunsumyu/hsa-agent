@@ -1,63 +1,122 @@
 """
 app/core/scene_table_selector.py
 =================================
-[V2.0] 场景感知表选择器 — 自动根据用户查询选择正确的物理表
+[V2.0 / Matt Pocock Deep Module] 场景感知表选择器与表级指引渲染器。
 
 核心职责：
-- 分析用户查询中的关键词
-- 根据 scene_table_mapping 规则选择正确的表
-- 返回目标表列表供 ContextBuilder 注入 Schema
-- [V178.10] 自动拉入关联字典表（表间关联图谱）
-- 生成强制性表选择提示语用于 Prompt 注入
+1. ``SceneMatchEvaluator``：基于信息熵权重、显式表名优先与原型加权的物理表打分
+2. ``TableRelationLinker``：主表与关联字典表的自动拓扑拉入
+3. ``render_table_guidelines``：从 ``schema_registry`` 读取表专有指引并与原型结构守卫拼接
+4. ``SceneTableSelector``：统一对外暴露 ``select_tables`` 与 ``get_enforcement_hint``
+
+注意：全部物理表映射与表指引文案均从当前激活域的 ``schema_registry`` / ``archetype_registry``
+动态加载，零域启动时返回空映射（不在通用底座硬编码特定业务表名）。
 """
 
-import re
-from typing import List, Tuple, Optional
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple
+
 from loguru import logger
+
+from app.core.registry.archetype_registry import archetype_registry
 from app.core.registry.schema_registry import schema_registry
-from app.core.schema.scene_match_evaluator import SceneMatchEvaluator, scene_match_evaluator
-from app.core.schema.table_relation_linker import TableRelationLinker, table_relation_linker
+
+
+class SceneMatchEvaluator:
+    """场景表匹配打分策略（长词信息熵加权 + 显式表名优先 + 原型增强）"""
+
+    def evaluate(
+        self,
+        query: str,
+        mapping: Dict[str, List[str]],
+        reg: Optional[Any] = None,
+    ) -> Dict[str, int]:
+        """根据查询与场景映射计算各物理表的加权匹配分。"""
+        query_lower = query.lower()
+        scores: Dict[str, int] = {}
+
+        for table, keywords in mapping.items():
+            score = 0
+            for kw in keywords:
+                if kw.lower() in query_lower:
+                    score += len(kw) if len(kw) >= 4 else 1
+            if table.lower() in query_lower:
+                score += 50
+            if score > 0:
+                scores[table] = score
+
+        target_reg = reg if reg is not None else archetype_registry
+        if target_reg is not None and hasattr(target_reg, "match_archetypes"):
+            try:
+                for arch in target_reg.match_archetypes(query_lower):
+                    for t in getattr(arch, "target_tables", []):
+                        scores[t] = scores.get(t, 0) + 2
+            except Exception as exc:
+                logger.debug(f"[SceneMatchEvaluator] 原型匹配加权跳过: {exc}")
+
+        return scores
+
+
+scene_match_evaluator = SceneMatchEvaluator()
+
+
+class TableRelationLinker:
+    """表间拓扑关联拉入链接器"""
+
+    def resolve_related_tables(
+        self,
+        primary_table: str,
+        user_query: str,
+        relation_graph: Dict[str, Any],
+    ) -> List[Tuple[str, str]]:
+        """根据主表和用户查询，从关联图谱中解析需要级联拉入的关联字典表列表 [(table, hint)]。"""
+        if not relation_graph or primary_table not in relation_graph:
+            return []
+
+        graph_entry = relation_graph.get(primary_table, {})
+        auto_pull = graph_entry.get("auto_pull", [])
+        query_lower = user_query.lower()
+        related: List[Tuple[str, str]] = []
+
+        for entry in auto_pull:
+            table = entry.get("table", "")
+            keywords = entry.get("pull_keywords", [])
+            hint = entry.get("hint", "")
+            if any(kw.lower() in query_lower for kw in keywords):
+                related.append((table, hint))
+                logger.info(f"[TableRelationLinker] 关联表命中: {table}")
+
+        return related
+
+
+table_relation_linker = TableRelationLinker()
+
+
+def render_table_guidelines(primary_table: str, user_query: str) -> Optional[str]:
+    """生成综合物理表选择指引与领域任务原型不变式强约束提示语。"""
+    table_hints = schema_registry.get_table_hints()
+    table_hint = table_hints.get(primary_table)
+
+    archetype_hints = [
+        f"【🚨 {arch.display_name}结构守卫】\n{arch.enforcement_hint}"
+        for arch in archetype_registry.match_archetypes(user_query)
+        if arch.enforcement_hint
+    ]
+
+    if not table_hint and not archetype_hints:
+        return None
+
+    parts = []
+    if table_hint:
+        parts.append(table_hint.strip())
+    if archetype_hints:
+        parts.append("\n\n".join(archetype_hints))
+    return "\n\n".join(parts)
 
 
 class SceneTableSelector:
     """场景感知的物理表选择器"""
-
-    FALLBACK_MAPPING = {
-        "fqz_fymx_test": [
-            "乡镇卫生院", "村卫生室", "门诊统筹", "批量刷单",
-            "连续刷卡", "门诊费用", "牙", "拔牙",
-            "口腔", "理疗", "康复", "卫生室", "卫生院",
-            "门诊明细", "刷单", "门诊", "手术明细", "分解收费",
-            "拆项目", "拆分", "主手术", "套账", "多记费用", "分解项目",
-            "药品", "用药", "妇科", "专属", "耗材", "明细", "处方",
-            "避孕", "节育", "上环", "冲正", "退费", "大额", "离群",
-            "流水", "偏高", "超额"
-        ],
-        "fqz_gz_jzsj_all_ql": [
-            "住院", "药店购药", "分解住院", "出院", "入院",
-            "重叠住院", "压床", "住院天数", "药店", "定点药店",
-            "就诊结算", "统筹基金", "对账", "反复结算", "拆单", "分解就诊",
-            "就诊结算底表", "纯自费", "全额自费", "自费情况", "零自付"
-        ],
-        "fqz_cgzhan_hosp_fee": [
-            "宏观费用", "月度费用", "机构费用统计", "医院费用统计", "月度统计",
-            "定点医药机构宏观月度费用统计报表", "全库纳管", "期数", "总期数",
-            "定点医药机构宏观", "宏观月度", "医药机构费用", "定点医药机构费用",
-            "宏观资金汇总", "宏观资金", "宏观费用统计", "费用宏观", "机构费用报表", "timetype"
-        ],
-        "fqz_all_yy_yd": [
-            "定点医疗机构", "定点零售药店", "医药机构", "医院名录",
-            "药店名录", "二级医院", "三级医院", "定点医药机构", "纳管"
-        ],
-        "fqz_admdvs": [
-            "行政区划", "区划字典", "层级划分", "国家级", "省级",
-            "地市级", "区县级", "admdvs"
-        ],
-        "fqz_drug_mcs_info_list": [
-            "目录库", "药品目录", "临床药品", "头孢", "哌拉西林",
-            "抗感染", "抗生素品种", "收载"
-        ]
-    }
 
     def __init__(self, evaluator: Optional[SceneMatchEvaluator] = None, linker: Optional[TableRelationLinker] = None):
         self._evaluator = evaluator or scene_match_evaluator
@@ -66,51 +125,44 @@ class SceneTableSelector:
         self._relation_graph = self._load_relation_graph()
 
     def _load_mapping(self) -> dict:
-        """从 schema_registry 加载场景映射并与 ArchetypeRegistry 领域知识库自动内聚融合"""
-        mapping = {}
+        """从 schema_registry 与 archetype_registry 动态加载场景映射。"""
+        mapping: Dict[str, List[str]] = {}
         try:
-            entries = schema_registry.get_scene_table_mapping()
-            for entry in entries:
+            for entry in schema_registry.get_scene_table_mapping():
                 table = entry.get("table")
                 scenes = entry.get("scenes", [])
                 if table and scenes:
                     mapping[table] = list(scenes)
-        except Exception as e:
-            logger.warning(f"[SceneTableSelector] 加载失败，使用兜底映射: {e}")
+        except Exception as exc:
+            logger.warning(f"[SceneTableSelector] 加载场景映射跳过: {exc}")
 
-        if not mapping:
-            mapping = {k: list(v) for k, v in self.FALLBACK_MAPPING.items()}
-
-        # 领域内聚 (Locality for Maintainers)：将 ArchetypeRegistry 的原型关键词注入对应物理表
         try:
-            from app.core.registry.archetype_registry import archetype_registry
-            for arch in archetype_registry._archetypes:
+            for arch in archetype_registry.get_all():
                 for t in arch.target_tables:
-                    if t not in mapping:
-                        mapping[t] = []
+                    mapping.setdefault(t, [])
                     for kw in arch.keywords:
                         if kw not in mapping[t]:
                             mapping[t].append(kw)
-        except Exception as e:
-            logger.debug(f"[SceneTableSelector] 注入原型关键词跳过: {e}")
+        except Exception as exc:
+            logger.debug(f"[SceneTableSelector] 注入原型关键词跳过: {exc}")
 
         if mapping:
             logger.info(f"[SceneTableSelector] 加载场景映射: {len(mapping)} 表")
         return mapping
 
     def _load_relation_graph(self) -> dict:
-        """从 schema_registry 加载表间关联图谱 (遵守公开接缝)"""
+        """从 schema_registry 加载表间关联图谱。"""
         try:
             graph = schema_registry.get_table_relation_graph()
             if graph:
                 logger.info(f"[SceneTableSelector] 加载关联图谱: {len(graph)} 表")
             return graph
-        except Exception as e:
-            logger.debug(f"[SceneTableSelector] 关联图谱加载跳过: {e}")
+        except Exception as exc:
+            logger.debug(f"[SceneTableSelector] 关联图谱加载跳过: {exc}")
             return {}
 
     def get_related_tables(self, primary_table: str, user_query: str) -> List[Tuple[str, str]]:
-        """[V178.10 Deep Module] 根据主表和用户查询，返回需要拉入的关联表（委托至 TableRelationLinker 深模块）"""
+        """根据主表和用户查询，返回需要拉入的关联表。"""
         return self._linker.resolve_related_tables(
             primary_table=primary_table,
             user_query=user_query,
@@ -118,20 +170,19 @@ class SceneTableSelector:
         )
 
     def select_tables(self, user_query: str) -> Tuple[str, List[str]]:
-        """[V2.0 Deep Module] 根据用户查询选择目标表，返回 (primary_table, all_tables)"""
+        """根据用户查询选择目标表，返回 (primary_table, all_tables)。"""
         scores = self._evaluator.evaluate(user_query, self._mapping)
-
         if not scores:
             primary = schema_registry.get_main_table()
+            if not primary:
+                return "", []
             logger.info(f"[SceneTableSelector] 无场景匹配，使用默认主表: {primary}")
             return primary, [primary]
 
         primary = max(scores, key=scores.get)
         all_tables = list(scores.keys())
 
-        # [V178.10] 检查关联图谱，自动拉入字典表
-        related = self.get_related_tables(primary, user_query)
-        for table_name, _ in related:
+        for table_name, _ in self.get_related_tables(primary, user_query):
             if table_name not in all_tables:
                 all_tables.append(table_name)
                 logger.info(f"[SceneTableSelector] 关联表拉入: {table_name}")
@@ -140,14 +191,11 @@ class SceneTableSelector:
         return primary, all_tables
 
     def get_enforcement_hint(self, user_query: str) -> Optional[str]:
-        """
-        [Matt Pocock Deep Module] 
-        生成综合物理表选择与领域原型强约束提示语，委托至 table_guideline_renderer 深模块。
-        """
+        """生成综合物理表选择与领域原型强约束提示语。"""
         primary, _ = self.select_tables(user_query)
-        from app.core.planning.table_guideline_renderer import render_table_guidelines
+        if not primary:
+            return None
         return render_table_guidelines(primary, user_query)
 
 
-# 模块级单例
 scene_table_selector = SceneTableSelector()

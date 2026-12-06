@@ -4,7 +4,7 @@ try:
 except ImportError:
     from typing_extensions import NotRequired
 from pydantic import BaseModel, Field
-from cores.state.base import BaseCognitiveState
+from cores.base import BaseCognitiveState
 
 class EvidenceItem(BaseModel):
     evidence_id: str

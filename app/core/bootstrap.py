@@ -30,8 +30,6 @@ def register_services():
         "app.infra.redis_client", fromlist=["RedisClient"]).RedisClient())
     ServiceProvider.register("neo4j_manager", lambda: __import__(
         "app.infra.neo4j_manager", fromlist=["Neo4jManager"]).Neo4jManager())
-    ServiceProvider.register("field_kg", lambda: __import__(
-        "app.infra.field_knowledge_graph", fromlist=["FieldKnowledgeGraph"]).FieldKnowledgeGraph())
     ServiceProvider.register("perf_monitor", lambda: __import__(
         "app.api.perf_monitor", fromlist=["PerfMonitor"]).PerfMonitor())
     ServiceProvider.register("observability", lambda: __import__(
@@ -51,22 +49,6 @@ def register_services():
     ServiceProvider.register("prompt_registry", lambda: __import__(
         "app.core.prompt_service", fromlist=["PromptRegistryService"]).PromptRegistryService())
 
-    # ── Skills ────────────────────────────────────────────────
-    ServiceProvider.register("fast_router", lambda: __import__(
-        "app.skills.fast_router", fromlist=["FastAuditRouter"]).FastAuditRouter())
-    ServiceProvider.register("schema_injector", lambda: __import__(
-        "app.skills.schema_injector", fromlist=["SchemaInjector"]).SchemaInjector())
-    ServiceProvider.register("schema_manager", lambda: __import__(
-        "app.skills.schema_manager", fromlist=["SchemaManager"]).SchemaManager())
-    ServiceProvider.register("sql_validator", lambda: __import__(
-        "app.skills.sql_validator", fromlist=["SQLLogicValidator"]).SQLLogicValidator())
-    ServiceProvider.register("rule_engine", lambda: __import__(
-        "app.skills.audit_rules", fromlist=["AuditRuleEngine"]).AuditRuleEngine())
-    ServiceProvider.register("anomaly_detector", lambda: __import__(
-        "app.skills.anomaly_algorithms", fromlist=["AnomalyAlgorithmEngine"]).AnomalyAlgorithmEngine())
-    ServiceProvider.register("report_renderer", lambda: __import__(
-        "app.reporting.report_renderer", fromlist=["AuditReportRenderer"]).AuditReportRenderer())
-
     # ── Memory ────────────────────────────────────────────────
     ServiceProvider.register("history_manager", lambda: __import__(
         "app.core.memory.history", fromlist=["HistoryManager"]).HistoryManager())
@@ -76,6 +58,21 @@ def register_services():
         "app.core.memory.conversation_organizer", fromlist=["ConversationOrganizer"]).ConversationOrganizer())
     ServiceProvider.register("experience_manager", lambda: __import__(
         "app.core.memory.experience", fromlist=["ExperienceManager"]).ExperienceManager())
+
+    # ── Pluggable Capabilities & Trajectory Listener ──────────
+    from cores.capabilities.builtin_funnel import register_builtin_capabilities
+    from cores.capabilities.registry import CapabilityRegistry
+    from app.core.evaluation.trajectory import QualityTrajectoryStore
+
+    _traj_store = QualityTrajectoryStore()
+    CapabilityRegistry.add_change_listener(_traj_store.record_capability_event)
+    register_builtin_capabilities()
+
+    # ── Pluggable Domain Plugins (HSA / Legal / etc.) ─────────
+    from cores.domains.registry import DomainRegistry
+
+    DomainRegistry.load_enabled_domains()
+    DomainRegistry.register_all_services()
 
     logger.info(f"[Bootstrap] {len(ServiceProvider.list_services())} services registered")
     logger.debug(f"[Bootstrap] Services: {ServiceProvider.list_services()}")

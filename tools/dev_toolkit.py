@@ -65,7 +65,7 @@ from tools.dev_toolkit_parsers import (
 def get_db_client():
     """获取标准 ClickHouse 客户端连接（带字符集自愈、代理穿透与协议自动回退）"""
     try:
-        from app.infra.db_conn import get_clickhouse_client
+        from domains.hsa.infra.db_conn import get_clickhouse_client
         return get_clickhouse_client()
     except Exception as e:
         logger.error(f"[DB] 获取 ClickHouse 客户端失败: {e}")

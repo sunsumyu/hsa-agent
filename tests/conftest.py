@@ -89,6 +89,12 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_test_di():
-    """Ensure DI container has services registered for all tests and observability initialized."""
+def setup_test_di(tmp_path_factory):
+    """Ensure DI container has services registered and isolate session/history persistence from prod data/."""
     register_services()
+    isolated_dir = tmp_path_factory.mktemp("test_session_history")
+    from app.core.memory.history import HistoryManager
+    from app.core.memory.session_store import SessionStore
+
+    ServiceProvider.register("history_manager", lambda: HistoryManager(storage_dir=str(isolated_dir)))
+    ServiceProvider.register("session_store", lambda: SessionStore(db_path=str(isolated_dir / "sessions.db")))

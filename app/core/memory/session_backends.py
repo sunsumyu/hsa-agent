@@ -56,6 +56,7 @@ class SQLiteSessionBackend(_BaseSQLSessionBackend):
                     message_count INTEGER NOT NULL DEFAULT 0,
                     pinned INTEGER NOT NULL DEFAULT 0,
                     archived INTEGER NOT NULL DEFAULT 0,
+                    is_test INTEGER NOT NULL DEFAULT 0,
                     parent_session_id TEXT DEFAULT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -67,6 +68,21 @@ class SQLiteSessionBackend(_BaseSQLSessionBackend):
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
             if "parent_session_id" not in cols:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN parent_session_id TEXT DEFAULT NULL")
+            if "is_test" not in cols:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0")
+                conn.execute(
+                    """
+                    UPDATE chat_sessions SET is_test = 1
+                    WHERE is_test = 0 AND (
+                        session_id LIKE 'test%'
+                        OR session_id LIKE 'sess-%'
+                        OR session_id LIKE 'sess\\_%' ESCAPE '\\'
+                        OR session_id LIKE 'legal-direct-%'
+                        OR session_id LIKE 'legal-degraded-%'
+                        OR session_id = 't1'
+                    )
+                    """
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS session_organizers (
@@ -83,6 +99,7 @@ class SQLiteSessionBackend(_BaseSQLSessionBackend):
                 "CREATE INDEX IF NOT EXISTS idx_sessions_tenant_user_sort "
                 "ON chat_sessions(tenant_id, user_id, archived, pinned, updated_at)"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_is_test ON chat_sessions(is_test)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_domain ON chat_sessions(domain)")
             conn.commit()
 
@@ -141,6 +158,7 @@ class PostgresSessionBackend(_BaseSQLSessionBackend):
                     message_count INTEGER NOT NULL DEFAULT 0,
                     pinned INTEGER NOT NULL DEFAULT 0,
                     archived INTEGER NOT NULL DEFAULT 0,
+                    is_test INTEGER NOT NULL DEFAULT 0,
                     parent_session_id TEXT DEFAULT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -149,6 +167,7 @@ class PostgresSessionBackend(_BaseSQLSessionBackend):
             )
             cur.execute("ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'default'")
             cur.execute("ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS parent_session_id TEXT DEFAULT NULL")
+            cur.execute("ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS is_test INTEGER NOT NULL DEFAULT 0")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS session_organizers (

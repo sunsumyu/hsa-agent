@@ -17,6 +17,8 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
 from loguru import logger
 
+from app.api.egress.errors import internal_error_text, user_facing_error
+
 
 class ResponseEnvelope:
     """统一 API 响应信封深模块"""
@@ -98,12 +100,16 @@ class ResponseEnvelope:
 
 
 def register_api_exception_handlers(app: FastAPI) -> None:
-    """为 FastAPI 应用注册全局统一异常处理器"""
+    """为 FastAPI 应用注册全局统一异常处理器
+
+    错误文案出口统一经 app.api.egress.errors 按受众渲染：管理员回原文便于排查；
+    普通用户只回经标识符过滤的校验文案，未归类异常只回通用提示与追踪编号。
+    """
 
     @app.exception_handler(ValueError)
     async def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
         logger.warning(f"⚠️ [APIExceptionHandler] 参数/业务校验异常 ({request.method} {request.url.path}): {exc}")
-        return ResponseEnvelope.error(error=str(exc), status_code=400)
+        return ResponseEnvelope.error(error=user_facing_error(request, exc, default="请求参数不合法"), status_code=400)
 
     @app.exception_handler(KeyError)
     async def key_error_handler(request: Request, exc: KeyError) -> JSONResponse:
@@ -123,4 +129,4 @@ def register_api_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.error(f"❌ [APIExceptionHandler] 未处理的系统运行时异常 ({request.method} {request.url.path}): {exc}")
-        return ResponseEnvelope.error(error=f"内部服务器错误: {str(exc)}", status_code=500)
+        return ResponseEnvelope.error(error=internal_error_text(request, exc), status_code=500)

@@ -314,25 +314,78 @@ def render_rag_report(sorted_hits: List[Any], expansion_count: int = 1) -> str:
     for i, item in enumerate(sorted_hits, 1):
         metadata = getattr(item, "metadata", {}) or {}
         source = str(metadata.get("source", "Unknown"))
+        page_num = metadata.get("page_num")
+        page_note = f" | 第{page_num}页" if page_num else ""
         path = str(metadata.get("heading_path", "ROOT"))
         content = getattr(item, "content", "")
         content_str = content.strip() if isinstance(content, str) else str(content)
-        cid = str(metadata.get("citation_id") or make_citation_id("vector_rag", source, path, content_str))
+        locator = f"{path}|p{page_num}" if page_num else path
+        cid = str(metadata.get("citation_id") or make_citation_id("vector_rag", source, locator, content_str))
         chash = str(metadata.get("content_hash") or make_content_hash(content_str))
         formatted.append(
-            f"{i}. [CITE:{cid}] [来源: {source}] | [层级: {path}] | [哈希: {chash}]\n   内容: {content_str}\n"
+            f"{i}. [CITE:{cid}] [来源: {source}{page_note}] | [层级: {path}] | [哈希: {chash}]\n   内容: {content_str}\n"
         )
 
     formatted.append("（引用上述条文时请标注 [CITE:xxx] 编号与来源，严禁编造未召回条款）")
     return "\n".join(formatted)
 
 
+def _format_extracted_tables_markdown(tables: List[Any]) -> str:
+    """将提取的结构化表格格式化为 Markdown 表格附录块。"""
+    blocks: List[str] = []
+    for tbl in tables:
+        headers = list(getattr(tbl, "headers", None) or [])
+        rows = list(getattr(tbl, "rows", None) or [])
+        if not headers:
+            continue
+        title = getattr(tbl, "table_number", "") or f"表{getattr(tbl, 'table_index', 1)}"
+        page_num = getattr(tbl, "page_num", 1)
+        end_page = getattr(tbl, "end_page", page_num)
+        page_tag = f"[第{page_num}页]" if end_page == page_num else f"[第{page_num}-{end_page}页]"
+        lines = [
+            f"### {title} {page_tag}",
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join("---" for _ in headers) + " |",
+        ]
+        for row in rows:
+            padded = list(row) + [""] * max(0, len(headers) - len(row))
+            lines.append("| " + " | ".join(padded[: len(headers)]) + " |")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _extract_pdf_with_fitz_structure(path: str) -> str:
+    """使用 PyMuPDF 结构化提取 PDF 正文（含页码锚点、页眉页脚剥离与 Markdown 表格补充）。"""
+    import fitz
+    from app.core.documents.pdf_structure_extractor import extract_pdf_structure_with_fitz
+
+    doc = fitz.open(path)
+    try:
+        content, structure, _ = extract_pdf_structure_with_fitz(doc, enable_ocr=False)
+    finally:
+        doc.close()
+
+    if structure.tables:
+        table_md = _format_extracted_tables_markdown(structure.tables)
+        if table_md:
+            content = f"{content}\n\n{table_md}".strip()
+    return content
+
+
 def extract_file_content(path: str) -> str:
     """
-    从指定文件提取文本内容，优先使用 MarkItDown 解析，失败则降级为普通 UTF-8 文本读取。
+    从指定文件提取文本内容：PDF 优先走 PyMuPDF 结构化提取，其他格式优先 MarkItDown，失败降级 UTF-8 读取。
     """
     if not path or not os.path.exists(path):
         return ""
+
+    if os.path.splitext(path)[1].lower() == ".pdf":
+        try:
+            content = _extract_pdf_with_fitz_structure(path)
+            if content:
+                return content
+        except Exception as exc:
+            logger.debug(f"[RAGFusionRanker] PyMuPDF structure extract fallback for {path}: {exc}")
 
     # 尝试使用 MarkItDown
     try:

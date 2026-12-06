@@ -1,0 +1,42 @@
+cause_of_action: "公司股东出资与损害公司利益纠纷"
+governing_laws:
+  - code: "PRC_COMPANY_LAW_2023_47_54"
+    name: "中华人民共和国公司法"
+    article: "第四十七条、第五十四条"
+    title: "有限责任公司五年认缴出资期限与公司不能清偿到期债务时股东出资加速到期规则"
+    effective_date: "2024-07-01"
+    status: "现行有效"
+    hierarchy: "法律"
+  - code: "PRC_COMPANY_LAW_2023_88"
+    name: "中华人民共和国公司法"
+    article: "第八十八条"
+    title: "未届出资期限股权转让后受让人与原股东出资补充赔偿责任"
+    effective_date: "2024-07-01"
+    status: "现行有效"
+    hierarchy: "法律"
+  - code: "PRC_COMPANY_LAW_2023_23"
+    name: "中华人民共和国公司法"
+    article: "第二十三条"
+    title: "滥用公司法人独立地位与股东有限责任（横向人格混同刺破公司面纱）"
+    effective_date: "2024-07-01"
+    status: "现行有效"
+    hierarchy: "法律"
+
+essential_elements:
+  - element_id: "unpaid_capital_and_maturity"
+    name: "股东认缴出资未实缴及公司不能清偿到期债务（加速到期要件）"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["企业工商内档章程", "股东出资实缴验资/银行流水", "终结本次执行裁定书", "审计报告"]
+
+  - element_id: "corporate_veil_commingling"
+    name: "关联公司人员、业务、财务人格混同事实"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["资金混同往来流水", "共同高管与员工社保记录", "同一办公场所及财务凭证"]
+
+  - element_id: "capital_withdrawal_or_transfer"
+    name: "抽逃出资或恶意转让未实缴股权过错"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["股权转让协议", "异常大额资金转出凭证", "无对价关联交易账簿"]

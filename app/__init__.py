@@ -20,8 +20,7 @@ from loguru import logger
 
 # Map legacy app.<module> name to new deeply nested app.<subpackage>.<module> path
 DEPRECATED_MAPPINGS = {
-    # Core Orchestration
-    "agent_graph": "app.orchestration.agent_graph",
+    # Core Base Modules
     "booster": "app.core.booster",
     "logging_config": "app.core.logging_config",
     "observability": "app.core.observability",
@@ -33,7 +32,6 @@ DEPRECATED_MAPPINGS = {
     "context": "app.core.context.context",
     "context_builder": "app.core.context.context_builder",
     "context_selector": "app.core.context.context_selector",
-    "funnel": "app.core.context.funnel",
     "gates": "app.core.context.gates",
     "message": "app.core.context.message",
 
@@ -43,13 +41,6 @@ DEPRECATED_MAPPINGS = {
     "rule_registry": "app.core.registry.rule_registry",
     "schema_registry": "app.core.registry.schema_registry",
     "skill_protocol": "app.core.registry.skill_protocol",
-
-    # Agents
-    "agent": "app.agents.agent",
-    "coder_agent": "app.agents.coder_agent",
-    "consolidator_agent": "app.agents.consolidator_agent",
-    "planner_agent": "app.agents.planner_agent",
-    "reflection_agent": "app.agents.reflection_agent",
 
     # Memory
     "experience": "app.core.memory.experience",
@@ -72,16 +63,11 @@ DEPRECATED_MAPPINGS = {
     "semantic_layer": "app.skills.semantic_layer",
 
     # Infrastructure
-    "db_conn": "app.infra.db_conn",
     "redis_client": "app.infra.redis_client",
     "neo4j_manager": "app.infra.neo4j_manager",
     "model_manager": "app.infra.model_manager",
     "endpoint_pool_manager": "app.infra.endpoint_pool_manager",
     "usage_tracker": "app.infra.usage_tracker",
-
-    # Reporting
-    "report_renderer": "app.reporting.report_renderer",
-    "llm_judge": "app.reporting.llm_judge",
 
     # Network API
     "chat_stream": "app.api.chat_stream",

@@ -4,7 +4,7 @@ tests/unit/api/test_chat_stream_processor_red.py
 Red unit tests for chat_stream processor functions.
 Tests:
 - parse_chat_request (multiple payload formats and header handling)
-- extract_stream_chunk_text (str, dict, list with thought/reasoning)
+- extract_stream_chunk_text (str, dict, list with thought/reasoning; 推理块不进入正文)
 - emit_node_status (status and world packet generation)
 - emit_tool_start_events (MOVE/LOGIC/SQL/BOOKSHELF protocol frames)
 - format_resource_telemetry (token cost calculation and formatting)
@@ -15,8 +15,10 @@ Tests:
 
 import pytest
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, AsyncMock
 
+from app.api.egress.normalize import normalize_model_chunk
 from app.api.chat_stream import (
     parse_chat_request,
     emit_node_status,
@@ -67,18 +69,20 @@ def test_extract_stream_chunk_text():
     # String
     assert extract_stream_chunk_text("hello world") == "hello world"
 
-    # Dict
+    # Dict: 仅 text 是正文；thought 属推理，由 egress.normalize 分离，不再并入正文
     assert extract_stream_chunk_text({"text": "abc"}) == "abc"
-    assert extract_stream_chunk_text({"thought": "thinking..."}) == "thinking..."
+    assert extract_stream_chunk_text({"thought": "thinking..."}) == ""
+    assert normalize_model_chunk(SimpleNamespace(content={"thought": "thinking..."})).reasoning == "thinking..."
 
-    # List of multimodal items
+    # List of multimodal items: 推理块不进入正文，未知块忽略
     items = [
         {"type": "thought", "thought": "Step 1: check schema; "},
         {"type": "text", "text": "Step 2: generate sql"},
         {"type": "image", "url": "http://img"},  # should be ignored
         "invalid_item",  # non-dict ignored
     ]
-    assert extract_stream_chunk_text(items) == "Step 1: check schema; Step 2: generate sql"
+    assert extract_stream_chunk_text(items) == "Step 2: generate sql"
+    assert normalize_model_chunk(SimpleNamespace(content=items)).reasoning == "Step 1: check schema; "
 
     # Empty
     assert extract_stream_chunk_text(None) == ""
@@ -87,7 +91,7 @@ def test_extract_stream_chunk_text():
 
 def test_emit_node_status():
     packets = emit_node_status("DATA_EXPERT", "data_expert")
-    assert any("[[[STATUS:正在激活 [数据外联专家]" in p for p in packets)
+    assert any("[[[STATUS:正在数据外联专家" in p for p in packets)
     assert any("[[[MOVE:default.fqz_all_yy_yd_1]]]" in p for p in packets)
 
     solo_packets = emit_node_status("SOLO_EXPERT", "solo_expert_node")
@@ -157,7 +161,7 @@ def test_classify_and_render_error():
     model_mgr = MagicMock()
     bg_tasks = MagicMock()
 
-    # 403 quota
+    # 403 quota -> 前端仅展示脱敏提示，不泄露状态码或余额/配额细节
     err_403 = classify_and_render_error(
         err_msg="Error 403 Forbidden: quota exhausted",
         resolved_id="qwen-plus",
@@ -166,5 +170,9 @@ def test_classify_and_render_error():
         background_tasks=bg_tasks,
     )
     assert len(err_403) > 0
-    assert any("算力配额熔断 (403)" in p or "算力配额冲突" in p for p in err_403)
+    assert any("暂时不可用" in p for p in err_403)
+    joined_403 = "".join(err_403)
+    assert "403" not in joined_403
+    assert "Forbidden" not in joined_403
+    assert "余额不足" not in joined_403
     tracker.blacklist_model.assert_called_once()

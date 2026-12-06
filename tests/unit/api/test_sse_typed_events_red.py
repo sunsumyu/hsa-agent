@@ -77,9 +77,13 @@ async def test_coordinate_stream_in_flight_lock_sse_mode():
         assert "[[[STATUS:" not in full_text  # 强类型模式下不泄露方括号暗号
 
 
+ADMIN_TOKEN = "unit-admin-token"
+
+
 @pytest.mark.asyncio
-async def test_coordinate_stream_full_flow_sse_mode():
-    """验证完整图推演在 SSE 模式下下发的 engine、thought、message 强类型事件流"""
+@pytest.mark.parametrize("admin", [False, True], ids=["end-user", "admin"])
+async def test_coordinate_stream_full_flow_sse_mode(admin, monkeypatch):
+    """SSE 模式：engine / version / thought 仅管理员可见；普通用户只收 status / message / done 强类型事件流"""
     coordinator = ChatStreamCoordinator()
     mock_executor = MagicMock()
     mock_snapshot = MagicMock()
@@ -108,36 +112,49 @@ async def test_coordinate_stream_full_flow_sse_mode():
         }
 
     mock_executor.astream_events = fake_stream_events
+    monkeypatch.delenv("ARGUS_ADMIN_TOKEN", raising=False)
+    req = MagicMock(spec=Request)
+    req.headers = {"accept": "text/event-stream"}
+    if admin:
+        monkeypatch.setenv("ARGUS_ADMIN_TOKEN", ADMIN_TOKEN)
+        req.headers["X-Argus-Admin-Token"] = ADMIN_TOKEN
+    else:
+        req.headers["X-User-Role"] = "admin"  # 客户端自报角色不得获得管理员视图
+    req.query_params = {}
+    bg = MagicMock(spec=BackgroundTasks)
 
-    with patch("app.api.chat_stream_coordinator.get_graph_executor", return_value=(mock_executor, "deepseek-chat")):
-        with patch("app.core.memory.history.HistoryManager.get_history", return_value=[]):
-            with patch("app.core.memory.history.HistoryManager.save_turn"):
-                with patch("app.core.memory.history.HistoryManager.dump_debug_history"):
-                    req = MagicMock(spec=Request)
-                    req.headers = {"accept": "text/event-stream"}
-                    req.query_params = {}
-                    bg = MagicMock(spec=BackgroundTasks)
+    with (
+        patch("domains.hsa.api.hsa_stream_coordinator.get_graph_executor", return_value=(mock_executor, "deepseek-chat")),
+        patch("app.core.memory.history.HistoryManager.get_history", return_value=[]),
+        patch("app.core.memory.history.HistoryManager.save_turn"),
+        patch("app.core.memory.history.HistoryManager.dump_debug_history"),
+    ):
+        chunks = [
+            chunk
+            async for chunk in coordinator.coordinate_stream(
+                request=req,
+                background_tasks=bg,
+                session_id=f"test_sse_sess_1_{admin}",
+                model_id="deepseek-chat",
+                message="排查大额异常",
+                stream_format="sse",
+            )
+        ]
 
-                    chunks = []
-                    async for chunk in coordinator.coordinate_stream(
-                        request=req,
-                        background_tasks=bg,
-                        session_id="test_sse_sess_1",
-                        model_id="deepseek-chat",
-                        message="排查大额异常",
-                        stream_format="sse",
-                    ):
-                        chunks.append(chunk)
-
-                    full_text = "".join(chunks)
-                    # 验证标准 SSE 格式
-                    assert "event: engine\ndata: deepseek-chat\n\n" in full_text
-                    assert "event: version\ndata: deepseek-chat\n\n" in full_text
-                    assert "event: thought\n" in full_text
-                    assert "正在规划审计策略" in full_text
-                    assert "event: message\n" in full_text
-                    assert "交付核查报告正文" in full_text
-                    assert "event: done\ndata: [DONE]\n\n" in full_text
+    full_text = "".join(chunks)
+    # 验证标准 SSE 格式：管理员专属事件
+    for admin_only in (
+        "event: engine\ndata: deepseek-chat\n\n",
+        "event: version\ndata: deepseek-chat\n\n",
+        "event: thought\n",
+        "正在规划审计策略",
+    ):
+        assert (admin_only in full_text) is admin, f"{admin_only!r} 可见性应为 {admin}"
+    # 所有受众可见：阶段状态、交付正文与结束信封
+    assert "event: status\n" in full_text
+    assert "event: message\n" in full_text
+    assert "交付核查报告正文" in full_text
+    assert "event: done\ndata: [DONE]\n\n" in full_text
 
 
 def test_http_endpoint_content_negotiation():

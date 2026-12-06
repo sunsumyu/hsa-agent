@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Argus 5 维专业评测中心</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #020617;
+            --stage: #0f172a;
+            --surface-soft: #111c33;
+            --track: #091020;
+            --border: rgba(148, 163, 184, 0.14);
+            --text: #f8fafc;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --pass: #10b981;
+            --fail: #f87171;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.08), transparent 42%), var(--bg);
+            color: var(--text);
+            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            min-height: 100vh;
+            padding: 28px 36px 48px;
+        }
+        .topbar {
+            max-width: 1360px;
+            margin: 0 auto 20px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+        }
+        .brand-wrap { display: flex; flex-direction: column; gap: 6px; }
+        .back-link {
+            color: var(--muted);
+            text-decoration: none;
+            font-size: 0.85rem;
+            width: fit-content;
+            transition: color 0.15s ease;
+        }
+        .back-link:hover { color: var(--accent); }
+        .brand-wrap h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.01em; }
+        .brand-wrap p { color: var(--muted); font-size: 0.88rem; }
+
+        .controls-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+        .ctrl-input, .ctrl-select {
+            background: var(--stage);
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            color: var(--text);
+            border-radius: 10px;
+            padding: 9px 12px;
+            font-size: 0.86rem;
+            font-family: inherit;
+            outline: none;
+            transition: border-color 0.15s ease;
+        }
+        .ctrl-input:focus, .ctrl-select:focus { border-color: var(--accent); }
+        .ctrl-num { width: 88px; }
+        .btn-primary {
+            background: var(--accent);
+            color: #031525;
+            border: none;
+            border-radius: 10px;
+            padding: 10px 18px;
+            font-weight: 600;
+            font-size: 0.88rem;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 6px 18px rgba(56, 189, 248, 0.22);
+            transition: transform 0.12s ease, opacity 0.15s ease;
+        }
+        .btn-primary:hover { transform: translateY(-1px); }
+        .btn-primary:active { transform: translateY(0); }
+        .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+        .btn-secondary {
+            background: var(--surface-soft);
+            color: var(--text);
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 10px;
+            padding: 9px 14px;
+            font-size: 0.85rem;
+            font-family: inherit;
+            cursor: pointer;
+            transition: border-color 0.15s ease, color 0.15s ease;
+        }
+        .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+        .stage-shell {
+            max-width: 1360px;
+            margin: 0 auto;
+            background: var(--stage);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+            overflow: hidden;
+        }
+
+        .kpi-strip {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            border-bottom: 1px solid var(--border);
+        }
+        .kpi-cell {
+            padding: 22px 24px;
+            border-right: 1px solid var(--border);
+        }
+        .kpi-cell:last-child { border-right: none; }
+        .kpi-title { font-size: 0.78rem; color: var(--muted); letter-spacing: 0.04em; margin-bottom: 8px; }
+        .kpi-num { font-size: 1.7rem; font-weight: 700; letter-spacing: -0.02em; }
+        .kpi-meta { font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+
+        .stage-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 14px;
+            padding: 16px 24px;
+            border-bottom: 1px solid var(--border);
+        }
+        .segmented-track {
+            display: inline-flex;
+            background: var(--track);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 4px;
+            gap: 4px;
+        }
+        .seg-tab {
+            background: transparent;
+            border: none;
+            color: var(--muted);
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-size: 0.86rem;
+            font-weight: 500;
+            font-family: inherit;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .seg-tab.active {
+            background: #1e293b;
+            color: var(--text);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+        }
+
+        .status-line { font-size: 0.84rem; color: var(--muted); }
+        .stage-body { padding: 24px; min-height: 460px; }
+        .panel { display: none; }
+        .panel.active { display: block; }
+
+        .split-grid {
+            display: grid;
+            grid-template-columns: 1.15fr 1fr;
+            gap: 24px;
+            align-items: start;
+        }
+        .section-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 14px;
+        }
+        .section-head h2 { font-size: 1rem; font-weight: 600; }
+
+        .chart-wrap {
+            background: var(--track);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 16px;
+            height: 300px;
+        }
+
+        .data-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .data-table th {
+            text-align: left;
+            padding: 10px 12px;
+            color: var(--muted);
+            font-weight: 500;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.78rem;
+        }
+        .data-table td {
+            padding: 12px;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+            vertical-align: top;
+        }
+        .data-table tr:hover td { background: rgba(56, 189, 248, 0.04); }
+        .row-clickable { cursor: pointer; }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+        .badge-pass { background: rgba(16, 185, 129, 0.16); color: var(--pass); }
+        .badge-fail { background: rgba(248, 113, 113, 0.16); color: var(--fail); }
+        .badge-neutral { background: rgba(56, 189, 248, 0.14); color: var(--accent); }
+
+        .filter-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+        .code-snippet {
+            margin-top: 6px;
+            padding: 8px 10px;
+            background: var(--track);
+            border-radius: 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.76rem;
+            color: #cbd5e1;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .compare-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .delta-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .delta-item {
+            padding: 14px 16px;
+            background: var(--track);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+        .delta-label { font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
+        .delta-val { font-size: 1.25rem; font-weight: 700; }
+        .empty-hint {
+            padding: 48px 20px;
+            text-align: center;
+            color: var(--muted);
+            font-size: 0.9rem;
+        }
+
+        @media (max-width: 1080px) {
+            .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .split-grid { grid-template-columns: 1fr; }
+            .delta-grid { grid-template-columns: 1fr 1fr; }
+        }
+        @media (max-width: 700px) {
+            body { padding: 16px; }
+            .kpi-strip, .delta-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="topbar">
+        <div class="brand-wrap">
+            <a href="index.html" class="back-link">← 返回指挥门户</a>
+            <h1>Argus 5 维专业评测中心</h1>
+            <p>同源实测任务完成率、工具成功率、TTFT 延迟、幻觉比例与调用成本，无实测样本严格标注“未采样”。</p>
+        </div>
+        <div class="controls-bar">
+            <select id="ds-select" class="ctrl-select" aria-label="评测数据集"></select>
+            <select id="mode-select" class="ctrl-select" aria-label="评测模式">
+                <option value="local">local 脱机回归</option>
+                <option value="legal">legal 法律对抗</option>
+                <option value="live">live 端到端实跑</option>
+            </select>
+            <input id="gate-rate" class="ctrl-input ctrl-num" type="number" step="0.05" min="0" max="1" value="0.90" title="最低任务完成率">
+            <button id="run-btn" class="btn-primary" onclick="triggerEvalRun()">执行评测</button>
+            <button class="btn-secondary" onclick="importV6Baseline()">导入 V6 基线</button>
+        </div>
+    </div>
+
+    <div class="stage-shell">
+        <div class="kpi-strip">
+            <div class="kpi-cell">
+                <div class="kpi-title">任务完成率</div>
+                <div class="kpi-num" id="kpi-completion">未采样</div>
+                <div class="kpi-meta" id="kpi-completion-sub">等待加载评测记录</div>
+            </div>
+            <div class="kpi-cell">
+                <div class="kpi-title">工具调用成功率</div>
+                <div class="kpi-num" id="kpi-tool">未采样</div>
+                <div class="kpi-meta" id="kpi-tool-sub">首轮 / 终态</div>
+            </div>
+            <div class="kpi-cell">
+                <div class="kpi-title">首 Token 耗时 (TTFT)</div>
+                <div class="kpi-num" id="kpi-ttft">未采样</div>
+                <div class="kpi-meta" id="kpi-ttft-sub">P50 / P95</div>
+            </div>
+            <div class="kpi-cell">
+                <div class="kpi-title">幻觉比例</div>
+                <div class="kpi-num" id="kpi-halluc">未采样</div>
+                <div class="kpi-meta" id="kpi-halluc-sub">数值 + 引文 + 误调工具</div>
+            </div>
+            <div class="kpi-cell">
+                <div class="kpi-title">单题平均成本</div>
+                <div class="kpi-num" id="kpi-cost">未采样</div>
+                <div class="kpi-meta" id="kpi-cost-sub">Tokens / USD</div>
+            </div>
+        </div>
+
+        <div class="stage-toolbar">
+            <div class="segmented-track" role="tablist">
+                <button class="seg-tab active" data-tab="overview" onclick="switchTab('overview')">评测总览</button>
+                <button class="seg-tab" data-tab="cases" onclick="switchTab('cases')">逐题诊断明细</button>
+                <button class="seg-tab" data-tab="compare" onclick="switchTab('compare')">Before / After 对比</button>
+                <button class="seg-tab" data-tab="capabilities" onclick="switchTab('capabilities')">能力插拔与 A/B</button>
+                <button class="seg-tab" data-tab="trajectory" onclick="switchTab('trajectory')">质量轨迹账本</button>
+                <button class="seg-tab" data-tab="runtime" onclick="switchTab('runtime')">实时运行遥测</button>
+            </div>
+            <div class="status-line" id="status-line">就绪</div>
+        </div>
+
+        <div class="stage-body">
+            <div id="panel-overview" class="panel active">
+                <div class="split-grid">
+                    <div>
+                        <div class="section-head">
+                            <h2>历史趋势曲线</h2>
+                            <button class="btn-secondary" onclick="refreshAll()">刷新记录</button>
+                        </div>
+                        <div class="chart-wrap">
+                            <canvas id="trendChart"></canvas>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="section-head">
+                            <h2>最近评测记录</h2>
+                            <span style="font-size:0.8rem; color:var(--muted);">点击任意行查看逐题明细</span>
+                        </div>
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>套件 / 模式</th>
+                                    <th>完成率</th>
+                                    <th>幻觉率</th>
+                                    <th>门禁</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="runs-tbody">
+                                <tr><td colspan="5" class="empty-hint">暂无历史评测记录</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div id="panel-cases" class="panel">
+                <div class="filter-row">
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <select id="case-filter" class="ctrl-select" onchange="renderCaseTable()">
+                            <option value="all">全部用例</option>
+                            <option value="failed">仅看未通过</option>
+                            <option value="hallucinated">仅看含幻觉</option>
+                        </select>
+                        <span id="active-run-label" style="font-size:0.85rem; color:var(--muted);"></span>
+                    </div>
+                    <button class="btn-secondary" onclick="exportActiveMarkdown()">导出 Markdown 报告</button>
+                </div>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Case ID</th>
+                            <th>题目与生成 SQL</th>
+                            <th>工具链 / 延迟</th>
+                            <th>幻觉核验</th>
+                            <th>Token / 成本</th>
+                            <th>结果</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cases-tbody">
+                        <tr><td colspan="6" class="empty-hint">请先在「评测总览」中选择或执行一次评测</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div id="panel-compare" class="panel">
+                <div class="compare-bar">
+                    <select id="cmp-base" class="ctrl-select"></select>
+                    <span style="color:var(--muted);">对比至</span>
+                    <select id="cmp-cand" class="ctrl-select"></select>
+                    <button class="btn-primary" onclick="runComparison()">生成回归对比</button>
+                </div>
+                <div id="compare-result" class="empty-hint">选择两次评测记录以对比 5 维指标 Delta 与退化用例。</div>
+            </div>
+
+            <div id="panel-runtime" class="panel">
+                <div class="section-head">
+                    <h2>在线流式真实请求遥测</h2>
+                    <button class="btn-secondary" onclick="loadRuntimeTelemetry()">刷新遥测</button>
+                </div>
+                <div id="runtime-body" class="empty-hint">正在读取运行期采样环...</div>
+            </div>
+
+            <div id="panel-capabilities" class="panel">
+                <div class="section-head">
+                    <h2>可插拔能力模块 & 挂载/卸载 A/B 对比</h2>
+                    <button class="btn-secondary" onclick="loadCapabilities()">刷新能力列表</button>
+                </div>
+                <table class="data-table">
+                    <thead>
+                        <tr><th>能力 ID / 名称</th><th>层级</th><th>版本</th><th>状态</th><th>操作（插拔 / 独立测 / A/B 对比）</th></tr>
+                    </thead>
+                    <tbody id="caps-tbody">
+                        <tr><td colspan="5" class="empty-hint">正在加载能力插件...</td></tr>
+                    </tbody>
+                </table>
+                <div id="cap-eval-result" style="margin-top:16px;" class="empty-hint">点击任意能力的「独立测试」或「A/B 对比」查看接入与卸载的量化差异。</div>
+            </div>
+
+            <div id="panel-trajectory" class="panel">
+                <div class="section-head">
+                    <h2>全生命周期质量轨迹与能力归因</h2>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn-secondary" onclick="checkpointRuntime()">采集运行态快照</button>
+                        <button class="btn-secondary" onclick="loadTrajectory()">刷新轨迹</button>
+                    </div>
+                </div>
+                <div id="trajectory-body" class="empty-hint">正在加载质量轨迹账本...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = (location.protocol.startsWith('http') && !['5500', '3000', '8080'].includes(location.port))
+            ? location.origin
+            : 'http://127.0.0.1:18882';
+
+        let runsCache = [];
+        let activeReport = null;
+        let trendChartInstance = null;
+
+        const fmtPct = (v) => (v === null || v === undefined) ? '未采样' : `${(v * 100).toFixed(1)}%`;
+        const fmtMs = (v) => (v === null || v === undefined) ? '未采样' : `${Number(v).toFixed(1)} ms`;
+        const fmtCost = (v) => (v === null || v === undefined) ? '未采样' : `$${Number(v).toFixed(5)}`;
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+        async function apiJson(path, options = {}) {
+            const res = await fetch(`${API_BASE}${path}`, options);
+            const payload = await res.json();
+            if (!res.ok || payload.ok === false) {
+                throw new Error(payload.error || payload.message || `HTTP ${res.status}`);
+            }
+            return payload.data;
+        }
+
+        function setStatus(msg, isErr = false) {
+            const el = document.getElementById('status-line');
+            el.textContent = msg;
+            el.style.color = isErr ? 'var(--fail)' : 'var(--muted)';
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.seg-tab').forEach((btn) => {
+                btn.classList.toggle('active', btn.dataset.tab === tabName);
+            });
+            document.querySelectorAll('.panel').forEach((p) => {
+                p.classList.toggle('active', p.id === `panel-${tabName}`);
+            });
+            if (tabName === 'runtime') loadRuntimeTelemetry();
+            if (tabName === 'capabilities') loadCapabilities();
+            if (tabName === 'trajectory') loadTrajectory();
+        }
+
+        function updateKpiFromSummary(summary, label = '') {
+            if (!summary) return;
+            document.getElementById('kpi-completion').textContent = fmtPct(summary.task_completion_rate);
+            document.getElementById('kpi-completion-sub').textContent = `${summary.passed_cases}/${summary.total_cases} 通过 ${label ? '· ' + label : ''}`;
+            document.getElementById('kpi-tool').textContent = fmtPct(summary.tool_final_success_rate);
+            document.getElementById('kpi-tool-sub').textContent = `首轮 ${fmtPct(summary.tool_first_pass_rate)} · 共 ${summary.tool_calls_total} 次`;
+            document.getElementById('kpi-ttft').textContent = fmtMs(summary.ttft_p50_ms);
+            document.getElementById('kpi-ttft-sub').textContent = `P95 ${fmtMs(summary.ttft_p95_ms)} · E2E ${fmtMs(summary.e2e_avg_ms)}`;
+            document.getElementById('kpi-halluc').textContent = fmtPct(summary.hallucination_rate);
+            document.getElementById('kpi-halluc-sub').textContent = `数值 ${fmtPct(summary.numeric_hallucination_rate)} · 引文 ${fmtPct(summary.citation_hallucination_rate)}`;
+            document.getElementById('kpi-cost').textContent = summary.total_tokens > 0 ? fmtCost(summary.avg_cost_usd_per_case) : '$0.00000';
+            document.getElementById('kpi-cost-sub').textContent = `总 ${summary.total_tokens.toLocaleString()} Tokens · 均 ${summary.avg_tokens_per_case.toFixed(0)}/题`;
+        }
+
+        async function loadDatasets() {
+            const data = await apiJson('/api/eval/datasets');
+            const sel = document.getElementById('ds-select');
+            sel.innerHTML = '';
+            (data.datasets || []).forEach((ds) => {
+                const opt = document.createElement('option');
+                opt.value = ds.path;
+                opt.textContent = `${ds.name} (${ds.case_count} 题)`;
+                opt.dataset.mode = ds.recommended_mode;
+                sel.appendChild(opt);
+            });
+            sel.onchange = () => {
+                const rec = sel.selectedOptions[0]?.dataset?.mode;
+                if (rec) document.getElementById('mode-select').value = rec;
+            };
+        }
+
+        function renderTrendChart(runs) {
+            const ordered = [...runs].reverse();
+            const ctx = document.getElementById('trendChart').getContext('2d');
+            if (trendChartInstance) trendChartInstance.destroy();
+            trendChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ordered.map((r) => `${r.suite_name.slice(0, 14)}`),
+                    datasets: [
+                        {
+                            label: '任务完成率 (%)',
+                            data: ordered.map((r) => +(r.summary.task_completion_rate * 100).toFixed(1)),
+                            borderColor: '#38bdf8',
+                            backgroundColor: 'rgba(56, 189, 248, 0.14)',
+                            tension: 0.25,
+                            fill: true,
+                        },
+                        {
+                            label: '幻觉比例 (%)',
+                            data: ordered.map((r) => +(r.summary.hallucination_rate * 100).toFixed(1)),
+                            borderColor: '#f87171',
+                            tension: 0.25,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { min: 0, max: 100, grid: { color: 'rgba(148,163,184,0.1)' }, ticks: { color: '#94a3b8' } },
+                        x: { grid: { display: false }, ticks: { color: '#94a3b8' } },
+                    },
+                    plugins: { legend: { labels: { color: '#cbd5e1' } } },
+                },
+            });
+        }
+
+        async function loadRuns() {
+            const data = await apiJson('/api/eval/runs?limit=30');
+            runsCache = data.runs || [];
+            const tbody = document.getElementById('runs-tbody');
+            const baseSel = document.getElementById('cmp-base');
+            const candSel = document.getElementById('cmp-cand');
+            baseSel.innerHTML = '';
+            candSel.innerHTML = '';
+
+            if (!runsCache.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="empty-hint">暂无历史评测记录，可点击右上角执行评测或导入 V6 基线</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            runsCache.forEach((r, idx) => {
+                const tr = document.createElement('tr');
+                tr.className = 'row-clickable';
+                tr.onclick = () => selectRun(r.run_id);
+                const badgeCls = r.gate_passed ? 'badge-pass' : 'badge-fail';
+                tr.innerHTML = `
+                    <td><div><strong>${esc(r.suite_name)}</strong></div><div style="color:var(--muted); font-size:0.75rem;">${esc(r.mode)} · ${esc(r.run_id)}</div></td>
+                    <td>${fmtPct(r.summary.task_completion_rate)}</td>
+                    <td>${fmtPct(r.summary.hallucination_rate)}</td>
+                    <td><span class="badge ${badgeCls}">${r.gate_passed ? 'PASS' : 'FAIL'}</span></td>
+                    <td><button class="btn-secondary" style="padding:4px 10px; font-size:0.75rem;" onclick="event.stopPropagation(); removeRun('${esc(r.run_id)}')">删除</button></td>
+                `;
+                tbody.appendChild(tr);
+
+                const optText = `${r.suite_name} (${r.mode}) · ${fmtPct(r.summary.task_completion_rate)} · ${r.run_id}`;
+                baseSel.add(new Option(optText, r.run_id));
+                candSel.add(new Option(optText, r.run_id));
+                if (idx === 1) baseSel.value = r.run_id;
+                if (idx === 0) candSel.value = r.run_id;
+            });
+
+            renderTrendChart(runsCache);
+            if (!activeReport) {
+                await selectRun(runsCache[0].run_id, false);
+            }
+        }
+
+        async function selectRun(runId, switchToCases = true) {
+            activeReport = await apiJson(`/api/eval/runs/${encodeURIComponent(runId)}`);
+            updateKpiFromSummary(activeReport.summary, activeReport.suite_name);
+            document.getElementById('active-run-label').textContent = `${activeReport.suite_name} · ${activeReport.run_id}`;
+            renderCaseTable();
+            if (switchToCases) switchTab('cases');
+        }
+
+        function renderCaseTable() {
+            const tbody = document.getElementById('cases-tbody');
+            if (!activeReport || !activeReport.cases?.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="empty-hint">暂无逐题明细</td></tr>';
+                return;
+            }
+            const mode = document.getElementById('case-filter').value;
+            const filtered = activeReport.cases.filter((c) => {
+                if (mode === 'failed') return !c.passed;
+                if (mode === 'hallucinated') return c.hallucination?.is_hallucinated;
+                return true;
+            });
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="empty-hint">当前筛选条件下无记录</td></tr>';
+                return;
+            }
+            tbody.innerHTML = filtered.map((c) => {
+                const sqlBlock = c.sql_query ? `<div class="code-snippet">${esc(c.sql_query)}</div>` : '';
+                const errHint = c.failure_reason ? `<div style="color:var(--fail); font-size:0.78rem; margin-top:4px;">${esc(c.failure_reason)}</div>` : '';
+                const hText = c.hallucination?.is_hallucinated
+                    ? `<span class="badge badge-fail">有幻觉</span><div style="font-size:0.76rem; color:var(--fail); margin-top:4px;">${esc((c.hallucination.reasons || []).join('; '))}</div>`
+                    : '<span class="badge badge-pass">无幻觉</span>';
+                return `
+                    <tr>
+                        <td><strong>${esc(c.case_id)}</strong><div style="color:var(--muted); font-size:0.74rem;">${esc(c.suite)}</div></td>
+                        <td><div>${esc(c.question)}</div>${sqlBlock}${errHint}</td>
+                        <td><div>调用 ${c.tool_calls_total} 次 (首轮 ${c.tool_first_pass_success} / 自愈 ${c.tool_healed_count})</div><div style="color:var(--muted); font-size:0.76rem;">TTFT ${fmtMs(c.ttft_ms)} · E2E ${fmtMs(c.e2e_latency_ms)}</div></td>
+                        <td>${hText}</td>
+                        <td><div>${c.total_tokens.toLocaleString()} tok</div><div style="color:var(--muted); font-size:0.76rem;">${fmtCost(c.cost_usd)}</div></td>
+                        <td><span class="badge ${c.passed ? 'badge-pass' : 'badge-fail'}">${c.passed ? 'PASS' : 'FAIL'}</span></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        async function triggerEvalRun() {
+            const btn = document.getElementById('run-btn');
+            const datasetPath = document.getElementById('ds-select').value;
+            const mode = document.getElementById('mode-select').value;
+            const minRate = Math.max(0, Math.min(1, parseFloat(document.getElementById('gate-rate').value || '0.9')));
+            btn.disabled = true;
+            setStatus(`正在执行 ${mode} 评测...`);
+            try {
+                const report = await apiJson('/api/eval/runs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        dataset_path: datasetPath,
+                        mode,
+                        thresholds: { min_task_completion_rate: minRate, max_hallucination_rate: 0.05 },
+                    }),
+                });
+                activeReport = report;
+                updateKpiFromSummary(report.summary, report.suite_name);
+                await loadRuns();
+                renderCaseTable();
+                setStatus(`评测完成：${report.run_id} (${report.gate_passed ? 'PASS' : 'FAIL'})`);
+            } catch (err) {
+                setStatus(`评测失败：${err.message}`, true);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function importV6Baseline() {
+            setStatus('正在只读导入 V6 基线...');
+            try {
+                const report = await apiJson('/api/eval/import-baseline', { method: 'POST' });
+                activeReport = report;
+                updateKpiFromSummary(report.summary, report.suite_name);
+                await loadRuns();
+                renderCaseTable();
+                setStatus('已导入 V6 实跑基线');
+            } catch (err) {
+                setStatus(`导入失败：${err.message}`, true);
+            }
+        }
+
+        async function removeRun(runId) {
+            await apiJson(`/api/eval/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+            if (activeReport?.run_id === runId) activeReport = null;
+            await loadRuns();
+            setStatus(`已删除 ${runId}`);
+        }
+
+        async function exportActiveMarkdown() {
+            if (!activeReport) return setStatus('请先选择一条评测记录', true);
+            const res = await fetch(`${API_BASE}/api/eval/runs/${encodeURIComponent(activeReport.run_id)}/export?format=markdown`);
+            const md = await res.text();
+            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `${activeReport.run_id}_report.md`;
+            a.click();
+        }
+
+        async function runComparison() {
+            const base = document.getElementById('cmp-base').value;
+            const cand = document.getElementById('cmp-cand').value;
+            if (!base || !cand) return;
+            try {
+                const diff = await apiJson(`/api/eval/compare?baseline=${encodeURIComponent(base)}&candidate=${encodeURIComponent(cand)}`);
+                const labels = {
+                    task_completion_rate: '任务完成率 Delta',
+                    tool_final_success_rate: '工具终态成功率 Delta',
+                    ttft_p50_ms: 'TTFT P50 Delta (ms)',
+                    ttft_p95_ms: 'TTFT P95 Delta (ms)',
+                    e2e_avg_ms: 'E2E 均值 Delta (ms)',
+                    hallucination_rate: '幻觉率 Delta',
+                    avg_tokens_per_case: '均 Token Delta',
+                    avg_cost_usd_per_case: '均成本 Delta ($)',
+                };
+                const cards = Object.entries(labels).map(([k, title]) => {
+                    const v = diff.metric_deltas[k];
+                    const disp = v === null || v === undefined ? '未采样' : (k.includes('rate') ? `${(v * 100 >= 0 ? '+' : '')}${(v * 100).toFixed(2)}%` : `${v >= 0 ? '+' : ''}${v}`);
+                    return `<div class="delta-item"><div class="delta-label">${title}</div><div class="delta-val">${disp}</div></div>`;
+                }).join('');
+                document.getElementById('compare-result').innerHTML = `
+                    <div class="delta-grid">${cards}</div>
+                    <div style="text-align:left; font-size:0.86rem; color:var(--muted); line-height:1.8;">
+                        <div>门禁变化：<span class="badge badge-neutral">${esc(diff.gate_changed)}</span></div>
+                        <div>新增退化用例：${diff.newly_regressed_cases.length ? esc(diff.newly_regressed_cases.join(', ')) : '无'}</div>
+                        <div>新修复用例：${diff.newly_fixed_cases.length ? esc(diff.newly_fixed_cases.join(', ')) : '无'}</div>
+                    </div>
+                `;
+            } catch (err) {
+                setStatus(`对比失败：${err.message}`, true);
+            }
+        }
+
+        async function loadRuntimeTelemetry() {
+            try {
+                const snap = await apiJson('/api/eval/runtime-telemetry');
+                const el = document.getElementById('runtime-body');
+                if (!snap.sample_count) {
+                    el.innerHTML = '<div class="empty-hint">暂无在线流式请求样本，发起对话后将自动采集真实 TTFT 与成本。</div>';
+                    return;
+                }
+                el.innerHTML = `
+                    <div class="delta-grid">
+                        <div class="delta-item"><div class="delta-label">样本数 / TTFT 样本</div><div class="delta-val">${snap.sample_count} / ${snap.ttft_sample_count}</div></div>
+                        <div class="delta-item"><div class="delta-label">TTFT P50 / P95</div><div class="delta-val">${fmtMs(snap.ttft_p50_ms)} / ${fmtMs(snap.ttft_p95_ms)}</div></div>
+                        <div class="delta-item"><div class="delta-label">工具成功率 / 单次均成本</div><div class="delta-val">${fmtPct(snap.tool_success_rate)} · ${fmtCost(snap.avg_cost_usd_per_request)}</div></div>
+                    </div>
+                    <table class="data-table">
+                        <thead><tr><th>Session</th><th>模型</th><th>TTFT</th><th>E2E</th><th>工具成功</th><th>Tokens / 成本</th></tr></thead>
+                        <tbody>
+                            ${(snap.recent_samples || []).map((s) => `
+                                <tr>
+                                    <td>${esc(s.session_id)}</td>
+                                    <td>${esc(s.model_id)}</td>
+                                    <td>${fmtMs(s.ttft_ms)}</td>
+                                    <td>${fmtMs(s.e2e_latency_ms)}</td>
+                                    <td>${s.tool_success_count}/${s.tool_calls_total}</td>
+                                    <td>${s.total_tokens} · ${fmtCost(s.cost_usd)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } catch (err) {
+                document.getElementById('runtime-body').innerHTML = `<div class="empty-hint">遥测读取失败：${esc(err.message)}</div>`;
+            }
+        }
+
+        const DEFAULT_CAP_CASES = [
+            {case_id: 'q1', question: '查看历史会话', expected_intent: 'SESSION_LIST'},
+            {case_id: 'q2', question: '检查算力状态', expected_intent: 'ENDPOINT_HEALTH'},
+            {case_id: 'q3', question: '分析一下内存情况', expected_intent: 'DATA_ANALYSIS'},
+            {case_id: 'q4', question: '帮我做一次长尾复杂推理', expected_intent: 'GENERAL_REASONING'},
+        ];
+
+        async function loadCapabilities() {
+            try {
+                const data = await apiJson('/api/capabilities');
+                const tbody = document.getElementById('caps-tbody');
+                const caps = data.capabilities || [];
+                tbody.innerHTML = caps.map((c) => `
+                    <tr>
+                        <td><strong>${esc(c.capability_id)}</strong><br><span style="color:var(--muted);font-size:0.8rem;">${esc(c.name)}</span></td>
+                        <td>${esc(c.layer)}</td>
+                        <td>${esc(c.version)}</td>
+                        <td>${c.mounted ? '<span style="color:var(--pass)">已挂载</span>' : '<span style="color:var(--muted)">已卸载</span>'}</td>
+                        <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="btn-secondary" onclick="toggleCapability('${esc(c.capability_id)}', ${!c.mounted})">${c.mounted ? '卸载' : '挂载'}</button>
+                            <button class="btn-secondary" onclick="runIsolatedCap('${esc(c.capability_id)}')">独立测试</button>
+                            <button class="btn-primary" onclick="runAbCap('${esc(c.capability_id)}')">A/B 对比</button>
+                        </td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                document.getElementById('caps-tbody').innerHTML = `<tr><td colspan="5" class="empty-hint">加载失败：${esc(err.message)}</td></tr>`;
+            }
+        }
+
+        async function toggleCapability(id, mount) {
+            try {
+                await apiJson(`/api/capabilities/${encodeURIComponent(id)}/${mount ? 'mount' : 'unmount'}`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({reason: 'workbench UI toggle'}),
+                });
+                setStatus(`${id} 已${mount ? '挂载' : '卸载'}`);
+                await loadCapabilities();
+            } catch (err) {
+                setStatus(`操作失败：${err.message}`, true);
+            }
+        }
+
+        async function runIsolatedCap(id) {
+            try {
+                const res = await apiJson(`/api/capabilities/${encodeURIComponent(id)}/test-isolated`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({cases: DEFAULT_CAP_CASES}),
+                });
+                const m = res.metrics || {};
+                document.getElementById('cap-eval-result').innerHTML = `
+                    <div class="delta-grid">
+                        <div class="delta-item"><div class="delta-label">独立测试 (${esc(id)})</div><div class="delta-val">${m.passed_cases}/${m.total_cases} (${fmtPct(m.task_completion_rate)})</div></div>
+                        <div class="delta-item"><div class="delta-label">平均延迟</div><div class="delta-val">${fmtMs(m.e2e_avg_ms)}</div></div>
+                        <div class="delta-item"><div class="delta-label">总成本</div><div class="delta-val">${fmtCost(m.cost_usd)}</div></div>
+                    </div>`;
+            } catch (err) {
+                setStatus(`独立测试失败：${err.message}`, true);
+            }
+        }
+
+        async function runAbCap(id) {
+            try {
+                const res = await apiJson(`/api/capabilities/${encodeURIComponent(id)}/ab-compare`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({cases: DEFAULT_CAP_CASES}),
+                });
+                const d = res.deltas || {};
+                const accPp = d.task_completion_delta_pp !== undefined ? `${d.task_completion_delta_pp >= 0 ? '+' : ''}${d.task_completion_delta_pp} pp` : 'N/A';
+                const costPct = d.cost_delta_pct !== undefined ? `${d.cost_delta_pct >= 0 ? '+' : ''}${d.cost_delta_pct}%` : 'N/A';
+                const latMs = d.e2e_avg_delta_ms !== undefined ? `${d.e2e_avg_delta_ms >= 0 ? '+' : ''}${d.e2e_avg_delta_ms} ms` : 'N/A';
+                document.getElementById('cap-eval-result').innerHTML = `
+                    <div class="delta-grid">
+                        <div class="delta-item"><div class="delta-label">准确率变化 (${esc(id)})</div><div class="delta-val">${accPp}</div></div>
+                        <div class="delta-item"><div class="delta-label">成本变化</div><div class="delta-val">${costPct}</div></div>
+                        <div class="delta-item"><div class="delta-label">延迟变化</div><div class="delta-val">${latMs}</div></div>
+                    </div>
+                    <p style="margin-top:8px;color:var(--muted);font-size:0.85rem;">归因摘要：${esc(res.attribution_summary)}</p>`;
+            } catch (err) {
+                setStatus(`A/B 对比失败：${err.message}`, true);
+            }
+        }
+
+        async function loadTrajectory() {
+            try {
+                const data = await apiJson('/api/trajectory/timeline?limit=50');
+                const items = data.timeline || [];
+                const el = document.getElementById('trajectory-body');
+                if (!items.length) {
+                    el.innerHTML = '<div class="empty-hint">暂无轨迹记录，请先执行一次能力插拔、评测或 A/B 对比。</div>';
+                    return;
+                }
+                el.innerHTML = `
+                    <table class="data-table">
+                        <thead><tr><th>时间</th><th>类型</th><th>套件 / 能力</th><th>变更归因与指标变化</th></tr></thead>
+                        <tbody>
+                            ${items.map((it) => it.kind === 'capability_event' ? `
+                                <tr>
+                                    <td>${esc(it.timestamp)}</td>
+                                    <td>能力变更</td>
+                                    <td><strong>${esc(it.action)}</strong> ${esc(it.capability_id)}@${esc(it.version)}</td>
+                                    <td>${esc(it.reason)}</td>
+                                </tr>
+                            ` : `
+                                <tr>
+                                    <td>${esc(it.timestamp)}</td>
+                                    <td>${esc(it.source)}</td>
+                                    <td>${esc(it.suite_name)}</td>
+                                    <td>${esc(it.summary_text)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>`;
+            } catch (err) {
+                document.getElementById('trajectory-body').innerHTML = `<div class="empty-hint">轨迹加载失败：${esc(err.message)}</div>`;
+            }
+        }
+
+        async function checkpointRuntime() {
+            try {
+                await apiJson('/api/trajectory/runtime-checkpoint', {method: 'POST'});
+                setStatus('已采集当前运行态快照至质量轨迹账本');
+                await loadTrajectory();
+            } catch (err) {
+                setStatus(`快照采集失败：${err.message}`, true);
+            }
+        }
+
+        async function refreshAll() {
+            try {
+                await loadDatasets();
+                await loadRuns();
+                setStatus('已同步最新评测数据');
+            } catch (err) {
+                setStatus(`连接后端失败 (${API_BASE})：${err.message}`, true);
+            }
+        }
+
+        refreshAll();
+    </script>
+</body>
+</html>

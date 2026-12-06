@@ -51,6 +51,58 @@ class TestModelManagerDeepModules:
         key3, _ = factory.resolve_credentials(cfg)
         assert key3 is None
 
+    def test_llm_factory_normalizes_anthropic_base_url(self, monkeypatch):
+        factory = LLMFactory()
+        cfg = ModelConfig(
+            id="ppio-node",
+            provider="anthropic",
+            model_name="zai-org/glm-5.3-flash",
+            family="glm",
+            platform="anthropic",
+            api_key_env="PPIO_LLM_API_KEY",
+            base_url_env="PPIO_LLM_API_URL",
+        )
+
+        # 1. 专属环境变量带 /v1/messages 时应自动剥离
+        monkeypatch.setenv("PPIO_LLM_API_KEY", "sk-ppio-1")
+        monkeypatch.setenv("PPIO_LLM_API_URL", "https://api.ppio.com/anthropic/v1/messages/")
+        key, url = factory.resolve_credentials(cfg)
+        assert key == "sk-ppio-1"
+        assert url == "https://api.ppio.com/anthropic"
+
+        # 2. 缺失专属 URL 时回退到 ANTHROPIC_BASE_URL 并同样归一化
+        monkeypatch.delenv("PPIO_LLM_API_URL")
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.example.com/anthropic/v1/messages")
+        key2, url2 = factory.resolve_credentials(cfg)
+        assert key2 == "sk-ppio-1"
+        assert url2 == "https://proxy.example.com/anthropic"
+
+    def test_llm_factory_passes_thinking_budget_tokens_for_anthropic(self, monkeypatch):
+        factory = LLMFactory()
+        monkeypatch.setenv("PPIO_LLM_API_KEY", "sk-ppio-key")
+        monkeypatch.setenv("PPIO_LLM_API_URL", "https://api.ppio.com/anthropic/v1/messages")
+
+        cfg = EndpointConfig(
+            id="ppio-premium",
+            provider="anthropic",
+            model_name="zai-org/glm-5.3-flash",
+            family="glm",
+            platform="anthropic",
+            api_key_env="PPIO_LLM_API_KEY",
+            base_url_env="PPIO_LLM_API_URL",
+            temperature=0.3,
+            min_max_tokens=4096,
+            thinking_budget_tokens=1024,
+        )
+
+        with patch("app.infra.llm_factory.EnrichedChatAnthropic", return_value=MagicMock()) as mock_cls:
+            factory.create_llm("ppio-premium", cfg)
+            kwargs = mock_cls.call_args.kwargs
+            assert kwargs["thinking"] == {"type": "enabled", "budget_tokens": 1024}
+            assert kwargs["temperature"] == 1.0
+            assert kwargs["max_tokens"] > 1024
+            assert kwargs["min_max_tokens"] >= 4096
+
     def test_llm_factory_create_missing_key_returns_none(self, monkeypatch):
         factory = LLMFactory()
         cfg = ModelConfig(

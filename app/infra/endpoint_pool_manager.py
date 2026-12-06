@@ -99,6 +99,9 @@ class EndpointPoolManager:
         # 1. 筛选可用节点并按家族分组
         family_groups: Dict[str, List[Tuple[EndpointConfig, float]]] = {}
         for ep in pool.endpoints:
+            if getattr(ep, "weight", 1) <= 0 or getattr(ep, "daily_quota", 1) <= 0:
+                continue
+
             state = self.states.get(ep.id)
             if not state or (state.is_cooling and now < state.cooldown_until):
                 continue
@@ -115,9 +118,10 @@ class EndpointPoolManager:
 
             # 计算得分 (权重 * 健康度 * 额度系数)
             state.refresh_stability()
+            effective_stability = max(state.stability, 0.05)
             remaining_ratio = 1.0 - (usage / quota) if quota > 0 else 0
             quota_factor = 0.3 if remaining_ratio < 0.2 else (0.05 if remaining_ratio < 0.05 else 1.0)
-            score = ep.weight * state.stability * quota_factor
+            score = ep.weight * effective_stability * quota_factor
             
             if score > 0:
                 fam = ep.family or "default"
@@ -158,18 +162,30 @@ class EndpointPoolManager:
         return state.config if state else None
 
     def record_failure(self, ep_id: str, reason: str):
-        """[V66.0] 记录故障并进入冷却：支持 2 小时长封禁逻辑"""
+        """[V66.0] 记录故障并进入冷却：区分 429 并发限流短退避与真实额度耗尽长熔断"""
         if ep_id in self.states:
             state = self.states[ep_id]
             state.is_cooling = True
-            
-            # [企业级策略] 针对 429/Quota 类错误执行 2 小时长效熔断
-            is_quota_error = any(sig in reason.lower() for sig in ["429", "quota", "limit", "rate", "流量控制"])
-            cooldown = 7200 if is_quota_error else 60
-            
+
+            reason_lower = (reason or "").lower()
+            is_quota_exhausted = any(sig in reason_lower for sig in ["quota", "exhausted", "balance", "403"])
+            is_rate_limit = any(
+                sig in reason_lower
+                for sig in ["429", "rate", "rpm", "tpm", "too many requests", "concurrency", "并发", "流量控制"]
+            )
+            if is_quota_exhausted:
+                cooldown = 7200
+                mode_label = "长效"
+            elif is_rate_limit:
+                cooldown = 15
+                mode_label = "并发短退避"
+            else:
+                cooldown = 60
+                mode_label = "短效"
+
             state.cooldown_until = time.time() + cooldown
             disp_name = self.get_endpoint_display_name(ep_id)
-            logger.warning(f"⛔ [节点熔断] {disp_name} 进入 {'长效' if cooldown > 60 else '短效'} 观察期 ({cooldown}s): {str(reason)[:100]}...")
+            logger.warning(f"⛔ [节点熔断] {disp_name} 进入 {mode_label} 观察期 ({cooldown}s): {str(reason)[:100]}...")
             usage_tracker.record_failure(ep_id, reason)
 
     def record_success(self, ep_id: str):

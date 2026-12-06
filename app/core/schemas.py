@@ -46,8 +46,11 @@ class ProviderAttributes(BaseModel):
     # 成本计量
     input_cost_1k: float = 0.0
     output_cost_1k: float = 0.0
-    # 采样
+    # 采样与推理预算控制
     temperature: float = 0.3
+    disable_thinking: bool = False
+    min_max_tokens: Optional[int] = None
+    thinking_budget_tokens: Optional[int] = None
 
 
 class ModelConfig(ProviderAttributes):

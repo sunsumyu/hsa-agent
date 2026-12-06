@@ -1,0 +1,33 @@
+# 通用三层意图漏斗能力配置（规则与分类词典外置，修改后自动触发 config_hash 变更与轨迹归因）
+rule_fast_track:
+  version: "1.0.0"
+  priority: 10
+  rules:
+    - intent: SESSION_LIST
+      pattern: "^(查看|列出)?(历史)?会话|session\\s+list"
+    - intent: ENDPOINT_HEALTH
+      pattern: "^(查看|检查)?(算力|模型|端点)(状态|监控)?"
+    - intent: HELP
+      pattern: "^(帮助|help|\\?|使用说明)$"
+    - intent: RESET_CONTEXT
+      pattern: "^(清空|重置)上下文"
+
+small_model_classifier:
+  version: "1.0.0"
+  priority: 20
+  latency_ms: 35.0
+  total_tokens: 120
+  cost_usd: 0.0001
+  intent_keywords:
+    MEMORY_QUERY: ["记忆", "回忆", "上次", "历史结论"]
+    EVAL_RUN: ["评测", "跑分", "benchmark", "回归测试"]
+    PROMPT_MANAGE: ["提示词", "prompt", "回滚"]
+    DATA_ANALYSIS: ["统计", "分析", "趋势", "对比", "汇总"]
+
+llm_fallback:
+  version: "1.0.0"
+  priority: 30
+  latency_ms: 850.0
+  total_tokens: 1800
+  cost_usd: 0.015
+  default_intent: GENERAL_REASONING

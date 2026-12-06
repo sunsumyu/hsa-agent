@@ -61,7 +61,7 @@ class SchemaRegistry:
     """
 
     def __init__(self, config_path: Optional[Path] = None):
-        self._path = config_path or _CONFIG_PATH
+        self._explicit_path = config_path
         self._config: Dict = {}
         self._tables: Dict[str, SchemaRegistryEntry] = {}
         self._schema_hash: Optional[str] = None
@@ -69,17 +69,25 @@ class SchemaRegistry:
         # 保护首次加载与 reload 的互斥; 快路径读取不持锁
         self._lock = threading.Lock()
 
+    def _resolve_path(self) -> Optional[Path]:
+        if self._explicit_path is not None:
+            return self._explicit_path
+        from cores.domains.registry import DomainRegistry
+
+        p = DomainRegistry.collect_config_path("schema_registry_path")
+        return Path(p) if p is not None else None
+
     # ── 公共 API ──────────────────────────────────────────────
 
     def get_main_table(self) -> str:
-        """获取主结算明细表名。"""
+        """获取主表名（未配置域 Schema 时返回空字符串）。"""
         self._ensure_loaded()
-        return self._config.get("main_table", "fqz_gz_jzsj_all_ql")
+        return self._config.get("main_table", "")
 
     def get_valid_prefixes(self) -> List[str]:
         """获取合法表名前缀 (供 SQLGuardian 白名单校验)。"""
         self._ensure_loaded()
-        return self._config.get("valid_table_prefixes", ["fqz_"])
+        return self._config.get("valid_table_prefixes", [])
 
     def get_sensitive_fields(self) -> Set[str]:
         """获取需脱敏的敏感字段集合。"""
@@ -166,6 +174,21 @@ class SchemaRegistry:
         self._ensure_loaded()
         return self._config.get("table_relation_graph", {})
 
+    def get_table_hints(self) -> Dict[str, str]:
+        """获取表级选择指引提示模板字典。"""
+        self._ensure_loaded()
+        return dict(self._config.get("table_hints") or {})
+
+    def get_table_aliases(self) -> Dict[str, str]:
+        """获取逻辑表名/中文表名到物理真实表名的映射字典。"""
+        self._ensure_loaded()
+        return dict(self._config.get("table_aliases") or {})
+
+    def get_column_aliases(self) -> Dict[str, str]:
+        """获取逻辑字段/中文列名到物理真实列名的映射字典。"""
+        self._ensure_loaded()
+        return dict(self._config.get("column_aliases") or {})
+
     def get_table_columns(self, table_name: str) -> List[str]:
         """获取指定表的所有已知物理字段（融合静态注册表与动态缓存，统一对外深接缝）。"""
         self._ensure_loaded()
@@ -173,8 +196,10 @@ class SchemaRegistry:
         if entry := self.get_table(table_name):
             cols.update([c.lower() for c in entry.field_names])
         try:
-            from app.skills.schema.schema_manager import schema_manager
-            if hasattr(schema_manager, "_schema_cache"):
+            from app.core.container import ServiceProvider
+
+            schema_manager = ServiceProvider.try_resolve("schema_manager")
+            if schema_manager is not None and hasattr(schema_manager, "_schema_cache"):
                 for t, dyn_cols in schema_manager._schema_cache.items():
                     if t.lower() == table_name.lower():
                         cols.update([c.lower() for c in dyn_cols])
@@ -212,16 +237,16 @@ class SchemaRegistry:
 
     def _load_locked(self) -> None:
         """实际加载逻辑; 调用方必须持有 self._lock。"""
-        if not self._path.exists():
-            logger.warning(
-                f"[SchemaRegistry] Config not found at {self._path}, using defaults."
-            )
+        resolved_path = self._resolve_path()
+        if resolved_path is None or not resolved_path.exists():
+            if resolved_path is not None:
+                logger.warning(f"[SchemaRegistry] Config not found at {resolved_path}, using defaults.")
             config = self._get_defaults()
         else:
             try:
-                with open(self._path, "r", encoding="utf-8") as f:
+                with open(resolved_path, "r", encoding="utf-8") as f:
                     config = yaml.safe_load(f) or {}
-                logger.info(f"[SchemaRegistry] Loaded config from {self._path}")
+                logger.info(f"[SchemaRegistry] Loaded config from {resolved_path}")
             except Exception as e:
                 logger.error(f"[SchemaRegistry] Failed to load config: {e}")
                 config = self._get_defaults()
@@ -238,20 +263,20 @@ class SchemaRegistry:
 
     @staticmethod
     def _get_defaults() -> Dict:
-        """硬编码兜底 (仅在配置文件缺失时使用)。"""
+        """零域启动时的纯净空默认配置（不含任何特定业务域表名）。"""
         return {
             "db_engine": "clickhouse",
-            "main_table": "fqz_gz_jzsj_all_ql",
-            "valid_table_prefixes": ["fqz_"],
-            "sensitive_fields": ["tel", "phone", "mobile", "certno", "addr", "psn_name"],
-            "forbidden_table_names": [
-                "patient_info", "medical_fees", "users", "orders",
-                "settlements", "disease_policy", "patient_records",
-            ],
-            "default_time_filter": "setl_time >= '2024-01-01'",
+            "main_table": "",
+            "valid_table_prefixes": [],
+            "sensitive_fields": ["tel", "phone", "mobile", "certno", "addr"],
+            "forbidden_table_names": ["users", "orders"],
+            "default_time_filter": "",
             "max_execution_time": 30,
             "max_memory_usage": "2000000000",
             "tables": [],
+            "table_hints": {},
+            "table_aliases": {},
+            "column_aliases": {},
         }
 
 

@@ -7,7 +7,7 @@ Matt Pocock 风格深模块红灯测试：
 """
 
 import pytest
-from app.reporting.visualization_templates import (
+from domains.hsa.reporting.visualization_templates import (
     render_audit_visualization,
     visualization_registry,
     AuditVisualizationRegistry,

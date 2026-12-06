@@ -30,9 +30,9 @@ if sys.platform == "win32":
         sys.stderr.reconfigure(encoding='utf-8')
 
 sys.path.insert(0, os.path.abspath("."))
-from app.infra.db_conn import get_clickhouse_client
-from app.orchestration.agent_graph import workflow
-from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
+from domains.hsa.infra.db_conn import get_clickhouse_client
+from domains.hsa.orchestration.agent_graph import workflow
+from domains.hsa.reporting.audit_metric_evaluator import AuditMetricEvaluator
 
 USER_PERSPECTIVE_CASES_V6 = [
     {
@@ -238,7 +238,7 @@ def _judge_case_passed(case: dict, report_text: str, eval_metrics) -> bool:
 
 async def _run_single_v6_case(app, idx: int, total: int, case: dict) -> dict:
     """Execute and evaluate a single V6 user-perspective benchmark case."""
-    from app.reporting.report_renderer import report_renderer
+    from domains.hsa.reporting.report_renderer import report_renderer
 
     print("\n" + "=" * 80)
     print(f"[{idx}/{total}] 正在执行: {case['id']} - {case['tag']}")

@@ -17,8 +17,43 @@ from typing import Any, List, Optional
 from loguru import logger
 
 
+def _format_trace_suffix(run_id: Optional[str]) -> str:
+    """将 run_id 格式化为前端可展示的短追踪编号后缀。"""
+    if not run_id:
+        return ""
+    short_id = str(run_id).strip()[:8]
+    return f"（追踪编号：`{short_id}`）" if short_id else ""
+
+
 class StreamCircuitBreaker:
     """流式推演算力熔断与自愈协调器"""
+
+    def _handle_quota_or_pool_failure(
+        self,
+        err_msg: str,
+        resolved_id: Optional[str],
+        usage_tracker: Any,
+        model_manager: Any,
+        background_tasks: Any,
+        run_id: Optional[str],
+        is_pool_exhausted: bool,
+        is_quota_or_balance: bool,
+    ) -> None:
+        err_lower = err_msg.lower()
+        if "not_enough_balance" in err_lower or "not enough balance" in err_lower:
+            tag = "BALANCE_EXHAUSTED"
+        elif is_pool_exhausted:
+            tag = "POOL_EXHAUSTED"
+        else:
+            tag = "QUOTA_403"
+
+        logger.error(f"🚨 [算力异常:{tag}] run_id={run_id} | model={resolved_id} | detail={err_msg}")
+        if is_quota_or_balance and resolved_id:
+            is_free_tier = "FreeTierOnly" in err_msg or "free tier" in err_lower
+            reason = "FreeTier Limit (Switch Required)" if is_free_tier else "Provider Quota/Balance Exhausted (403)"
+            usage_tracker.blacklist_model(resolved_id, reason=reason, permanent=True)
+        if background_tasks and hasattr(background_tasks, "add_task"):
+            background_tasks.add_task(model_manager.probe_all_endpoints)
 
     def classify_and_render(
         self,
@@ -27,76 +62,41 @@ class StreamCircuitBreaker:
         usage_tracker: Any,
         model_manager: Any,
         background_tasks: Any,
+        run_id: Optional[str] = None,
     ) -> List[str]:
-        """
-        根据错误类型返回 UI 需要的自愈文案列表，并在需要时触发熔断与后台体检。
-        """
-        out: List[str] = []
+        """根据错误类型记录运维根因日志、触发熔断自愈，并返回脱敏后的前端提示文案列表。"""
+        trace_suffix = _format_trace_suffix(run_id)
+        err_lower = err_msg.lower()
 
-        # 1. Token 耗尽结构化建议原样透传
         if "[[[OUT_OF_TOKEN" in err_msg:
-            out.append(f"\n{err_msg}")
-            return out
+            return [f"\n{err_msg}"]
 
-        # 2. 供应商配额 / 403
-        if any(kw in err_msg for kw in ("403", "Forbidden")) or "exhausted" in err_msg.lower():
-            if resolved_id:
-                consumed = 0
-                if hasattr(usage_tracker, "stats") and hasattr(usage_tracker.stats, "daily_usage"):
-                    consumed = usage_tracker.stats.daily_usage.get(resolved_id, 0)
-
-                is_free_tier = (
-                    "FreeTierOnly" in err_msg or "free tier" in err_msg.lower()
-                )
-                if is_free_tier:
-                    platform = (
-                        "阿里云百炼 (Bailian)"
-                        if any(k in resolved_id for k in ("qwen", "deepseek", "llama"))
-                        else "火山引擎 (Volcengine)"
-                    )
-                    usage_tracker.blacklist_model(
-                        resolved_id,
-                        reason="FreeTier Limit (Switch Required)",
-                        permanent=True,
-                    )
-                    if background_tasks and hasattr(background_tasks, "add_task"):
-                        background_tasks.add_task(model_manager.probe_all_endpoints)
-
-                    out.append(
-                        f"\n\n> [!CAUTION]\n"
-                        f"> **检测到算力配额冲突 (403)**\n> \n"
-                        f"> **平台来源**: {platform}\n"
-                        f"> **架构自愈中**: 您的账号目前开启了\"仅限免费额度\"保护。"
-                        f"系统已封禁该节点，并同步启动后台探测全场可用性。\n> \n"
-                        f"> **📊 资源消耗公开**: 节点 `{resolved_id}` 今日消耗 `{consumed:,}` Tokens。"
-                    )
-                else:
-                    usage_tracker.blacklist_model(
-                        resolved_id,
-                        reason="Provider Quota Exhausted (403)",
-                        permanent=True,
-                    )
-                    if background_tasks and hasattr(background_tasks, "add_task"):
-                        background_tasks.add_task(model_manager.probe_all_endpoints)
-
-                    out.append(
-                        f"\n\n> [!WARNING]\n"
-                        f"> **算力配额熔断 (403)**\n"
-                        f"> 当前模型 `{resolved_id}` 已耗尽。"
-                        f"系统已启动后台自检排查，自动锁定健康的存活模型。"
-                    )
-            return out
-
-        # 3. 模型标识符缺失
-        if "Model not found" in err_msg:
-            out.append(
-                "\n[算力链路异常]: 找不到模型标识符。请检查 llm_providers.json 配置。"
+        is_pool_exhausted = (
+            any(kw in err_msg for kw in ("算力枯竭", "降级链已全部失效"))
+            or "未能成功创建 llm" in err_lower
+        )
+        is_quota_or_balance = any(
+            kw in err_lower
+            for kw in (
+                "403", "forbidden", "not_enough_balance", "not enough balance",
+                "insufficient_quota", "exhausted", "freetieronly", "free tier",
             )
-            return out
+        )
+        if is_pool_exhausted or is_quota_or_balance:
+            self._handle_quota_or_pool_failure(
+                err_msg, resolved_id, usage_tracker, model_manager,
+                background_tasks, run_id, is_pool_exhausted, is_quota_or_balance,
+            )
+            return [f"\n当前智能稽核服务暂时不可用，请稍后重试；如持续异常，请联系系统管理员{trace_suffix}。"]
 
-        # 4. 兜底
-        out.append(f"\n[核心审计异常]: 处理中断。详细信息: {err_msg[:50]}...")
-        return out
+        if "Model not found" in err_msg:
+            logger.error(
+                f"🚨 [算力异常:MODEL_CONFIG_MISSING] run_id={run_id} | model={resolved_id} | 请检查 llm_providers.json 配置: {err_msg}"
+            )
+            return [f"\n当前智能稽核服务配置异常，暂时不可用，请联系系统管理员{trace_suffix}。"]
+
+        logger.error(f"🚨 [核心审计异常] run_id={run_id} | model={resolved_id} | detail={err_msg}")
+        return [f"\n当前智能稽核服务暂时不可用，处理已中断，请稍后重试；如持续异常，请联系系统管理员{trace_suffix}。"]
 
 
 # 全局默认单例

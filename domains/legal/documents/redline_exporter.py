@@ -17,6 +17,8 @@ from xml.sax.saxutils import escape
 from pydantic import BaseModel
 
 from domains.legal.agents.fact_extractor import extract_case_metrics
+from domains.legal.gates.guarantee_evaluator import GuaranteeEvaluator
+from domains.legal.gates.jurisdiction_evaluator import JurisdictionEvaluator
 from domains.legal.gates.usury_evaluator import UsuryEvaluator
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -128,6 +130,48 @@ def analyze_contract_redlines(contract_text: str, *, apply_playbook: bool = True
                 statute_basis="《最高人民法院关于进一步加强民事送达工作的若干意见》",
             )
         )
+
+    # 6. 无效仲裁协议（或裁或诉 / 机构不明）红线
+    if "仲裁" in raw:
+        jur = JurisdictionEvaluator().evaluate(cause_of_action="买卖合同纠纷", clause_text=raw)
+        if any(f in jur.risk_flags for f in ("INVALID_EITHER_ARBITRATION_OR_LITIGATION", "AMBIGUOUS_ARBITRATION_INSTITUTION")):
+            edits.append(
+                RedlineEdit(
+                    clause_ref="争议解决与仲裁效力红线",
+                    risk_level="高危",
+                    original_text=_find_matching_line(raw, ("仲裁", "起诉", "法院")),
+                    suggested_text="因本合同引起的或与本合同有关的任何争议，均提交北京仲裁委员会按其现行有效仲裁规则仲裁解决，仲裁裁决是终局的。",
+                    comment="检出‘或裁或诉’并列约定或仲裁机构名称不明确，依据司法解释该仲裁协议自始无效。",
+                    statute_basis="；".join(jur.statute_basis),
+                )
+            )
+
+    # 7. 保证方式不明、保证期间不明与公司对外担保决议红线
+    if any(kw in raw for kw in ("担保", "保证人", "连带保证", "一般保证", "保证责任")):
+        is_corp = any(k in raw for k in ("公司担保", "公司提供担保", "公司为", "有限公司", "丙公司", "乙公司"))
+        is_rel = any(k in raw for k in ("控股股东", "实际控制人", "关联担保", "为股东"))
+        gua = GuaranteeEvaluator().evaluate(
+            guarantee_clause=raw,
+            is_corporate_guarantor=is_corp,
+            is_related_party_guarantee=is_rel,
+            has_shareholder_resolution=("股东会决议" in raw),
+            has_board_resolution=("董事会决议" in raw),
+        )
+        if (
+            gua.corporate_guarantee_valid is False
+            or "UNCLEAR_GUARANTEE_PERIOD_DEFAULT_6M" in gua.risk_flags
+            or "DEFAULT_GENERAL_GUARANTEE_PRESUMPTION" in gua.risk_flags
+        ):
+            edits.append(
+                RedlineEdit(
+                    clause_ref="担保方式、保证期间与公司决议条款",
+                    risk_level="高危",
+                    original_text=_find_matching_line(raw, ("担保", "保证")),
+                    suggested_text="保证人自愿承担连带责任保证，保证期间为主债务履行期届满之日起二年；保证人为公司的，签约时须同步交付经适格股东会或董事会审议通过的有效担保决议原件。",
+                    comment=gua.summary,
+                    statute_basis="；".join(gua.statute_basis),
+                )
+            )
 
     if apply_playbook:
         from domains.legal.registry.playbook_registry import playbook_registry

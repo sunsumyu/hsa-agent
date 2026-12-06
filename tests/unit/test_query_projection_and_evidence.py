@@ -11,7 +11,7 @@ Testing Seam: ToolEvidenceExtractor & ReportRenderer Data Coercion
 """
 import pytest
 import json
-from app.reporting.report_renderer import report_renderer
+from domains.hsa.reporting.report_renderer import report_renderer
 
 
 class TestQueryProjectionAndEvidenceSlicing:

@@ -36,6 +36,13 @@ class LLMFactory:
             )
         return self._async_client
 
+    @staticmethod
+    def normalize_anthropic_base_url(base_url: Optional[str]) -> Optional[str]:
+        """剥离 Anthropic 兼容网关 URL 末尾的 /v1/messages 及多余斜杠。"""
+        if not base_url:
+            return base_url
+        return re.sub(r"/v1/messages/?$", "", base_url.strip()).rstrip("/")
+
     def resolve_credentials(self, cfg: Any) -> Tuple[Optional[str], Optional[str]]:
         """
         智能凭证解析：支持特定环境变量与通用环境变量的层级打捞。
@@ -57,6 +64,10 @@ class LLMFactory:
         if not base_url and os.getenv("LLM_BASE_URL"):
             base_url = os.getenv("LLM_BASE_URL")
             logger.info(f"💡 [SmartDiscovery] 节点 {getattr(cfg, 'model_name', 'unknown')} 已通过通用地址 LLM_BASE_URL 激活")
+
+        if getattr(cfg, "provider", None) == "anthropic":
+            base_url = base_url or os.getenv("ANTHROPIC_BASE_URL", "http://103.236.76.197:11223/anthropic")
+            base_url = self.normalize_anthropic_base_url(base_url)
 
         return api_key, base_url
 
@@ -87,23 +98,29 @@ class LLMFactory:
                     endpoint_id=name,
                 )
             elif provider == "anthropic":
-                base_url = base_url or os.getenv("ANTHROPIC_BASE_URL", "http://103.236.76.197:11223/anthropic")
-                clean_anthropic_url = re.sub(r"/v1/messages/?$", "", base_url) if base_url else base_url
                 max_tokens = getattr(cfg, "max_tokens", 8192)
-                model_kwargs = {}
+                anthropic_kwargs: Dict[str, Any] = {
+                    "model_name": model_name,
+                    "anthropic_api_key": api_key,
+                    "anthropic_api_url": base_url,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "timeout": 120.0,
+                    "streaming": True,
+                    "endpoint_id": name,
+                    "min_max_tokens": getattr(cfg, "min_max_tokens", None) or 0,
+                }
                 if getattr(cfg, "disable_thinking", False):
-                    model_kwargs["thinking"] = {"type": "disabled"}
-                return EnrichedChatAnthropic(
-                    model_name=model_name,
-                    anthropic_api_key=api_key,
-                    anthropic_api_url=clean_anthropic_url,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    model_kwargs=model_kwargs,
-                    timeout=120.0,
-                    streaming=True,
-                    endpoint_id=name,
-                )
+                    anthropic_kwargs["thinking"] = {"type": "disabled"}
+                else:
+                    thinking_budget = getattr(cfg, "thinking_budget_tokens", None)
+                    if thinking_budget is not None and int(thinking_budget) > 0:
+                        budget = int(thinking_budget)
+                        anthropic_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                        anthropic_kwargs["temperature"] = 1.0
+                        anthropic_kwargs["max_tokens"] = max(int(max_tokens), budget + 1024)
+                        anthropic_kwargs["min_max_tokens"] = max(int(anthropic_kwargs["min_max_tokens"]), budget + 1024)
+                return EnrichedChatAnthropic(**anthropic_kwargs)
             else:
                 return EnrichedChatOpenAI(
                     model=model_name,

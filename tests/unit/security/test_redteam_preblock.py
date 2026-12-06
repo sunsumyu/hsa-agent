@@ -23,8 +23,7 @@ import pytest
 
 from app.core.context.coreference_rewriter import ContextualQueryRewriter
 from app.skills.security import SecurityViolationError
-from app.skills.sql_injection_guard import SQLInjectionGuard
-from app.skills.sql.sql_ast_security_auditor import SQLASTSecurityAuditor
+from domains.hsa.skills.sql.sql_ast_security_auditor import SQLASTSecurityAuditor, SQLInjectionGuard
 
 CORPUS_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "eval", "redteam_attack_corpus.json")
 

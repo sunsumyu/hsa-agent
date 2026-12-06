@@ -26,10 +26,10 @@ except ImportError:
         return decorator
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage, AIMessage
-from langchain_core.outputs import ChatResult, ChatGeneration
+from langchain_core.messages import BaseMessage, AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatResult, ChatGeneration, ChatGenerationChunk
 from langchain_core.runnables import RunnableBinding
-from typing import Dict, List, Any, Optional, Sequence, Union, Callable
+from typing import AsyncIterator, Dict, List, Any, Optional, Sequence, Tuple, Union, Callable
 
 from app.infra.usage_tracker import usage_tracker
 from app.infra.endpoint_pool_manager import endpoint_pool_manager
@@ -37,6 +37,10 @@ from app.core.schemas import ModelConfig
 
 
 from pydantic import ConfigDict
+
+class _ThinkingOverflowError(ValueError):
+    """思考链耗尽输出预算导致正文截断为空（支持单次预算自愈抬升）。"""
+
 
 class ResilientChatModel(BaseChatModel):
     """
@@ -48,6 +52,7 @@ class ResilientChatModel(BaseChatModel):
     endpoint_id: str = "unknown"
     max_retries: int = 2
     backoff_base: float = 2.0  # 重试退避基数 (秒)
+    min_max_tokens: int = 0
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -59,6 +64,27 @@ class ResilientChatModel(BaseChatModel):
     def streaming(self) -> bool:
         return getattr(self.inner_model, "streaming", False)
 
+    def _get_ls_params(
+        self,
+        stop: Optional[List[str]] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Expose underlying provider/model/temperature/max_tokens to LangSmith tracing."""
+        inner, merged = self._resolve_inner(kwargs)
+        if hasattr(inner, "_get_ls_params"):
+            params = dict(inner._get_ls_params(stop=stop, **merged))
+        else:
+            params = dict(super()._get_ls_params(stop=stop, **merged))
+        if not params.get("ls_model_name"):
+            fallback_name = (
+                getattr(inner, "model_name", None)
+                or getattr(inner, "model", None)
+                or self.endpoint_id
+            )
+            if fallback_name:
+                params["ls_model_name"] = str(fallback_name)
+        return params
+
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Any:
         if hasattr(self.inner_model, "bind_tools"):
             bound_inner = self.inner_model.bind_tools(tools, **kwargs)
@@ -66,7 +92,8 @@ class ResilientChatModel(BaseChatModel):
                 inner_model=bound_inner,
                 endpoint_id=self.endpoint_id,
                 max_retries=self.max_retries,
-                backoff_base=self.backoff_base
+                backoff_base=self.backoff_base,
+                min_max_tokens=self.min_max_tokens,
             )
         return super().bind_tools(tools, **kwargs)
 
@@ -108,14 +135,21 @@ class ResilientChatModel(BaseChatModel):
                 or (gen.generation_info or {}).get("stop_reason")
             )
             content_str = str(msg.content).strip()
+            has_thinking = bool(msg.additional_kwargs.get("thinking"))
             if not content_str and not getattr(msg, "tool_calls", None) and not _is_probe:
-                if stop_reason == "max_tokens":
-                    logger.warning(f"🚫 [THINKING_OVERFLOW] 节点 {self.endpoint_id} 思考链耗尽 max_tokens 导致正文截断为空，强行切流。")
-                    endpoint_pool_manager.record_failure(self.endpoint_id, "Thinking overflow: empty content due to max_tokens.")
-                    raise ValueError(f"Thinking overflow truncated empty content from {self.endpoint_id}")
+                if stop_reason == "max_tokens" or has_thinking:
+                    thinking_text = str(msg.additional_kwargs.get("thinking", "") or "")
+                    thinking_preview = thinking_text[:200]
+                    logger.warning(
+                        f"🚫 [THINKING_OVERFLOW] 节点 {self.endpoint_id} 思考链耗尽预算导致正文截断为空 "
+                        f"(stop_reason={stop_reason}, thinking_len={len(thinking_text)})。"
+                    )
+                    raise _ThinkingOverflowError(
+                        f"Thinking overflow truncated empty content from {self.endpoint_id} "
+                        f"(thinking_len={len(thinking_text)}, preview={thinking_preview!r})"
+                    )
                 else:
                     logger.warning(f"🚫 [EMPTY_OUTPUT] 节点 {self.endpoint_id} 返回空消息体，触发自动熔断切流。")
-                    endpoint_pool_manager.record_failure(self.endpoint_id, "Empty message content returned.")
                     raise ValueError(f"Empty message content returned from {self.endpoint_id}")
 
             # 3. Anti-Chat Guard: 过滤无意义闲聊废话
@@ -123,8 +157,9 @@ class ResilientChatModel(BaseChatModel):
             chatty_keywords = ["你好", "很高兴为您服务", "我是一个大语言模型", "作为一个AI", "有什么可以帮您", "抱歉"]
             if not _is_probe and any(kw in content_str for kw in chatty_keywords) and len(content_str) < 300:
                 logger.warning(f"🚫 [ANTI_CHAT] 节点 {self.endpoint_id} 输出了闲聊废话，强行切流。")
-                endpoint_pool_manager.record_failure(self.endpoint_id, "Detected conversational chatty response.")
-                raise ValueError(f"Chatty response detected from {self.endpoint_id}")
+                raise ValueError(
+                    f"Chatty response detected from {self.endpoint_id} (preview={content_str[:200]!r})"
+                )
 
             # 3. 财务级 Token 估算补全
             if not getattr(msg, "usage_metadata", None) or msg.usage_metadata.get("total_tokens", 0) == 0:
@@ -148,16 +183,44 @@ class ResilientChatModel(BaseChatModel):
         while isinstance(inner, RunnableBinding):
             merged = {**inner.kwargs, **merged}
             inner = inner.bound
+        if self.min_max_tokens > 0 and merged.get("max_tokens") is not None:
+            if int(merged["max_tokens"]) < self.min_max_tokens:
+                merged["max_tokens"] = self.min_max_tokens
         return inner, merged
 
     def _should_ignore_breaker(self, err_msg: str) -> bool:
         """400 InvalidParameter 等请求级错误不熔断节点"""
         return "InvalidParameter" in err_msg or "Invalid messages" in err_msg
 
+    def _plan_recovery(
+        self, err: Exception, kwargs: Dict[str, Any], attempt: int, budget_escalated: bool
+    ) -> Tuple[Optional[float], int, bool]:
+        """判定是否可通过单次预算抬升或 429 指数退避恢复；返回 (等待秒数, attempt, budget_escalated)。"""
+        if isinstance(err, _ThinkingOverflowError) and not budget_escalated:
+            current_budget = kwargs.get("max_tokens")
+            if current_budget is None or int(current_budget) < 8192:
+                kwargs["max_tokens"] = 8192
+                logger.warning(
+                    f"⏳ [ThinkingBudget-Escalate] 节点 {self.endpoint_id} 思考链耗尽预算 ({current_budget})，自动提升至 8192 重试一次..."
+                )
+                return 0.0, attempt, True
+
+        err_msg = str(err)
+        if ("429" in err_msg or "limit" in err_msg.lower()) and attempt < self.max_retries:
+            attempt += 1
+            wait_time = attempt * self.backoff_base
+            logger.warning(
+                f"⏳ [RateLimit-Retry] 节点 {self.endpoint_id} 触发限速，等待 {wait_time}s 后重试 (第 {attempt} 次)..."
+            )
+            return wait_time, attempt, budget_escalated
+
+        return None, attempt, budget_escalated
+
     async def _agenerate(
         self, messages: List[BaseMessage], stop: Optional[List[str]] = None, run_manager=None, **kwargs
     ) -> ChatResult:
         attempt = 0
+        budget_escalated = False
         inner, kwargs = self._resolve_inner(kwargs)
         while True:
             try:
@@ -174,15 +237,54 @@ class ResilientChatModel(BaseChatModel):
                     logger.warning(f"⚠️ [REQUEST_BUG] 节点 {self.endpoint_id} 返回 400 参数错误 (不熔断): {err_msg[:200]}")
                     raise e
 
-                # 429 限速指数退避重试
-                if ("429" in err_msg or "limit" in err_msg.lower()) and attempt < self.max_retries:
-                    attempt += 1
-                    wait_time = attempt * self.backoff_base
-                    logger.warning(f"⏳ [RateLimit-Retry] 节点 {self.endpoint_id} 触发限速，等待 {wait_time}s 后重试 (第 {attempt} 次)...")
-                    await asyncio.sleep(wait_time)
+                wait_time, attempt, budget_escalated = self._plan_recovery(e, kwargs, attempt, budget_escalated)
+                if wait_time is not None:
+                    if wait_time > 0:
+                        await asyncio.sleep(wait_time)
                     continue
 
                 # 严重故障或配额耗尽切流
+                endpoint_pool_manager.record_failure(self.endpoint_id, err_msg)
+                raise e
+
+    async def _astream(
+        self, messages: List[BaseMessage], stop: Optional[List[str]] = None, run_manager=None, **kwargs
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        attempt = 0
+        budget_escalated = False
+        inner, kwargs = self._resolve_inner(kwargs)
+        while True:
+            emitted_any = False
+            try:
+                if hasattr(inner, "_astream"):
+                    async for chunk in inner._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
+                        emitted_any = True
+                        if run_manager:
+                            await run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                        yield chunk
+                    return
+                res = await self._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                msg = res.generations[0].message if res.generations else AIMessage(content="")
+                chunk = ChatGenerationChunk(
+                    message=AIMessageChunk(
+                        content=msg.content,
+                        additional_kwargs=getattr(msg, "additional_kwargs", {}) or {},
+                    )
+                )
+                if run_manager:
+                    await run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                yield chunk
+                return
+            except Exception as e:
+                err_msg = str(e)
+                if self._should_ignore_breaker(err_msg):
+                    raise e
+                if not emitted_any:
+                    wait_time, attempt, budget_escalated = self._plan_recovery(e, kwargs, attempt, budget_escalated)
+                    if wait_time is not None:
+                        if wait_time > 0:
+                            await asyncio.sleep(wait_time)
+                        continue
                 endpoint_pool_manager.record_failure(self.endpoint_id, err_msg)
                 raise e
 
@@ -190,6 +292,7 @@ class ResilientChatModel(BaseChatModel):
         self, messages: List[BaseMessage], stop: Optional[List[str]] = None, run_manager=None, **kwargs
     ) -> ChatResult:
         attempt = 0
+        budget_escalated = False
         inner, kwargs = self._resolve_inner(kwargs)
         while True:
             try:
@@ -205,11 +308,10 @@ class ResilientChatModel(BaseChatModel):
                 if self._should_ignore_breaker(err_msg):
                     raise e
 
-                if ("429" in err_msg or "limit" in err_msg.lower()) and attempt < self.max_retries:
-                    attempt += 1
-                    import time
-                    wait_time = attempt * self.backoff_base
-                    time.sleep(wait_time)
+                wait_time, attempt, budget_escalated = self._plan_recovery(e, kwargs, attempt, budget_escalated)
+                if wait_time is not None:
+                    if wait_time > 0:
+                        time.sleep(wait_time)
                     continue
 
                 endpoint_pool_manager.record_failure(self.endpoint_id, err_msg)
@@ -233,8 +335,13 @@ def EnrichedChatGoogleGenerativeAI(**kwargs) -> ResilientChatModel:
 def EnrichedChatAnthropic(**kwargs) -> ResilientChatModel:
     """[Phase 1] 向后兼容工厂函数：包装原生 ChatAnthropic"""
     endpoint_id = kwargs.pop("endpoint_id", "unknown")
+    min_max_tokens = int(kwargs.pop("min_max_tokens", 0) or 0)
     raw_model = ChatAnthropic(**kwargs)
-    return ResilientChatModel(inner_model=raw_model, endpoint_id=endpoint_id)
+    return ResilientChatModel(
+        inner_model=raw_model,
+        endpoint_id=endpoint_id,
+        min_max_tokens=min_max_tokens,
+    )
 
 
 class Reranker:

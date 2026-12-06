@@ -10,7 +10,6 @@ from loguru import logger
 __all__ = [
     "WorkflowState",
     "TaskArtifacts",
-    "AuditDomainContext",
     "prompt_registry",
     "schema_registry",
     "rule_registry",
@@ -23,9 +22,6 @@ def __getattr__(name):
     if name == "TaskArtifacts":
         from app.core.state import TaskArtifacts
         return TaskArtifacts
-    if name == "AuditDomainContext":
-        from app.core.state import AuditDomainContext
-        return AuditDomainContext
     if name == "prompt_registry":
         from app.core.registry.prompt_registry import prompt_registry
         return prompt_registry

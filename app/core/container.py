@@ -121,9 +121,10 @@ class ServiceProvider:
                         if inspect.iscoroutine(res):
                             import asyncio
                             try:
-                                loop = asyncio.get_event_loop()
-                                if loop.is_running():
-                                    asyncio.create_task(res)
+                                asyncio.get_running_loop()
+                                asyncio.create_task(res)
+                            except RuntimeError as exc:
+                                logger.debug(f"[DI] no running event loop for async disposal: {exc}")
                             except Exception as exc:
                                 logger.debug(f"[DI] async disposal schedule skipped: {exc}")
                     except Exception as e:
@@ -191,12 +192,9 @@ class LazyProxy:
         except KeyError:
             if self._fallback_factory is not None:
                 return self._fallback_factory()
-            try:
-                from app.core.bootstrap import register_services
-                register_services()
-                return ServiceProvider.resolve(self._name)
-            except Exception:
-                raise
+            from app.core.bootstrap import register_services
+            register_services()
+            return ServiceProvider.resolve(self._name)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._get_instance(), name)

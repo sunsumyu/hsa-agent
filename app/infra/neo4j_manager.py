@@ -17,15 +17,7 @@ from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 from loguru import logger
 
-# ── 向后兼容重导出字段知识图谱深模块 ──────────────────────────────
-from app.infra.field_knowledge_graph import (
-    FieldKnowledgeGraph,
-    expand_medical_intent,
-    MEDICAL_KNOWLEDGE_MAP,
-    FIELD_ALIAS_REGISTRY,
-)
 from app.infra.neo4j_protocol_healer import neo4j_protocol_healer, Neo4jProtocolHealer
-from app.infra.neo4j_ontology_provider import neo4j_ontology_provider, Neo4jOntologyProvider
 
 load_dotenv()
 
@@ -39,7 +31,7 @@ class Neo4jManager:
     def __init__(
         self,
         protocol_healer: Optional[Neo4jProtocolHealer] = None,
-        ontology_provider: Optional[Neo4jOntologyProvider] = None,
+        ontology_provider: Optional[Any] = None,
     ):
         self.uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
         self.user = os.getenv("NEO4J_USER", "neo4j")
@@ -51,7 +43,14 @@ class Neo4jManager:
         # [V131.0] 防重试标志：连接失败后不再重复尝试和打印日志
         self._connection_attempted = False
         self._protocol_healer = protocol_healer or neo4j_protocol_healer
-        self._ontology_provider = ontology_provider or neo4j_ontology_provider
+        self._ontology_provider = ontology_provider
+
+    def _resolve_ontology_provider(self) -> Optional[Any]:
+        if self._ontology_provider is not None:
+            return self._ontology_provider
+        from app.core.container import ServiceProvider
+
+        return ServiceProvider.try_resolve("neo4j_ontology_provider")
 
     def _init_connection(self):
         """初始化物理图数据库连接，执行前置探活与协议自愈"""
@@ -122,14 +121,18 @@ class Neo4jManager:
                 rel_types_res = session.run("CALL db.relationshipTypes()")
                 rel_types = [record["relationshipType"] for record in rel_types_res]
 
-                return self._ontology_provider.format_ontology(labels, rel_types)
+                provider = self._resolve_ontology_provider()
+                if provider is not None:
+                    return provider.format_ontology(labels, rel_types)
+                return f"Labels: {labels}, Relationships: {rel_types}"
         except Exception as e:
             logger.error(f"获取 Neo4j 本体失败: {e}")
             return self.get_audit_graph_hints()
 
     def get_audit_graph_hints(self) -> str:
-        """[企业级] 返回图谱业务模式提示（委托至 Neo4jOntologyProvider）"""
-        return self._ontology_provider.get_audit_graph_hints()
+        """[企业级] 返回已注册域的图谱业务模式提示"""
+        provider = self._resolve_ontology_provider()
+        return provider.get_audit_graph_hints() if provider is not None else ""
 
 
 # ── 模块级代理与单例 ───────────────────────────────────────────

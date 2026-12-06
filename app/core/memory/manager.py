@@ -31,6 +31,8 @@ from app.core.memory.health_inspector import health_inspector, MemoryHealthInspe
 from app.core.memory.pii_scrubber import pii_scrubber, PIIScrubber
 from app.core.memory.hybrid_reranker import hybrid_reranker, HybridReranker
 from app.core.memory.conflict_arbiter import memory_conflict_arbiter
+from app.core.memory.admission_guard import validate_memory_admission
+from app.core.memory.date_normalizer import normalize_relative_dates
 
 class MemoryHub:
     """
@@ -52,7 +54,7 @@ class MemoryHub:
         if mode == "ENTERPRISE":
             logger.warning("🚀 [MemoryHub] 检测到企业模式：正在建立分布式集群连接池...")
             milvus_uri = getattr(settings, "milvus_uri", getattr(settings, "MILVUS_URI", "milvus://localhost:19530"))
-            postgres_uri = getattr(settings, "postgres_uri", getattr(settings, "POSTGRES_URI", "postgresql://user@localhost/hsa"))
+            postgres_uri = getattr(settings, "postgres_uri", getattr(settings, "POSTGRES_URI", "postgresql://user@localhost/argus"))
             self.vector_storage = DistributedVectorStorage(cluster_uri=milvus_uri)
             self.relational_storage = DistributedRelationalStorage(pool_uri=postgres_uri)
         else:
@@ -85,7 +87,21 @@ class MemoryHub:
         logger.debug(f"🔗 [MemoryHub] 接收到旧版组件挂载请求 ({name})，已自动忽略。")
         pass
 
-    async def query(self, text: str, limit: int = 12) -> List[MemoryItem]:
+    @staticmethod
+    def _filter_by_scope(items: List[MemoryItem], user_id: Optional[str] = None) -> List[MemoryItem]:
+        """Filter out user-scoped memories belonging to other users."""
+        filtered: List[MemoryItem] = []
+        for item in items:
+            meta = item.metadata or {}
+            scope = str(meta.get("scope") or "").strip().lower()
+            if scope == "user":
+                owner = meta.get("user_id")
+                if not user_id or owner != user_id:
+                    continue
+            filtered.append(item)
+        return filtered
+
+    async def query(self, text: str, limit: int = 12, user_id: Optional[str] = None) -> List[MemoryItem]:
         """
         [V4.6] 全域混合检索 (Industrial Rank Fusion)
         集成语义、情景、感知及工作记忆，并执行二阶段物理重排。
@@ -94,19 +110,28 @@ class MemoryHub:
         logger.debug(f"🔍 [MemoryHub] 收到全局检索请求 | Tenant: {t_id} | Query: {text[:30]}")
         
         # 1. 执行全量召回
-        results = await self.recall(text, limit=limit, tenant_id=t_id)
+        results = await self.recall(text, limit=limit, tenant_id=t_id, user_id=user_id)
         
         # 2. 补全工作记忆 (L0)
-        working_hits = self.search_working(text, limit=3, tenant_id=t_id)
+        working_hits = self._filter_by_scope(
+            self.search_working(text, limit=3, tenant_id=t_id),
+            user_id=user_id,
+        )
         
         # 3. 最终融合与去重
         final_list = self._rerank_results(text, results + working_hits, limit)
         return final_list
 
-    async def recall(self, query: str, limit: int = 5, tenant_id: str = "default") -> List[MemoryItem]:
+    async def recall(
+        self,
+        query: str,
+        limit: int = 5,
+        tenant_id: str = "default",
+        user_id: Optional[str] = None,
+    ) -> List[MemoryItem]:
         """
         [V4.6] 企业级两阶段召回 (Two-Stage Retrieval)
-        并发检索语义、感知与情景记忆，并按租户物理分片路由。
+        并发检索语义、感知与情景记忆，并按租户物理分片路由与 Scope 隔离过滤。
         """
         # 1. 物理初筛 (3倍超量召回)
         top_k = limit * 3
@@ -123,7 +148,10 @@ class MemoryHub:
         
         import asyncio
         results = await asyncio.gather(*recall_tasks)
-        all_candidates = [item for sublist in results for item in sublist]
+        all_candidates = self._filter_by_scope(
+            [item for sublist in results for item in sublist],
+            user_id=user_id,
+        )
         
         # 2. 物理精排
         return self._rerank_results(query, all_candidates, limit)
@@ -165,9 +193,15 @@ class MemoryHub:
             if "SQL" in str(val): importance += 0.2
 
         if importance >= importance_threshold:
+            target_type = "episodic" if "question" in str(val) else "semantic"
+            meta = val if isinstance(val, dict) else None
+            allowed, reason = validate_memory_admission(val, target_type, meta)
+            if not allowed:
+                logger.warning(f"🚫 [MemoryHub] 记忆巩固被准入门禁拦截 ({key}): {reason}")
+                return
             logger.info(f"✨ [MemoryHub] 发现高价值信息 ({key})，正在进行记忆巩固...")
             # 根据内容决定存入情景还是语义
-            if "question" in str(val):
+            if target_type == "episodic":
                 await self.episodic.record_episode(str(key), val, importance)
             else:
                 await self.semantic.learn(str(val), topic="consolidated", importance=importance)
@@ -215,14 +249,25 @@ class MemoryHub:
         t_id = tenant_context.get() or metadata.get("tenant_id", "default")
         metadata["tenant_id"] = t_id
         
-        # 1. 物理脱敏 (PII Scrubbing)
-        safe_content = self._mask_sensitive_data(str(content))
+        # 1. 物理脱敏 (PII Scrubbing) 与相对日期绝对化
+        safe_content = normalize_relative_dates(self._mask_sensitive_data(str(content)))
+
+        # 1.5 Scope 隔离（user 个人偏好 vs tenant/global 审计规范）
+        if "scope" not in metadata:
+            is_user_feedback = str(metadata.get("category") or "").lower() == "feedback_rule" and bool(metadata.get("user_id"))
+            metadata["scope"] = "user" if is_user_feedback else "tenant"
         
         # 2. 工作记忆同步处理
         if memory_type == "working":
             key = metadata.get("key", f"msg_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
             self.store_working(key, safe_content, tenant_id=t_id)
             return f"✅ [Working] 已存入 L0 缓存 (Key: {key})"
+
+        # 2.5 长期记忆准入门禁（拦截临时任务状态、代码路径、配置、Git/调试噪声）
+        allowed, reason = validate_memory_admission(safe_content, memory_type, metadata)
+        if not allowed:
+            logger.warning(f"🚫 [AdmissionGuard] 拒绝写入长期记忆 ({memory_type}): {reason}")
+            return f"🚫 [AdmissionGuard] 拒绝写入长期记忆 ({memory_type}): {reason}"
             
         # 3. 长期记忆异步处理 (非阻塞主审计流程)
         bg_worker.submit(

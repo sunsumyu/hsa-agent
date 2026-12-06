@@ -17,41 +17,41 @@ class QualityGate:
     
     @staticmethod
     def evaluate_response(message: BaseMessage) -> float:
-        """评估响应质量 (0.0 ~ 1.0)"""
+        """评估响应质量置信度 (0.0 ~ 1.0)，委托 `risk_confidence_evaluator` 综合错误标记与内容完整性打分。"""
         from app.core.guardrails.risk_confidence_evaluator import evaluate_response_confidence
         return evaluate_response_confidence(message)
 
     @staticmethod
     def evaluate_risk(state: Dict[str, Any]) -> float:
-        """评估操作风险 (0.0 ~ 1.0)"""
+        """评估当前审计状态的操作风险评分 (0.0 ~ 1.0)，用于判断是否触发人工介入审批。"""
         from app.core.guardrails.risk_confidence_evaluator import evaluate_execution_risk
         return evaluate_execution_risk(state)
 
     @staticmethod
     def should_trigger_human_approval(state: Dict[str, Any]) -> bool:
-        """判断是否需要人工介入 (HITL)"""
+        """在 SQLEXEC 路由阶段判断是否因高风险操作需挂起进入 HUMAN_APPROVAL (HITL)。"""
         from app.core.guardrails.risk_confidence_evaluator import should_trigger_human_approval
         return should_trigger_human_approval(state)
 
     @staticmethod
     def should_trigger_critic(state: Dict[str, Any]) -> bool:
-        """判断是否需要触发 CRITIC 自愈节点"""
+        """在 SQLEXEC 路由阶段判断是否需跳转 CRITIC 节点触发自愈诊断。"""
         from app.core.guardrails.risk_confidence_evaluator import should_trigger_critic
         return should_trigger_critic(state)
 
     @staticmethod
     def validate_intent(state: Dict[str, Any]) -> Dict[str, Any]:
+        """[Gate 1] 在 PLANNER 节点后调用：校验拆解任务与方法论是否偏离用户原始提问意图。
+
+        Returns:
+            `{"passed": bool, "error": Optional[str], ...}`
         """
-        [V178.10 / Matt Pocock Deep Module] Gate 1: 校验意图与方法论的一致性。
-        委托至 intent_alignment_guard 深模块。
-        """
-        from app.core.guardrails.intent_alignment_guard import guard_intent_alignment
+        from app.core.guardrails.pipeline_gates import guard_intent_alignment
         return guard_intent_alignment(state)
 
     @staticmethod
     def validate_sql_semantics(state, sql: str) -> Dict[str, Any]:
-        """
-        [V178.10 / Matt Pocock Deep Module] Gate 2: SQL 语义与原型校验 — 委托至 sql_semantic_guard 深模块。
+        """[Gate 2] 在 Coder 生成 SQL 后、物理执行前调用：校验 SQL 语义与审计原型规则（GROUP BY/LIMIT 等）一致性。
 
         Args:
             state: 审计状态字典
@@ -60,14 +60,11 @@ class QualityGate:
         Returns:
             {"passed": bool, "error": str or None, "warnings": List[str]}
         """
-        from app.core.guardrails.sql_semantic_guard import guard_sql_semantics
+        from app.core.guardrails.pipeline_gates import guard_sql_semantics
         return guard_sql_semantics(state, sql)
 
     @staticmethod
     def validate_result_matching(state) -> Dict[str, Any]:
-        """
-        [V178.10 / Matt Pocock Deep Module] Gate 3: 结果匹配校验 — 检查查询结果是否与审计目标匹配。
-        委托至 result_matching_guard 深模块。
-        """
-        from app.core.guardrails.result_matching_guard import guard_result_matching
+        """[Gate 3] 在 SQLEXEC 执行完成后调用：校验返回的 `raw_data` 列结构与粒度是否匹配原始审计目标。"""
+        from app.core.guardrails.pipeline_gates import guard_result_matching
         return guard_result_matching(state)

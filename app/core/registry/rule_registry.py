@@ -72,10 +72,18 @@ class SQLTemplateRegistry:
     """
 
     def __init__(self, rules_dir: Optional[Path] = None):
-        self._dir = rules_dir or _RULES_DIR
+        self._explicit_dir = rules_dir
         self._cache: Dict[str, SQLTemplateEntry] = {}
         self._loaded = False
         self._lock = threading.Lock()
+
+    def _resolve_dir(self) -> Optional[Path]:
+        if self._explicit_dir is not None:
+            return self._explicit_dir
+        from cores.domains.registry import DomainRegistry
+
+        p = DomainRegistry.collect_config_path("rules_dir")
+        return Path(p) if p is not None else None
 
     def get(self, rule_id: str) -> Optional[SQLTemplateEntry]:
         self._ensure_loaded()
@@ -132,7 +140,10 @@ class SQLTemplateRegistry:
         """实际加载逻辑; 调用方必须持有 self._lock。构建局部缓存并整体返回。"""
         cache: Dict[str, SQLTemplateEntry] = {}
 
-        yaml_path = self._dir / "sql_templates.yaml"
+        resolved_dir = self._resolve_dir()
+        if resolved_dir is None:
+            return cache
+        yaml_path = resolved_dir / "sql_templates.yaml"
         if not yaml_path.exists():
             logger.warning(f"[RuleRegistry] SQL templates not found: {yaml_path}")
             return cache
@@ -175,10 +186,18 @@ class RoutingRuleRegistry:
     """
 
     def __init__(self, config_path: Optional[Path] = None):
-        self._path = config_path or (_CONFIGS_DIR / "routing_rules.yaml")
+        self._explicit_path = config_path
         self._rules: List[RoutingRuleEntry] = []
         self._loaded = False
         self._lock = threading.Lock()
+
+    def _resolve_path(self) -> Optional[Path]:
+        if self._explicit_path is not None:
+            return self._explicit_path
+        from cores.domains.registry import DomainRegistry
+
+        p = DomainRegistry.collect_config_path("routing_rules_path")
+        return Path(p) if p is not None else None
 
     def get_rules(self) -> List[RoutingRuleEntry]:
         """返回规则快照 (浅拷贝): 调用方遍历时并发 reload 不受影响, 也无法误改注册表。"""
@@ -221,12 +240,14 @@ class RoutingRuleRegistry:
         """实际加载逻辑; 调用方必须持有 self._lock。构建局部列表并整体返回。"""
         rules: List[RoutingRuleEntry] = []
 
-        if not self._path.exists():
-            logger.warning(f"[RoutingRules] Config not found: {self._path}")
+        resolved_path = self._resolve_path()
+        if resolved_path is None or not resolved_path.exists():
+            if resolved_path is not None:
+                logger.warning(f"[RoutingRules] Config not found: {resolved_path}")
             return rules
 
         try:
-            with open(self._path, "r", encoding="utf-8") as f:
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 data = yaml.safe_load(f) or {}
 
             for rule_data in data.get("rules", []):

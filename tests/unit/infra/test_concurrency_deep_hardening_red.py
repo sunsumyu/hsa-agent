@@ -6,7 +6,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch, MagicMock
 
-from app.infra.db_conn import CharsetProxy
+from domains.hsa.infra.db_conn import CharsetProxy
 from app.infra.usage_tracker import UsageTracker
 
 def test_native_driver_client_still_serializes_concurrent_access():

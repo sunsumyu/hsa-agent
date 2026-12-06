@@ -16,8 +16,8 @@ import subprocess
 
 import pytest
 
-from app.infra import db_conn
-from app.infra.db_conn import CharsetProxy, SqlExecError
+from domains.hsa.infra import db_conn
+from domains.hsa.infra.db_conn import CharsetProxy, SqlExecError
 
 
 @pytest.fixture

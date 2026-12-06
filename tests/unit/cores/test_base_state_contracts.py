@@ -1,6 +1,5 @@
 import pytest
-from cores.state.base import BaseCognitiveState
-from cores.gates.base_gate import BaseSymbolicGate, GateResult
+from cores.base import BaseCognitiveState, BaseSymbolicGate, GateResult
 
 def test_base_cognitive_state_structure():
     state: BaseCognitiveState = {

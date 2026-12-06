@@ -26,12 +26,8 @@ from app.core.memory.vector_adapter_factory import get_vector_adapter
 
 def get_embeddings():
     """按需延迟获取向量模型实例，避免循环依赖"""
-    try:
-        from app.core.memory.embedding import embedding_engine
-        return embedding_engine
-    except Exception:
-        from app.skills.federated.tools import get_embeddings as _get_embeddings
-        return _get_embeddings()
+    from app.core.memory.embedding import embedding_engine
+    return embedding_engine
 
 
 INDEX_PATH = "data/experience/faiss_index"

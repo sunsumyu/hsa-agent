@@ -1,9 +1,11 @@
 import pytest
-from app.core.guardrails.guardrail_result import GuardrailResult
-from app.core.guardrails.diagnostic_interpreter import DiagnosticInterpreter
-from app.core.guardrails.intent_alignment_guard import guard_intent_alignment
-from app.core.guardrails.sql_semantic_guard import guard_sql_semantics
-from app.core.guardrails.result_matching_guard import guard_result_matching
+from app.core.guardrails.pipeline_gates import (
+    DiagnosticInterpreter,
+    GuardrailResult,
+    guard_intent_alignment,
+    guard_result_matching,
+    guard_sql_semantics,
+)
 
 
 def test_guardrail_result_dict_contract():

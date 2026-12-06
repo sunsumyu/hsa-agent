@@ -153,4 +153,21 @@ SELECT '999999999999' AS psn_no, count(*) AS fee_record_count, sum(det_item_fee_
     assert result.is_synthesized is True
 
 
+def test_normalizer_drops_truncated_raw_arguments_tool_call():
+    """当输出截断产生含 raw_arguments 且缺少 sql 的残缺工具调用时，在网关层丢弃而不透传给 Pydantic。"""
+    existing = [
+        {"name": "execute_audit_sql", "args": {"sql": "SELECT count() FROM fqz_fymx_test"}, "id": "tc-ok"},
+        {"name": "execute_audit_sql", "args": {"raw_arguments": '{"sql": "WITH base AS (SELECT psn_no'}, "id": "tc-trunc"},
+    ]
+    result = ToolResponseNormalizer.normalize(raw_content="", existing_tool_calls=existing)
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0]["id"] == "tc-ok"
+
+    only_truncated = [
+        {"name": "execute_audit_sql", "args": {"raw_arguments": '{"sql": "SELECT 1'}, "id": "tc-trunc-only"},
+    ]
+    empty_res = ToolResponseNormalizer.normalize(raw_content="", existing_tool_calls=only_truncated)
+    assert empty_res.tool_calls == []
+
+
 

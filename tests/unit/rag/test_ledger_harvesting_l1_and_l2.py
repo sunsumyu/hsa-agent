@@ -5,19 +5,19 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.agents.coder_agent import AuditCoderAgent
+from domains.hsa.agents.coder_agent import AuditCoderAgent
 from app.core.rag.citation_ledger import CitationRecord
 from app.core.tool_engine.tool_evidence_extractor import ToolEvidenceExtractor
-from app.multi_agent.contracts import (
+from domains.hsa.multi_agent.contracts import (
     ExecutionTier,
     OrchestrationPlan,
     ReviewVerdictArtifact,
     SQLAuditArtifact,
     SubTaskSpec,
 )
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
-from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
-from app.multi_agent.sql_auditor_agent import SQLAuditorSubagent
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
+from domains.hsa.multi_agent.sql_auditor_agent import SQLAuditorSubagent
 
 
 def test_tool_evidence_extractor_harvests_law_rag_citations():
@@ -70,7 +70,7 @@ async def test_policy_reviewer_populates_citations_ledger_from_tools(monkeypatch
                 "   条文: 第十五条 严禁重复收费。\n"
             )
 
-    monkeypatch.setattr("app.multi_agent.policy_reviewer_agent._REVIEW_TOOLS", [FakeLawTool()])
+    monkeypatch.setattr("domains.hsa.multi_agent.policy_reviewer_agent._REVIEW_TOOLS", [FakeLawTool()])
     calls = 0
 
     async def fake_llm(role, messages, tools=None, **kwargs):
@@ -174,26 +174,26 @@ async def test_coder_agent_omits_retrieved_citations_when_empty_and_forwards_whe
     }
 
     with (
-        patch("app.agents.coder_agent.skill_registry.get_all_skills", return_value=[fake_tool]),
-        patch("app.agents.coder_agent.permission_manager.filter_skills", return_value=[fake_tool]),
+        patch("domains.hsa.agents.coder_agent.skill_registry.get_all_skills", return_value=[fake_tool]),
+        patch("domains.hsa.agents.coder_agent.permission_manager.filter_skills", return_value=[fake_tool]),
         patch(
-            "app.agents.coder_agent.execute_fast_route_bypass",
+            "domains.hsa.agents.coder_agent.execute_fast_route_bypass",
             new=AsyncMock(return_value=SimpleNamespace(handled=False, fallback_to_llm=False)),
         ),
         patch(
-            "app.agents.coder_agent.assemble_coder_prompt",
+            "domains.hsa.agents.coder_agent.assemble_coder_prompt",
             return_value=SimpleNamespace(prompt_messages=[HumanMessage(content="p")], audit_intent="repeat"),
         ),
         patch(
-            "app.agents.coder_agent.coordinate_coder_inference",
+            "domains.hsa.agents.coder_agent.coordinate_coder_inference",
             new=AsyncMock(return_value=SimpleNamespace(has_tool_calls=True, response=ai_msg)),
         ),
         patch(
-            "app.agents.coder_agent.check_pre_execution_gate",
+            "domains.hsa.agents.coder_agent.check_pre_execution_gate",
             return_value=SimpleNamespace(passed=True),
         ),
         patch(
-            "app.agents.coder_agent.check_post_execution_gate",
+            "domains.hsa.agents.coder_agent.check_post_execution_gate",
             return_value=SimpleNamespace(passed=True),
         ),
     ):

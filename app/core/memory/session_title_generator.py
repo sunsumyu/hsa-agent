@@ -135,8 +135,16 @@ class SessionTitleGenerator:
         prompt = f"业务领域: {domain_label}\n用户提问: {safe_user}\n助手首轮答复摘要: {safe_ai or '无'}"
         messages = [SystemMessage(content=_TITLE_SYSTEM_PROMPT), HumanMessage(content=prompt)]
         try:
+            from langchain_core.runnables import Runnable
+            from app.core.observability import build_obs_config
+
             llm = self._resolve_llm()
-            response = await asyncio.wait_for(llm.ainvoke(messages), timeout=timeout_seconds)
+            if isinstance(llm, Runnable):
+                obs_config = build_obs_config(None, "session_title_generator", {"session_id": domain})
+                coro = llm.ainvoke(messages, config=obs_config)
+            else:
+                coro = llm.ainvoke(messages)
+            response = await asyncio.wait_for(coro, timeout=timeout_seconds)
             raw_content = getattr(response, "content", response)
             cleaned = sanitize_title(str(raw_content), max_len=20)
             return cleaned if len(cleaned) >= 2 else None

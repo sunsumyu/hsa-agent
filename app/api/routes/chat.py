@@ -2,7 +2,7 @@
 app/routes/chat.py
 ==================
 核心流式对话与反馈路由，薄控制器 (Thin Controller) 设计。
-保持 API 路径不变: /agent/chat, /ins-fqz/agent/chat, /agent/feedback, /ins-fqz/agent/feedback
+保持 API 路径不变: /agent/chat, /agent/feedback
 遵循 Matt Pocock 设计哲学：
 - 控制器极薄 (Thin Controller)：无复杂业务逻辑，纯做 DTO 校验与分发
 - 核心流式循环委托至 ChatStreamCoordinator 深模块
@@ -35,6 +35,7 @@ def _attach_sse_replay(
     stream_gen: Any,
     session_id: str,
     resp_headers: Dict[str, str],
+    domain: str = "generic",
 ) -> Any:
     from app.api.stream_replay_buffer import stream_replay_buffer
 
@@ -45,7 +46,7 @@ def _attach_sse_replay(
         session_id=session_id,
         tenant_id=req_tenant_id,
         user_id=req_user_id,
-        domain="audit",
+        domain=domain,
     )
     resp_headers["X-Stream-Id"] = handle.stream_id
     return stream_replay_buffer.subscribe(
@@ -56,7 +57,6 @@ def _attach_sse_replay(
 
 
 @router.post("/agent/chat")
-@router.post("/ins-fqz/agent/chat")
 async def chat(request: Request, background_tasks: BackgroundTasks):
     """
     流式对话接口。强化了企业级安全过滤器：
@@ -87,9 +87,19 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
         "Pragma": "no-cache",
         "Expires": "0",
         "X-Stream-Protocol": "typed-sse-v2" if is_sse else "legacy-inband-v1",
+        "X-Session-Id": session_id,
     }
     if is_sse:
-        stream_gen = _attach_sse_replay(request, stream_gen, session_id, resp_headers)
+        from cores.domains.registry import DomainRegistry
+
+        matched = DomainRegistry.match_chat_plugin(model_id, message)
+        stream_gen = _attach_sse_replay(
+            request,
+            stream_gen,
+            session_id,
+            resp_headers,
+            domain=matched.name if matched else "generic",
+        )
 
     media_type = "text/event-stream" if is_sse else "text/plain"
 
@@ -101,7 +111,6 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
 
 
 @router.post("/agent/feedback")
-@router.post("/ins-fqz/agent/feedback")
 async def submit_feedback(dto: FeedbackDTO):
     """
     [薄控制器] 接收人工审计点赞/纠错反馈并回流至数据飞轮
@@ -114,4 +123,14 @@ async def submit_feedback(dto: FeedbackDTO):
         category=dto.category,
         comment=dto.comment,
     )
+    if dto.score < 0.5:
+        from app.core.evaluation.badcase_collector import badcase_collector
+
+        badcase_collector.record(
+            "USER_THUMBS_DOWN",
+            dto.comment or f"negative_feedback:{dto.run_id}",
+            trace_id=dto.run_id,
+            detail=dto.category or "",
+            metadata={"score": dto.score},
+        )
     return {"success": success, "run_id": dto.run_id}

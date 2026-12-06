@@ -19,7 +19,7 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, os.path.abspath("."))
 
 from app.infra.redis_client import redis_manager
-from app.infra.db_conn import CharsetProxy
+from domains.hsa.infra.db_conn import CharsetProxy
 from app.infra.usage_tracker import UsageTracker
 from app.core.task_pool import TaskPoolManager
 from app.api.chat_stream_coordinator import ChatStreamCoordinator

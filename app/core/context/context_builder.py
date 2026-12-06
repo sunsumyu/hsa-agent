@@ -230,8 +230,10 @@ class ContextBuilder:
         except Exception as e:
             logger.debug(f"[ContextBuilder] Gather Golden Experience 跳过: {e}")
 
-        from app.skills.federated.audit_note_store import audit_note_store
-        recent_notes = audit_note_store.read_relevant_notes(query=query, limit=3)
+        from cores.domains.protocols import NoteStoreProtocol, resolve_typed_service
+
+        note_store = resolve_typed_service("audit_note_store", NoteStoreProtocol)
+        recent_notes = note_store.read_relevant_notes(query=query, limit=3) if note_store is not None else []
         if recent_notes:
             logger.info("📓 [ContextBuilder] 成功 Gather 高优/相关外部审计便签线索")
             packets.append(ContextPacket(

@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage
 
-from app.multi_agent.contracts import (
+from domains.hsa.multi_agent.contracts import (
     ExecutionTier,
     GraphClueArtifact,
     OrchestrationPlan,
@@ -25,16 +25,16 @@ from app.multi_agent.contracts import (
     SQLAuditArtifact,
     SubTaskSpec,
 )
-from app.multi_agent.dynamic_supervisor import (
+from domains.hsa.multi_agent.dynamic_supervisor import (
     DynamicSupervisor,
     has_english_draft_leakage,
     needs_dynamic_dispatch,
     plan_execution_hybrid,
 )
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
-from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
-from app.multi_agent.sql_auditor_agent import SQLAuditorSubagent
-from app.multi_agent.tier_classifier import classify_execution_plan
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
+from domains.hsa.multi_agent.sql_auditor_agent import SQLAuditorSubagent
+from domains.hsa.multi_agent.tier_classifier import classify_execution_plan
 
 
 def test_needs_dynamic_dispatch_gating_rules():
@@ -149,7 +149,7 @@ async def test_policy_reviewer_xml_revise_and_guardrails():
 async def test_hub_executes_bounded_revision_loop_and_keeps_temp_table_alive(monkeypatch):
     dropped = []
     monkeypatch.setattr(
-        "app.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
+        "domains.hsa.skills.federated.federated_sideload_buffer.federated_sideload_buffer.drop_temp_table",
         lambda tbl: dropped.append(tbl) or True,
     )
 

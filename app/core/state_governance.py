@@ -10,8 +10,11 @@ app/core/state_governance.py
 """
 
 from __future__ import annotations
-from typing import Dict, Any, Optional, Mapping
+from typing import Dict, Any, Optional, Mapping, FrozenSet
 from langchain_core.messages import HumanMessage, BaseMessage
+from loguru import logger
+
+from app.core.guardrails.intent_coverage_guard import EVIDENCE_DEFERRAL_KEY, INTENT_UNRESOLVED_KEY
 
 
 # 敏感信息关键字识别集合
@@ -92,6 +95,8 @@ def create_turn_reset_patch(state: Optional[Mapping[str, Any]] = None) -> Dict[s
     metadata["semantic_alignment"] = None
     metadata["execution_tier"] = None
     metadata["execution_plan"] = None
+    metadata[EVIDENCE_DEFERRAL_KEY] = None
+    metadata[INTENT_UNRESOLVED_KEY] = None
 
     return {
         "current_turn_query": None,
@@ -136,3 +141,77 @@ def filter_state_for_logging(
             safe_state[k] = v
             
     return safe_state
+
+
+class StateWriteViolationError(PermissionError):
+    """Raised when a graph node attempts to overwrite an unauthorized SSoT field."""
+
+
+NODE_WRITE_ALLOWLIST: Dict[str, FrozenSet[str]] = {
+    "ALIGNER": frozenset({
+        "current_turn_query", "turn_type", "metadata", "temp_table", "schema_hint",
+        "messages", "raw_data", "sql_query", "sql_validated", "error_log",
+        "retry_count", "plan_retry_count", "sql_retry_count", "tool_step_count",
+        "execution_trace", "retrieved_citations",
+    }),
+    "PLANNER": frozenset({
+        "tasks", "methodology", "metadata", "error_log", "plan_retry_count",
+        "next_step", "messages", "audit_notes", "retrieved_citations",
+    }),
+    "SQLEXEC": frozenset({
+        "sql_query", "sql_history", "raw_data", "sql_validated", "error_log",
+        "sql_retry_count", "tool_step_count", "execution_trace", "messages",
+        "metadata", "audit_findings", "evidence_row_count", "retrieved_citations",
+        "audit_notes",
+    }),
+    "MULTI_AGENT_HUB": frozenset({
+        "tasks", "methodology", "sql_query", "sql_history", "raw_data",
+        "sql_validated", "error_log", "execution_trace", "messages", "metadata",
+        "audit_findings", "accumulated_findings", "evidence_row_count",
+        "retrieved_citations", "audit_notes",
+    }),
+    "CRITIC": frozenset({
+        "error_log", "retry_count", "plan_retry_count", "sql_retry_count",
+        "audit_feedback", "next_step", "messages", "metadata",
+    }),
+    "CONSOLIDATOR": frozenset({
+        "metadata", "accumulated_findings", "audit_findings", "messages", "error_log",
+    }),
+    "REPORTER": frozenset({
+        "structured_report", "messages", "metadata", "audit_findings",
+        "accumulated_findings", "retrieved_citations", "next_step",
+    }),
+    "HUMAN_APPROVAL": frozenset({
+        "human_input", "is_awaiting_human", "messages", "metadata", "next_step",
+    }),
+}
+
+
+def guard_state_patch(
+    node_name: str,
+    patch: Any,
+    *,
+    strict: bool = False,
+    allowlist: Optional[Mapping[str, FrozenSet[str]]] = None,
+) -> Any:
+    """Enforce field-level write ownership on node state patches.
+
+    Unknown nodes pass through untouched; registered nodes cannot overwrite
+    upstream authoritative fields (e.g. REPORTER cannot mutate `raw_data` or `sql_query`).
+    """
+    if not isinstance(patch, dict):
+        return patch
+    table = allowlist if allowlist is not None else NODE_WRITE_ALLOWLIST
+    allowed = table.get(node_name)
+    if allowed is None:
+        return patch
+
+    unauthorized = [k for k in patch if k not in allowed]
+    if not unauthorized:
+        return patch
+
+    msg = f"[StateWriteGuard] 节点 {node_name} 越权写入只读/上游字段: {unauthorized}"
+    if strict:
+        raise StateWriteViolationError(msg)
+    logger.warning(f"🛡️ {msg}，已自动剥离以防止 SSoT 级联污染。")
+    return {k: v for k, v in patch.items() if k in allowed}

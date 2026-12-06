@@ -7,12 +7,12 @@ from langchain_core.messages import AIMessage
 
 from app.core.state_governance import create_turn_reset_patch
 from app.core.tool_engine.tool_evidence_extractor import ToolEvidenceExtractor
-from app.multi_agent.contracts import ExecutionTier, OrchestrationPlan, SQLAuditArtifact, SubTaskSpec
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
-from app.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
-from app.reporting.report_renderer import AuditReportRenderer
-from app.reporting.reporter_node_orchestrator import orchestrate_reporter_node
-from app.skills.federated.law_rag_tools import _render_law_report
+from domains.hsa.multi_agent.contracts import ExecutionTier, OrchestrationPlan, SQLAuditArtifact, SubTaskSpec
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.multi_agent.policy_reviewer_agent import PolicyReviewerSubagent
+from domains.hsa.reporting.report_renderer import AuditReportRenderer
+from domains.hsa.reporting.reporter_node_orchestrator import orchestrate_reporter_node
+from domains.hsa.skills.federated.law_rag_tools import _render_law_report
 
 
 def test_end_to_end_law_rag_to_report_zero_hallucination():
@@ -115,12 +115,14 @@ async def test_l2_multi_agent_rag_to_reporter_grounding_and_redaction(monkeypatc
     hub_patch = await hub.execute_hub(state, config={})
     result = await orchestrate_reporter_node({**state, **hub_patch}, config={}, max_retries=1)
     report = result["structured_report"]
-    assert "[向量库实查]" in report.markdown
+    assert "[向量库实查]" not in report.markdown
+    assert "[静态规则兜底]" not in report.markdown
     assert "第十五条" in report.markdown
     assert "official_hsa_regulations_corpus.md" in report.markdown
     assert "rag_deadbeef" not in report.markdown
     assert "《虚构L2医保法》第九十条" not in report.markdown
-    assert "[已拦截未核验法规引用]" in report.markdown
+    assert "[已拦截未核验法规引用]" not in report.markdown
+    assert "相关医保监管规定" in report.markdown
     assert report.audit_metadata["blocked_citation_count"] == 2
     assert report.audit_metadata["verified_citation_count"] >= 1
     assert result["retrieved_citations"] == []

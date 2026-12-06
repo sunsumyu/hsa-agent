@@ -2,7 +2,7 @@ from datetime import datetime
 import re
 from typing import Any, Dict, List, Optional
 from loguru import logger
-from cores.gates.base_gate import BaseSymbolicGate, GateResult
+from cores.base import BaseSymbolicGate, GateResult
 from domains.legal.gates.limitation_calculator import LimitationCalculator
 from domains.legal.gates.usury_evaluator import UsuryEvaluator
 from domains.legal.gates.estoppel_detector import EstoppelDetector

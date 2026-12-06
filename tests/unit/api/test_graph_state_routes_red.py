@@ -28,8 +28,8 @@ def graph_api_client(monkeypatch):
     mock_orchestrator.fork_session = AsyncMock(return_value={"status": "success", "targetSession": "tgt_123"})
     mock_orchestrator.get_timeline_events = AsyncMock(return_value=[{"step": "PLANNER", "time": "2026-10-18T10:00:00"}])
 
-    monkeypatch.setattr(graph_state_module, "graph_state_orchestrator", mock_orchestrator)
-    monkeypatch.setattr(palace_module, "graph_state_orchestrator", mock_orchestrator)
+    monkeypatch.setattr(graph_state_module, "resolve_typed_service", lambda *a, **kw: mock_orchestrator)
+    monkeypatch.setattr(palace_module, "resolve_typed_service", lambda *a, **kw: mock_orchestrator)
 
     app = FastAPI()
     app.include_router(graph_state_router)
@@ -94,8 +94,8 @@ def test_palace_conflicts_and_resolve(graph_api_client, monkeypatch):
     mock_detect = MagicMock(return_value=[{"conflict": "mock_conflict"}])
     mock_resolve = MagicMock()
 
-    monkeypatch.setattr("app.skills.conflict_detector.detect_conflicts", mock_detect)
-    monkeypatch.setattr("app.skills.conflict_detector.mark_resolved", mock_resolve)
+    monkeypatch.setattr("app.skills.security.conflict_detector.detect_conflicts", mock_detect)
+    monkeypatch.setattr("app.skills.security.conflict_detector.mark_resolved", mock_resolve)
 
     # GET /palace/conflicts
     resp_conf = client.get("/palace/conflicts")

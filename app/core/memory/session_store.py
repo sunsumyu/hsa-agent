@@ -30,6 +30,11 @@ from app.core.memory.session_backends import (
     SQLiteSessionBackend,
     create_session_backend,
 )
+from app.core.memory.session_cleanup import (
+    cluster_sessions,
+    detect_is_test_session,
+    execute_session_cleanup,
+)
 from app.core.memory.session_title_generator import (
     SessionTitleGenerator,
     build_fallback_title,
@@ -95,10 +100,12 @@ class SessionStore:
         message_count: int,
         created_at: str,
         updated_at: str,
+        is_test: Optional[bool] = None,
     ) -> bool:
         """Insert a backfilled session row idempotently across backends."""
+        sid = _validate_session_id(session_id)
         return self._backend.insert_legacy_session(
-            session_id=_validate_session_id(session_id),
+            session_id=sid,
             tenant_id=_resolve_tenant(tenant_id),
             user_id=_resolve_user(user_id),
             domain=domain,
@@ -107,6 +114,7 @@ class SessionStore:
             message_count=message_count,
             created_at=created_at,
             updated_at=updated_at,
+            is_test=detect_is_test_session(sid, is_test),
         )
 
     def record_turn(
@@ -118,6 +126,7 @@ class SessionStore:
         domain: str = "audit",
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        is_test: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Upsert session metadata for a completed turn and indicate T1 refinement need."""
         sid = _validate_session_id(session_id)
@@ -132,6 +141,7 @@ class SessionStore:
             substantive=substantive,
             preview=preview,
             now=_utc_now_iso(),
+            is_test=detect_is_test_session(sid, is_test),
         )
         result["should_refine_title"] = bool(result["title_source"] == "fallback" and substantive)
         return result
@@ -163,6 +173,7 @@ class SessionStore:
         domain: Optional[str] = None,
         query: Optional[str] = None,
         include_archived: bool = False,
+        include_test: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> Dict[str, Any]:
@@ -173,10 +184,69 @@ class SessionStore:
             domain=domain,
             query=query,
             include_archived=include_archived,
+            include_test=include_test,
             limit=limit,
             offset=offset,
         )
         return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    def list_session_clusters(
+        self,
+        *,
+        by: str = "time",
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        domain: Optional[str] = None,
+        include_archived: bool = False,
+        include_test: bool = False,
+    ) -> Dict[str, Any]:
+        """Aggregate sessions into time buckets or normalized content clusters for batch cleanup."""
+        sessions = self._backend.list_all_sessions(
+            tenant_id=_resolve_tenant(tenant_id),
+            user_id=_resolve_user(user_id),
+            include_archived=include_archived,
+            include_test=include_test,
+            domain=domain,
+        )
+        clusters = cluster_sessions(sessions, by=by)
+        return {"by": by, "total_sessions": len(sessions), "clusters": clusters}
+
+    async def cleanup_sessions(
+        self,
+        *,
+        mode: str,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        history_mgr=None,
+        checkpointer=None,
+        before_days: Optional[int] = None,
+        before_iso: Optional[str] = None,
+        cluster_key: Optional[str] = None,
+        query: Optional[str] = None,
+        session_ids: Optional[List[str]] = None,
+        include_test: bool = False,
+        include_archived: bool = True,
+        exclude_pinned: bool = True,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Batch-delete test sessions or sessions matched by time/content/IDs with pinned protection."""
+        return await execute_session_cleanup(
+            self,
+            mode=mode,
+            tenant_id=_resolve_tenant(tenant_id),
+            user_id=_resolve_user(user_id),
+            history_mgr=history_mgr,
+            checkpointer=checkpointer,
+            before_days=before_days,
+            before_iso=before_iso,
+            cluster_key=cluster_key,
+            query=query,
+            session_ids=session_ids,
+            include_test=include_test,
+            include_archived=include_archived,
+            exclude_pinned=exclude_pinned,
+            dry_run=dry_run,
+        )
 
     def update_session(
         self,

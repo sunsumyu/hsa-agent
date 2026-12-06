@@ -13,6 +13,8 @@
           "model_name": "zai-org/glm-5.3-flash",
           "api_key_env": "PPIO_LLM_API_KEY",
           "base_url_env": "PPIO_LLM_API_URL",
+          "min_max_tokens": 4096,
+          "thinking_budget_tokens": 1024,
           "weight": 300,
           "daily_quota": 10000000,
           "rpm_limit": 1000,
@@ -28,6 +30,7 @@
           "model_name": "deepseek/deepseek-v4.1-flash",
           "api_key_env": "PPIO_LLM_API_KEY",
           "base_url_env": "PPIO_LLM_API_URL",
+          "disable_thinking": true,
           "weight": 280,
           "daily_quota": 10000000,
           "rpm_limit": 1000,
@@ -43,6 +46,7 @@
           "model_name": "xiaomimimo/mimo-v2.6-pro",
           "api_key_env": "PPIO_LLM_API_KEY",
           "base_url_env": "PPIO_LLM_API_URL",
+          "min_max_tokens": 4096,
           "weight": 260,
           "daily_quota": 10000000,
           "rpm_limit": 1000,
@@ -58,10 +62,10 @@
           "model_name": "kimi-k3",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 150,
-          "daily_quota": 10000000,
-          "rpm_limit": 1000,
-          "tpm_limit": 100000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "glm-5.3-flash",
@@ -84,10 +88,10 @@
           "model_name": "glm-5.3",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 180,
-          "daily_quota": 10000000,
-          "rpm_limit": 1000,
-          "tpm_limit": 100000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "qwen3.8-max",
@@ -97,10 +101,10 @@
           "model_name": "qwen3.8-max",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 200,
-          "daily_quota": 10000000,
-          "rpm_limit": 1000,
-          "tpm_limit": 100000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "claude-3-5-sonnet",
@@ -123,10 +127,10 @@
           "model_name": "doubao-1-5-pro-32k-250115",
           "api_key_env": "VOLC_API_KEY",
           "base_url_env": "VOLC_BASE_URL",
-          "weight": 100,
-          "daily_quota": 2000000,
-          "rpm_limit": 1000,
-          "tpm_limit": 100000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "doubao-1-5-lite",
@@ -180,8 +184,10 @@
           "model_name": "qwen3.8-max",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 100,
-          "daily_quota": 10000000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "glm-5.3",
@@ -191,8 +197,10 @@
           "model_name": "glm-5.3",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 90,
-          "daily_quota": 10000000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "kimi-k3",
@@ -202,8 +210,10 @@
           "model_name": "kimi-k3",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 70,
-          "daily_quota": 10000000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         }
       ]
     },
@@ -220,10 +230,10 @@
           "model_name": "doubao-1-5-pro-32k-250115",
           "api_key_env": "VOLC_API_KEY",
           "base_url_env": "VOLC_BASE_URL",
-          "weight": 100,
-          "daily_quota": 2000000,
-          "rpm_limit": 1000,
-          "tpm_limit": 100000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "doubao-1-5-lite",
@@ -275,8 +285,10 @@
           "model_name": "qwen3.8-max",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 100,
-          "daily_quota": 10000000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         },
         {
           "id": "kimi-k3",
@@ -286,8 +298,10 @@
           "model_name": "kimi-k3",
           "api_key_env": "ANTHROPIC_API_KEY",
           "base_url_env": "ANTHROPIC_BASE_URL",
-          "weight": 100,
-          "daily_quota": 10000000
+          "weight": 0,
+          "daily_quota": 0,
+          "rpm_limit": 0,
+          "tpm_limit": 0
         }
       ]
     },

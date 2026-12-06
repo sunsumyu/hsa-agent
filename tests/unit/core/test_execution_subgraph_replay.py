@@ -94,9 +94,9 @@ def _install_llm_replay(coder_sqls):
 
 async def _run_engine(coder_sqls):
     """在仅隔离外设的前提下，端到端驱动 execution_engine_node。"""
-    from app.orchestration.subgraphs.execution_subgraph import execution_engine_node
-    from app.agents.coder_agent import AuditCoderAgent
-    from app.skills.sql.sql_validator import sql_validator
+    from domains.hsa.orchestration.subgraphs.execution_subgraph import execution_engine_node
+    from domains.hsa.agents.coder_agent import AuditCoderAgent
+    from domains.hsa.skills.sql.sql_validator import sql_validator
 
     chat_mock, tools_mock, calls = _install_llm_replay(coder_sqls)
 
@@ -111,8 +111,8 @@ async def _run_engine(coder_sqls):
 
     # noinspection PyUnresolvedReferences
     with patch("app.core.llm_provider.LLMProvider.chat", new=chat_mock), \
-         patch("app.agents.audit_tool_executor.invoke_tools_safely", new=tools_mock), \
-         patch("app.agents.coder_agent.execute_fast_route_bypass",
+         patch("domains.hsa.agents.audit_tool_executor.invoke_tools_safely", new=tools_mock), \
+         patch("domains.hsa.agents.coder_agent.execute_fast_route_bypass",
                AsyncMock(return_value=SimpleNamespace(
                    handled=False, fallback_to_llm=False, state_update={}))), \
          patch.object(sql_validator, "agentic_linter", lambda sql: (True, "")), \

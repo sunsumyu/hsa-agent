@@ -102,7 +102,7 @@ def test_coder_prompt_assembler_injects_golden_experience(monkeypatch):
     monkeypatch.delenv("DISABLE_AUDIT_CACHE", raising=False)
     monkeypatch.delenv("IS_BENCHMARK_MODE", raising=False)
 
-    from app.agents.coder_prompt_assembler import assemble_coder_prompt
+    from domains.hsa.agents.coder_prompt_assembler import assemble_coder_prompt
 
     fake_golden = "### 参考历史成功案例 (Semantic Match):\n意图: GENDER_CONFLICT\nSQL: \n```sql\nSELECT 1\n```"
     with patch("app.core.memory.experience.experience_manager.get_relevant_experience", return_value=fake_golden) as mock_exp:
@@ -128,7 +128,7 @@ def test_context_builder_gathers_golden_experience(monkeypatch):
     cb = ContextBuilder()
     fake_golden = "### 参考历史成功案例 (Semantic Match):\n意图: GENDER_CONFLICT"
     with patch("app.core.memory.experience.experience_manager.get_relevant_experience", return_value=fake_golden), \
-         patch("app.skills.federated.audit_note_store.audit_note_store.read_relevant_notes", return_value=[]):
+         patch("domains.hsa.skills.federated.audit_note_store.audit_note_store.read_relevant_notes", return_value=[]):
         packets = cb._gather_all("排查男性使用妇科药", ["fqz_fymx_test"], [], {})
         types = [p.metadata.get("type") for p in packets]
         assert "golden_sql_experience" in types

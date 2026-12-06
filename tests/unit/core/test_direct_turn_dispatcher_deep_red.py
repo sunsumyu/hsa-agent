@@ -6,8 +6,8 @@ from app.core.context.direct_turn_dispatcher import (
     DirectTurnDispatcher,
     DirectTurnContext,
     build_direct_turn_response,
+    handle_direct_turn,
 )
-from app.core.context.direct_turn_handler import handle_direct_turn
 
 
 def test_build_direct_turn_response_structure():

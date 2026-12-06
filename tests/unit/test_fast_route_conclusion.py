@@ -4,7 +4,7 @@ No LLM, no network — pure template logic.
 """
 
 import pytest
-from app.reporting.fast_route_conclusion import (
+from domains.hsa.reporting.fast_route_conclusion import (
     generate_fast_route_conclusion,
     _extract_amount,
     _extract_psn,

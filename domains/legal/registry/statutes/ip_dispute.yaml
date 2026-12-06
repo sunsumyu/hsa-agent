@@ -1,0 +1,42 @@
+cause_of_action: "知识产权与商业秘密侵权纠纷"
+governing_laws:
+  - code: "PRC_ANTI_UNFAIR_COMPETITION_9"
+    name: "中华人民共和国反不正当竞争法"
+    article: "第九条"
+    title: "商业秘密三要件（秘密性、价值性、保密性）及不正当手段获取披露使用认定"
+    effective_date: "2019-04-23"
+    status: "现行有效"
+    hierarchy: "法律"
+  - code: "PRC_ANTI_UNFAIR_COMPETITION_17"
+    name: "中华人民共和国反不正当竞争法"
+    article: "第十七条"
+    title: "商业秘密侵权实际损失/侵权获利与一至五倍惩罚性赔偿"
+    effective_date: "2019-04-23"
+    status: "现行有效"
+    hierarchy: "法律"
+  - code: "PRC_COPYRIGHT_LAW_54"
+    name: "中华人民共和国著作权法"
+    article: "第五十四条"
+    title: "著作权侵权损害赔偿及惩罚性赔偿计算顺位"
+    effective_date: "2021-06-01"
+    status: "现行有效"
+    hierarchy: "法律"
+
+essential_elements:
+  - element_id: "trade_secret_three_elements"
+    name: "商业秘密/技术秘密的秘密性、商业价值与合理保密措施"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["保密协议与员工手册", "代码仓库权限加密日志", "技术秘密非公知性查新鉴定报告"]
+
+  - element_id: "infringement_access_and_similarity"
+    name: "接触可能性加实质性相同及侵权行为证据"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["离职下载拷贝审计日志", "源代码/工艺流程司法比对鉴定", "公证购买侵权产品取证记录"]
+
+  - element_id: "punitive_damages_basis"
+    name: "实际损失、侵权获利及恶意情节严重性证明（惩罚性赔偿基数）"
+    burden_of_proof: "plaintiff"
+    is_mandatory_for_natural_person: false
+    accepted_evidence_types: ["研发投入审计凭据", "被告侵权产品销售财务账簿", "许可使用费参照合同"]

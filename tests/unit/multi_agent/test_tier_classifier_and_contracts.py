@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
-from app.multi_agent.contracts import ExecutionTier, ReviewVerdictArtifact
-from app.multi_agent.tier_classifier import classify_execution_plan
+from domains.hsa.multi_agent.contracts import ExecutionTier, ReviewVerdictArtifact
+from domains.hsa.multi_agent.tier_classifier import classify_execution_plan
 
 
 def test_l0_fast_route_and_synthesis_bypass():

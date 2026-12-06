@@ -160,7 +160,7 @@ class TestReportRendererRestricted:
     """测试报告渲染器在执行受限/逃生舱激活时的去幻觉表现"""
 
     def test_restricted_report_rendering(self):
-        from app.reporting.report_renderer import report_renderer
+        from domains.hsa.reporting.report_renderer import report_renderer
         rendered = report_renderer.render(
             user_question="查最近5年单次结算金额排名最高的异常个案，看看哪些医院和患者频繁出现大额结算",
             llm_conclusion="由于意图校验逻辑冲突，本次执行受限。",
@@ -175,13 +175,18 @@ class TestReportRendererRestricted:
             is_restricted=True
         )
         
-        # 1. 确保核心 SQL 没有被编造伪造，而是显示受限声明
-        assert "[受限核查]" in rendered.markdown
-        # 2. 确保没有编造 2,138,354 行扫描数据
-        assert "2,138,354" not in rendered.markdown
-        assert "物理扫描基数为 0 行" in rendered.markdown
-        # 3. 检查数据发现章节是否有受限提示
-        assert "由于 SQL 执行受限，本次未检出任何明细数据" in rendered.markdown
+        md = rendered.markdown
+        # 1. 受限报告不得向用户暴露内部拦截细节与伪 SQL 留痕
+        for leaked in ("[受限核查]", "未物理执行", "SQL 固化留痕", "风控规则拦截"):
+            assert leaked not in md, f"受限报告泄露内部细节: {leaked}"
+        # 2. 未执行任何查询，不得编造扫描基数/覆盖率/敏感度回归等“已扫描”证明
+        for fabricated in ("2,138,354", "物理扫描基数", "三档敏感度", "绝对客观真实", "100% 物理覆盖"):
+            assert fabricated not in md, f"受限报告编造了未发生的扫描事实: {fabricated}"
+        # 3. 不得把“未完成”渲染成 0 条/低风险
+        assert "尚无法判定是否存在违规" in md
+        assert "无法评定" in md
+        assert "低风险" not in md
+        assert "发现条数**：0 条" not in md
 
 
 # 针对 TestIntentValidator 与 TestSQLSemanticsChecker 的新复合测试用例
@@ -203,6 +208,28 @@ def test_ranking_query_with_groupby_composite():
         methodology="使用 GROUP BY 统计频繁发生的频次"
     )
     assert res["passed"]
+
+
+def test_validate_composite_excess_threshold_with_topn_allowed():
+    """复合‘超周期/超量基线筛选 + 按金额排 Top-N’查询应放行，不得被纯 Top-N 规则误杀。"""
+    res = intent_validator.validate_alignment(
+        original_query="帮我筛一下短期内在多家不同定点医院或药店高频反复开取同一种慢病药、累计购药量明显超出常规用药周期的参保人名单，按涉案总金额从高到低排前 10",
+        query_type=QueryType.TOP_N,
+        methodology="采用两阶段基线法，先计算 P99 分位数单次合理量基线，再按总金额 ORDER BY DESC LIMIT 10",
+        threshold_decision={},
+    )
+    assert res["passed"] is True
+
+
+def test_validate_pure_topn_still_rejects_unnecessary_baseline():
+    """纯 Top-N 排名查询（无超量/超周期基线筛选特征）搭配前置分位数基线仍须被拦截。"""
+    res = intent_validator.validate_alignment(
+        original_query="查单次结算金额排前 10 的记录",
+        query_type=QueryType.TOP_N,
+        methodology="先计算分位数基线，再执行 ORDER BY medfee_sumamt DESC LIMIT 10",
+        threshold_decision={},
+    )
+    assert res["passed"] is False
 
 
 if __name__ == "__main__":

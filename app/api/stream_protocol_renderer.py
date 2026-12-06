@@ -10,6 +10,9 @@ app/api/stream_protocol_renderer.py
 4. 证据链追踪 Markdown 容器渲染 (sql_trace)
 5. 中断挂起场景专家校准卡片生成 (HUMAN_REVIEW)
 6. 多模态/思维链 LLM 输出 Chunk 的规范化文本提取
+
+边界：本模块只负责「某一类帧长什么样」，不决定谁能看到。带内帧文本由协调器定级为
+OutboundItem 后交 EgressGate 放行与渲染（app/api/egress）。
 """
 
 from __future__ import annotations
@@ -18,15 +21,48 @@ import re
 from typing import Any, Dict, List, Optional
 from loguru import logger
 
+from app.api.egress.contracts import ContentClass, OutboundItem
+from app.api.egress.legacy import engine_frame, status_frame, version_frame
+from app.api.egress.normalize import normalize_content, normalize_model_chunk
+from app.api.events.sse_contract import SSEEventType
+
 
 _NODE_DISPLAY_NAMES: Dict[str, str] = {
+    "ALIGNER": "理解审计需求与口径",
+    "PLANNER": "拆解核查维度与方案",
+    "SQLEXEC": "检索与核验业务数据",
+    "CRITIC": "复核与校准核查口径",
+    "CONSOLIDATOR": "汇总核查证据",
+    "HUMAN_APPROVAL": "高风险复核确认",
     "DATA_EXPERT": "数据外联专家",
     "AUDITOR": "政策合规专家",
     "FINANCIAL_EXPERT": "精算核算专家",
-    "MULTI_AGENT_HUB": "异构多专家协同中枢",
-    "REPORTER": "稽核报告终审",
+    "MULTI_AGENT_HUB": "多维度并发核查",
+    "REPORTER": "生成专项稽核报告",
     "SOLO_EXPERT": "全能审计专家",
 }
+
+
+def get_stage_display_label(check_name: str) -> Optional[str]:
+    """返回脱敏后的前端流式阶段提示文案；非主图阶段返回 None。"""
+    label = _NODE_DISPLAY_NAMES.get(check_name)
+    return f"正在{label}..." if label else None
+
+
+async def emit_progress_status(node: str, message: str, config: Any = None) -> None:
+    """在 LangGraph 节点内部发射脱敏子进度事件（由 EgressGate 作为 PROGRESS 放行）。"""
+    if not message:
+        return
+    try:
+        from langchain_core.callbacks.manager import adispatch_custom_event
+
+        await adispatch_custom_event(
+            "progress_status",
+            {"node": node, "message": message},
+            config=config,
+        )
+    except Exception:
+        pass
 
 _NODE_WORLDS: Dict[str, tuple[str, str]] = {
     "data_expert": (
@@ -55,7 +91,7 @@ class StreamProtocolRenderer:
 
         display_name = _NODE_DISPLAY_NAMES.get(check_name, check_name)
         if name != "solo_expert_node":
-            out.append(f"[[[STATUS:正在激活 [{display_name}] 进行推演...]]]")
+            out.append(f"[[[STATUS:正在{display_name}...]]]")
 
         world_packets = _NODE_WORLDS.get(name)
         if world_packets:
@@ -156,27 +192,11 @@ class StreamProtocolRenderer:
 
     def extract_chunk_text(self, content: Any) -> str:
         """
-        规范化提取 LLM 流式输出 Chunk 中的文本内容。
-        兼容 str, dict (含 text/thought), 以及包含多模态/思维链 dict 对象的 list。
+        规范化提取 LLM 流式输出 Chunk 中的正文文本。
+        兼容 str, dict (含 text), 以及多模态内容块列表。
+        推理块 (thought / reasoning / thinking) 不属于正文，由 egress.normalize 统一分离。
         """
-        if not content:
-            return ""
-        if isinstance(content, str):
-            return content
-        if isinstance(content, dict):
-            return str(content.get("text") or content.get("thought") or "")
-        if isinstance(content, list):
-            text_parts: List[str] = []
-            for item in content:
-                if not isinstance(item, dict):
-                    continue
-                item_type = item.get("type")
-                if item_type in ("text", "thought", "reasoning", "thinking"):
-                    val = item.get("text") or item.get("thought") or item.get("reasoning") or item.get("thinking") or ""
-                    if val:
-                        text_parts.append(str(val))
-            return "".join(text_parts)
-        return ""
+        return normalize_content(content)
 
 
     def render_meta_envelope(self, run_id: str, session_id: str) -> str:
@@ -184,6 +204,31 @@ class StreamProtocolRenderer:
         import json
         payload = json.dumps({"run_id": str(run_id), "session_id": str(session_id)}, ensure_ascii=False)
         return f":::meta {payload}:::\n"
+
+
+def extract_reasoning_and_content(chunk_obj: Any) -> tuple[str, str]:
+    """从 LangChain AIMessageChunk 中分离 (reasoning_content, content_text)。"""
+    normalized = normalize_model_chunk(chunk_obj)
+    return normalized.reasoning, normalized.content
+
+
+def build_in_flight_rejection_items() -> List[OutboundItem]:
+    """构建会话并发拦截提示条目（带内暗号沿用既定格式，由出口门禁渲染）。"""
+    msg = "⚠️ 当前会话已有审计推演正在进行中，请等待上一轮完成后再发起新问题。"
+    status = "正在处理上一轮审计推演，请勿重复提交..."
+    return [
+        OutboundItem.progress({"message": status, "in_flight": True}, status_frame(status)),
+        OutboundItem.answer(msg),
+        OutboundItem.control(),
+    ]
+
+
+def build_engine_header_items(resolved_id: str) -> List[OutboundItem]:
+    """构建流式引擎与版本声明头条目（引擎型号属诊断信息，仅管理员可见）。"""
+    return [
+        OutboundItem(ContentClass.DIAGNOSTIC, SSEEventType.ENGINE, resolved_id, engine_frame(resolved_id)),
+        OutboundItem(ContentClass.DIAGNOSTIC, SSEEventType.VERSION, resolved_id, version_frame(resolved_id)),
+    ]
 
 
 # 全局默认单例

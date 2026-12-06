@@ -179,6 +179,15 @@ async function loadData() {
     document.getElementById('spin').style.display = 'inline-block';
     try {
         const res = await fetch(`${API}/api/usage/stats`);
+        if (res.status === 403) {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            document.getElementById('node-tbody').innerHTML = `<tr><td colspan="9" class="no-data" style="color:var(--muted)">🔒 运维接口仅限管理员访问（403），已停止自动轮询。</td></tr>`;
+            document.getElementById('ts').textContent = '需要管理员权限（403）';
+            return;
+        }
         const json = await res.json();
         if (!json.ok) throw new Error(json.error);
         const d = json.data;
@@ -287,8 +296,9 @@ async function resetBlacklists() {
     }
 }
 
+let pollTimer = null;
 loadData();
-setInterval(loadData, 20000);
+pollTimer = setInterval(loadData, 20000);
 </script>
 </body>
 </html>

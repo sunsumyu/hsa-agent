@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pytest
-from app.agents.coder_agent import CoderAgent
+from domains.hsa.agents.coder_agent import CoderAgent
 
 def test_coder_preserves_primary_audit_query_when_reflection_probes_follow():
     agent = CoderAgent()

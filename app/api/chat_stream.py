@@ -90,14 +90,16 @@ def classify_and_render_error(
     usage_tracker,
     model_manager,
     background_tasks,
+    run_id: Optional[str] = None,
 ) -> list[str]:
-    """根据错误类型返回 UI 需要的自愈文案列表。"""
+    """根据错误类型返回 UI 需要的脱敏自愈文案列表。"""
     return stream_circuit_breaker.classify_and_render(
         err_msg=err_msg,
         resolved_id=resolved_id,
         usage_tracker=usage_tracker,
         model_manager=model_manager,
         background_tasks=background_tasks,
+        run_id=run_id,
     )
 
 
@@ -129,3 +131,7 @@ def render_human_review_card(snapshot_values: Optional[Dict[str, Any]]) -> str:
 def render_meta_envelope(run_id: str, session_id: str) -> str:
     """渲染会话元数据帧，向前端透传 Run ID 与 Session ID。"""
     return stream_protocol_renderer.render_meta_envelope(run_id, session_id)
+
+
+# 受众与管理员视图的判定统一由 app.api.egress.audience.resolve_audience 负责：
+# 特权只来自服务端令牌或本机直连，不再读取客户端自报的 X-User-Role 请求头。

@@ -63,6 +63,9 @@ def setup_container():
     ServiceProvider.override("endpoint_pool_manager", mock_pool)
     yield
     ServiceProvider.reset()
+    from app.core.bootstrap import register_services
+
+    register_services()
 
 
 @pytest.mark.asyncio
@@ -177,3 +180,104 @@ def test_resilient_model_bind_tools_forwards_tools_sync():
 
     wrapper.invoke([HumanMessage(content="查询违规")])
     assert mock.seen_kwargs.get("tools") == [_TOOL]
+
+
+def test_resilient_model_exposes_inner_ls_params_even_when_bound():
+    from langchain_openai import ChatOpenAI
+    from app.infra.enriched_llm import ResilientChatModel
+
+    inner = ChatOpenAI(model="gpt-4o-mini", api_key="sk-fake", temperature=0.2, max_tokens=512)
+    wrapper = ResilientChatModel(inner_model=inner, endpoint_id="ep-openai")
+    bound = wrapper.bind_tools([_TOOL])
+
+    params = bound._get_ls_params()
+    assert params.get("ls_provider") == "openai"
+    assert params.get("ls_model_name") == "gpt-4o-mini"
+    assert params.get("ls_temperature") == 0.2
+    assert params.get("ls_max_tokens") == 512
+
+
+@pytest.mark.asyncio
+async def test_resilient_model_anti_chat_guard_includes_preview():
+    from app.infra.enriched_llm import ResilientChatModel
+
+    mock = MockBaseChatModel(response_text="你好，我是AI，很高兴为您服务！")
+    wrapper = ResilientChatModel(inner_model=mock, endpoint_id="test-chatty-preview")
+
+    with pytest.raises(ValueError) as exc_info:
+        await wrapper.ainvoke([HumanMessage(content="查询违规")])
+    assert "Chatty response detected from test-chatty-preview" in str(exc_info.value)
+    assert "很高兴为您服务" in str(exc_info.value)
+
+
+class ThinkingOverflowMockModel(MockBaseChatModel):
+    """模拟思考型模型在低预算下仅返回 thinking 块 (且 stop_reason 丢失) 的行为"""
+    budget_history: List[Optional[int]] = []
+    always_overflow: bool = False
+
+    def _generate(self, messages: List[BaseMessage], stop: Optional[List[str]] = None, **kwargs) -> ChatResult:
+        self.call_count += 1
+        max_tokens = kwargs.get("max_tokens")
+        self.budget_history.append(max_tokens)
+        if self.always_overflow or (max_tokens is not None and int(max_tokens) < 8192):
+            msg = AIMessage(
+                content=[{"type": "thinking", "thinking": "Long internal reasoning chain..."}],
+                response_metadata={"model_provider": "anthropic"},
+            )
+            return ChatResult(generations=[ChatGeneration(message=msg)])
+        msg = AIMessage(content="最终审计结论正文")
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+
+@pytest.mark.asyncio
+async def test_resilient_model_enforces_min_max_tokens_floor_and_preserves_on_bind_tools():
+    from app.infra.enriched_llm import ResilientChatModel
+
+    mock = KwargsCapturingChatModel(response_text="ok")
+    wrapper = ResilientChatModel(inner_model=mock, endpoint_id="ep-floor", min_max_tokens=4096)
+
+    # bind_tools + 紧预算 600 应被抬升至 4096
+    bound_low = wrapper.bind_tools([_TOOL]).bind(max_tokens=600)
+    await bound_low.ainvoke([HumanMessage(content="查询违规")])
+    assert mock.seen_kwargs.get("max_tokens") == 4096
+    assert mock.seen_kwargs.get("tools") == [_TOOL]
+
+    # 高于下限的 6000 应原样保留
+    bound_high = wrapper.bind_tools([_TOOL]).bind(max_tokens=6000)
+    await bound_high.ainvoke([HumanMessage(content="查询违规")])
+    assert mock.seen_kwargs.get("max_tokens") == 6000
+
+
+@pytest.mark.asyncio
+async def test_resilient_model_escalates_budget_once_on_thinking_overflow_without_stop_reason(monkeypatch):
+    from app.infra.enriched_llm import ResilientChatModel
+
+    mock_pool = MockEndpointPoolManager()
+    monkeypatch.setattr("app.infra.enriched_llm.endpoint_pool_manager", mock_pool)
+
+    mock = ThinkingOverflowMockModel()
+    wrapper = ResilientChatModel(inner_model=mock, endpoint_id="ppio-premium")
+
+    res = await wrapper.bind(max_tokens=600).ainvoke([HumanMessage(content="帮我筛一下慢病药重复开药")])
+    assert res.content == "最终审计结论正文"
+    assert mock.budget_history == [600, 8192]
+    assert mock_pool.failed_endpoints == []
+
+
+@pytest.mark.asyncio
+async def test_resilient_model_classifies_persistent_thinking_overflow_even_without_stop_reason(monkeypatch):
+    from app.infra.enriched_llm import ResilientChatModel
+
+    mock_pool = MockEndpointPoolManager()
+    monkeypatch.setattr("app.infra.enriched_llm.endpoint_pool_manager", mock_pool)
+
+    mock = ThinkingOverflowMockModel(always_overflow=True)
+    wrapper = ResilientChatModel(inner_model=mock, endpoint_id="ppio-premium")
+
+    with pytest.raises(ValueError) as exc_info:
+        await wrapper.bind(max_tokens=600).ainvoke([HumanMessage(content="帮我筛一下慢病药重复开药")])
+    err_str = str(exc_info.value)
+    assert "Thinking overflow" in err_str
+    assert "thinking_len=" in err_str
+    assert "Empty message content" not in err_str
+    assert len(mock_pool.failed_endpoints) == 1

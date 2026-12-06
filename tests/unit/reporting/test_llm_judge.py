@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.reporting.llm_judge import AuditJudge, audit_judge
+from domains.hsa.reporting.llm_judge import AuditJudge, audit_judge
 
 
 def test_sanitize_for_prompt_masks_pii_strips_sql_and_truncates():

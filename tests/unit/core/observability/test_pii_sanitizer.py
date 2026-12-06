@@ -1,5 +1,5 @@
 import pytest
-from app.core.observability.pii_sanitizer import PIISanitizer
+from app.core.observability.governance import PIISanitizer
 
 def test_sanitize_id_card():
     raw = "参保人身份证号为 110101199003072345，核查属实"
@@ -57,3 +57,37 @@ def test_sanitize_list_and_primitives():
     assert sanitized[2] == 12345
     assert sanitized[3] is None
     assert sanitized[4] is True
+
+
+def test_sanitize_preserves_token_usage_metrics_while_redacting_auth_tokens():
+    payload = {
+        "usage_metadata": {
+            "input_tokens": 120,
+            "output_tokens": 45,
+            "total_tokens": 165,
+            "prompt_tokens": 120,
+            "completion_tokens": 45,
+            "max_tokens": 2048,
+            "reasoning_tokens": 10,
+            "cached_tokens": 30,
+        },
+        "token_usage": {"input_tokens": 120, "output_tokens": 45},
+        "tokens": 165,
+        "token_count": 165,
+        "token": "raw-bearer-token",
+        "access_token": "acc-12345",
+        "api_token": "api-12345",
+        "api_key": "sk-test-key",
+    }
+    sanitized = PIISanitizer.sanitize(payload)
+    assert sanitized["usage_metadata"]["input_tokens"] == 120
+    assert sanitized["usage_metadata"]["output_tokens"] == 45
+    assert sanitized["usage_metadata"]["total_tokens"] == 165
+    assert sanitized["usage_metadata"]["max_tokens"] == 2048
+    assert sanitized["token_usage"] == {"input_tokens": 120, "output_tokens": 45}
+    assert sanitized["tokens"] == 165
+    assert sanitized["token_count"] == 165
+    assert sanitized["token"] == "[REDACTED]"
+    assert sanitized["access_token"] == "[REDACTED]"
+    assert sanitized["api_token"] == "[REDACTED]"
+    assert sanitized["api_key"] == "[REDACTED]"

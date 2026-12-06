@@ -23,4 +23,5 @@ def test_session_history_ui_offline_and_midscreen_header_guards():
     assert "white-space: nowrap;" in html
     assert "@media (max-width: 1440px) and (min-width: 901px)" in html
     assert "@media (hover: hover) and (min-width: 900px)" in html
-    assert 'href="legal_workbench.html"' in html
+    assert 'href="prompts_manager.html"' in html
+    assert 'href="endpoint_management.html"' in html

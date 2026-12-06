@@ -8,9 +8,8 @@ tests/unit/core/test_funnel_deep_modules_red.py
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.core.context.funnel import SemanticFunnel, semantic_funnel
-from app.core.context.funnel_baseline_builder import build_statistical_baseline
-from app.core.context.funnel_intent_rewriter import FunnelIntentRewriter, extract_json_payload
+from domains.hsa.context.funnel import SemanticFunnel, build_statistical_baseline, semantic_funnel
+from domains.hsa.context.funnel_intent_rewriter import FunnelIntentRewriter, extract_json_payload
 
 
 def test_extract_json_payload_with_think_and_markdown():

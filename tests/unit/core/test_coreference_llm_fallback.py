@@ -19,7 +19,7 @@ from app.core.context.coreference_rewriter import (
     ContextualQueryRewriter,
     coreference_rewriter,
 )
-from app.core.context.aligner_node_orchestrator import orchestrate_aligner_node
+from domains.hsa.agents.aligner_node_orchestrator import orchestrate_aligner_node
 
 
 def _multi_turn_state(current_q: str):
@@ -126,7 +126,7 @@ class TestCoreferenceLLMFallbackExecution:
         mock_resp = MagicMock(content="查询康泰大药房 2024 年的结算流水明细")
 
         with patch("app.core.llm_provider.llm_provider.chat", new_callable=AsyncMock, return_value=mock_resp), \
-             patch("app.core.context.aligner_node_orchestrator.semantic_funnel.execute_alignment_flow", new_callable=AsyncMock, return_value={}) as mock_funnel:
+             patch("domains.hsa.agents.aligner_node_orchestrator.semantic_funnel.execute_alignment_flow", new_callable=AsyncMock, return_value={}) as mock_funnel:
             out = await orchestrate_aligner_node(state)
 
         assert out["current_turn_query"] == "查询康泰大药房 2024 年的结算流水明细"
@@ -139,7 +139,7 @@ class TestCoreferenceLLMFallbackExecution:
         state = _multi_turn_state(q)
 
         with patch("app.core.llm_provider.llm_provider.chat", new_callable=AsyncMock) as mock_chat, \
-             patch("app.core.context.aligner_node_orchestrator.semantic_funnel.execute_alignment_flow", new_callable=AsyncMock, return_value={}):
+             patch("domains.hsa.agents.aligner_node_orchestrator.semantic_funnel.execute_alignment_flow", new_callable=AsyncMock, return_value={}):
             out = await orchestrate_aligner_node(state)
 
         assert out["current_turn_query"] == q

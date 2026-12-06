@@ -1,5 +1,5 @@
 import asyncio
-from app.agents.agent import get_executor
+from domains.hsa.agents.agent import get_executor
 from loguru import logger
 
 async def verify():

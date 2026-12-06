@@ -7,7 +7,7 @@ tests/unit/test_coreference_and_state_machine.py
 
 import pytest
 from app.core.context.coreference_rewriter import coreference_rewriter
-from app.reporting.report_synthesizer import report_synthesizer
+from domains.hsa.reporting.report_synthesizer import report_synthesizer
 
 
 def test_turn_type_classification():

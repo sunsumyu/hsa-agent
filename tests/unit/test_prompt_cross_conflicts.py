@@ -18,7 +18,7 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-PROMPTS_DIR = REPO_ROOT / "configs" / "prompts"
+PROMPTS_DIR = REPO_ROOT / "domains" / "hsa" / "configs" / "prompts"
 
 
 def _load_all_prompts() -> Dict[str, Dict[str, Any]]:
@@ -78,18 +78,19 @@ class TestCrossPromptConflictDetection:
                 f"【Schema 事实源冲突】{prompt_id}.yaml 引用了假字段 'dscg_date'！真实物理字段为 'end_date'。"
             )
 
-    def test_core_physical_tables_declaration_in_coder(self):
-        """Coder 提示词中必须包含权威的 5 张物理主表声明。"""
-        coder_template = self.prompts["coder"]["system_template"]
-        expected_tables = [
-            "fqz_fymx_test",
-            "fqz_gz_jzsj_all_ql",
-            "fqz_all_yy_yd",
-            "fqz_admdvs",
-            "fqz_drug_mcs_info_list",
-        ]
-        for tbl in expected_tables:
-            assert tbl in coder_template, f"Coder 提示词物理清单缺少核心物理表: {tbl}"
+    def test_system_prompts_decoupled_from_hardcoded_db_tables(self):
+        """System Prompt 模板必须与具体物理表名解耦，表与字段由动态 {schema_info} 上下文注入。"""
+        for prompt_id in ("coder", "auditor", "critic", "reporter"):
+            system_tmpl = self.prompts[prompt_id]["system_template"]
+            hardcoded = re.findall(r"\bfqz_[a-z0-9_]+\b", system_tmpl, re.IGNORECASE)
+            assert not hardcoded, (
+                f"【System Prompt 硬编码耦合】{prompt_id}.yaml system_template 不得硬编码物理表名: {hardcoded}"
+            )
+
+        coder_human = self.prompts["coder"].get("human_suffix", "")
+        assert "<database_schema_context>" in coder_human and "{schema_info}" in coder_human, (
+            "coder.yaml human_suffix 必须使用 <database_schema_context> 包裹 {schema_info} 与 System 声明对齐。"
+        )
 
     # ──────────────────────────────────────────────────────────
     # 维度 3: 控制流与终止状态对齐 (Coder vs Auditor)
@@ -159,10 +160,10 @@ class TestCrossPromptConflictDetection:
     # ──────────────────────────────────────────────────────────
 
     def test_prompt_variables_match_template_placeholders(self):
-        """验证 variables 声明列表与 system_template 中的插槽严格双向匹配，杜绝参数静默丢失。"""
+        """验证 variables 声明列表与模板 (system_template + human_suffix) 中的插槽严格双向匹配，杜绝参数静默丢失。"""
         for prompt_id, data in self.prompts.items():
             declared_vars: Set[str] = set(data.get("variables", []))
-            template = data.get("system_template", "")
+            template = (data.get("system_template", "") or "") + "\n" + (data.get("human_suffix", "") or "")
 
             # 排除 messages（由 MessagesPlaceholder 处理）
             checked_vars = declared_vars - {"messages"}
@@ -170,7 +171,7 @@ class TestCrossPromptConflictDetection:
             for var in checked_vars:
                 placeholder = f"{{{var}}}"
                 assert placeholder in template, (
-                    f"【变量插槽缺失】{prompt_id}.yaml 声明了变量 '{var}'，但在 system_template 中缺少 '{placeholder}' 占位符！"
+                    f"【变量插槽缺失】{prompt_id}.yaml 声明了变量 '{var}'，但在模板中缺少 '{placeholder}' 占位符！"
                 )
 
     # ──────────────────────────────────────────────────────────
@@ -314,5 +315,18 @@ class TestCrossPromptConflictDetection:
         assert "CONCLUSION_PROMPT.format_messages" in content, (
             "【报告提示词非 SSOT】未使用 CONCLUSION_PROMPT.format_messages 渲染结论提示词！"
         )
+
+    def test_planner_system_prompt_is_static_for_kv_prefix_cache(self):
+        """Planner System 提示词必须 100% 静态以命中 KV Prefix Cache，且不得包含矛盾指令。"""
+        planner_data = self.prompts["planner"]
+        template = planner_data["system_template"]
+
+        for dynamic_slot in ("{original_question}", "{schema_info}", "{ontology}", "{experiences}"):
+            assert dynamic_slot not in template, (
+                f"【KV Cache 失效】planner.yaml system_template 包含动态插槽 {dynamic_slot}，"
+                "动态上下文应由 User/事实层注入。"
+            )
+        assert "物理无知原则" not in template
+        assert "严禁使用 SQL 语法" not in template
 
 

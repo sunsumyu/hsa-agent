@@ -1,6 +1,6 @@
 # tests/unit/infra/test_fraud_ring_fixture_builder.py
 from unittest.mock import MagicMock
-from app.infra.fraud_ring_fixture_builder import (
+from domains.hsa.infra.fraud_ring_fixture_builder import (
     build_golden_fraud_ring_rows,
     seed_fraud_rings_to_clickhouse,
     sync_fraud_rings_to_neo4j,

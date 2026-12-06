@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from langchain_core.messages import HumanMessage, AIMessage
 
 # 待提取的目标深模块
-from app.agents.planner_context_assembler import (
+from domains.hsa.agents.planner_context_assembler import (
     enrich_user_intent,
     assemble_planner_hints,
     build_planner_prompt,
@@ -21,7 +21,7 @@ from app.agents.planner_context_assembler import (
 
 def test_enrich_user_intent_with_expansion():
     """验证当 Neo4j 存在医学关键词扩展时，原查询被丰富且保留核心语意"""
-    with patch("app.agents.planner_context_assembler.expand_medical_intent") as mock_expand:
+    with patch("domains.hsa.agents.planner_context_assembler.expand_medical_intent") as mock_expand:
         mock_expand.return_value = ["限定用药", "超剂量"]
         enriched = enrich_user_intent("核查抗生素处方")
         assert "限定用药" in enriched
@@ -30,7 +30,7 @@ def test_enrich_user_intent_with_expansion():
 
 def test_enrich_user_intent_no_expansion():
     """验证无扩展词时直接原样返回"""
-    with patch("app.agents.planner_context_assembler.expand_medical_intent") as mock_expand:
+    with patch("domains.hsa.agents.planner_context_assembler.expand_medical_intent") as mock_expand:
         mock_expand.return_value = []
         enriched = enrich_user_intent("简单统计")
         assert enriched == "简单统计"
@@ -47,7 +47,7 @@ async def test_assemble_planner_hints_heavy():
 @pytest.mark.asyncio
 async def test_assemble_planner_hints_light():
     """验证 light 模式下查询 memory_hub 并组装语义与经验提示"""
-    with patch("app.agents.planner_context_assembler.memory_hub") as mock_hub:
+    with patch("domains.hsa.agents.planner_context_assembler.memory_hub") as mock_hub:
         mock_hub.query = AsyncMock(return_value=["item1"])
         mock_hub.semantic.format_for_prompt.return_value = "Schema提示内容"
         mock_hub.semantic.get_avoidance_guides.return_value = "避坑指南"
@@ -81,7 +81,7 @@ async def test_assemble_planner_context_full_flow():
         "messages": [HumanMessage(content="排查重复住院收费")],
         "metadata": {"model_id": "HEAVY"}
     }
-    with patch("app.agents.planner_context_assembler.neo4j_manager") as mock_neo4j:
+    with patch("domains.hsa.agents.planner_context_assembler.neo4j_manager") as mock_neo4j:
         mock_neo4j.get_ontology.return_value = "(:Hospital)-[:SETTLE]->(:Patient)"
 
         payload = await assemble_planner_context(state, user_input="排查重复住院收费")
@@ -89,3 +89,35 @@ async def test_assemble_planner_context_full_flow():
         assert payload.role == "planner_heavy"
         assert len(payload.prompt_messages) > 0
         assert payload.user_input_enriched != ""
+
+
+@pytest.mark.asyncio
+async def test_assemble_planner_context_skips_graph_ontology_for_sql_query():
+    """普通 SQL 审计问题不应触发 Neo4j 本体探测或向 Prompt 注入 Cypher 规则"""
+    q = "排查慢病药重复开药前10名"
+    state = {"messages": [HumanMessage(content=q)], "metadata": {"model_id": "HEAVY"}}
+    with patch("domains.hsa.agents.planner_context_assembler.neo4j_manager") as mock_neo4j:
+        mock_neo4j.get_ontology.return_value = "MATCH (p1:Patient)-[:HAS_PHONE]->(t:Phone)"
+        payload = await assemble_planner_context(state, user_input=q)
+
+        mock_neo4j.get_ontology.assert_not_called()
+        assert payload.ontology == ""
+        assert q not in str(payload.prompt_messages[0].content)
+        full_text = "\n".join(str(m.content) for m in payload.prompt_messages)
+        assert "MATCH (p1:Patient)" not in full_text
+
+
+@pytest.mark.asyncio
+async def test_assemble_planner_context_injects_graph_ontology_and_playbook_for_gang_query():
+    """团伙/图谱可视化问题才按需注入图谱本体与 Mermaid 可视化指引"""
+    q = "帮我挖一下共享手机号的欺诈团伙关系网并画出来"
+    state = {"messages": [HumanMessage(content=q)], "metadata": {"model_id": "HEAVY"}}
+    with patch("domains.hsa.agents.planner_context_assembler.neo4j_manager") as mock_neo4j:
+        mock_neo4j.get_ontology.return_value = "(:Patient)-[:HAS_PHONE]->(:Phone)"
+        payload = await assemble_planner_context(state, user_input=q)
+
+        mock_neo4j.get_ontology.assert_called_once()
+        assert "HAS_PHONE" in payload.ontology
+        dynamic_text = "\n".join(str(m.content) for m in payload.prompt_messages[1:])
+        assert "<graph_ontology>" in dynamic_text
+        assert "Mermaid" in dynamic_text

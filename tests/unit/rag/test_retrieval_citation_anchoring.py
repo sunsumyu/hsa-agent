@@ -8,7 +8,7 @@ import pytest
 
 from app.core.rag.citation_ledger import parse_citations_from_tool_output
 from app.core.rag.rag_fusion_ranker import render_rag_report
-from app.skills.federated.law_rag_tools import _render_law_report
+from domains.hsa.skills.federated.law_rag_tools import _render_law_report
 
 
 def test_render_rag_report_stamps_cite_id_and_round_trips():

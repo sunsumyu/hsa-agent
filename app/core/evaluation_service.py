@@ -238,3 +238,43 @@ class AuditEvaluationService:
             is_passing=is_pass,
             experiment_url="https://smith.langchain.com"
         )
+
+    def get_history_store(self, db_path: str = "data/eval_history.db"):
+        """Return the SQLite-backed evaluation history store."""
+        from app.core.evaluation.store import EvalHistoryStore
+
+        return EvalHistoryStore(db_path=db_path)
+
+    def run_professional_suite(
+        self,
+        dataset_path_or_suite: str,
+        *,
+        mode: str = "local",
+        min_task_completion_rate: Optional[float] = None,
+        max_hallucination_rate: Optional[float] = 0.05,
+        save: bool = True,
+        db_path: str = "data/eval_history.db",
+        limit: Optional[int] = None,
+    ):
+        """Run full 5-dimensional evaluation suite and persist report when save=True."""
+        from app.core.evaluation.models import EvalGateThresholds
+        from app.core.evaluation.runner import EvaluationSuiteRunner
+        from app.core.evaluation.store import EvalHistoryStore
+
+        thresholds = EvalGateThresholds(
+            min_task_completion_rate=(
+                self.pass_threshold if min_task_completion_rate is None else min_task_completion_rate
+            ),
+            max_hallucination_rate=max_hallucination_rate,
+        )
+        runner = EvaluationSuiteRunner(
+            store=EvalHistoryStore(db_path=db_path),
+            amount_tolerance=self.amount_tolerance,
+        )
+        return runner.run_suite(
+            dataset_path_or_suite,
+            mode=mode,
+            thresholds=thresholds,
+            limit=limit,
+            save=save,
+        )

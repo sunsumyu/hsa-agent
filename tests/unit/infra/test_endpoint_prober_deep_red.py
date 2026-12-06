@@ -37,6 +37,44 @@ async def test_endpoint_ping_probe_openai_success():
         mock_chat.ainvoke.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_endpoint_ping_probe_anthropic_normalizes_url(monkeypatch):
+    """测试 Anthropic Provider 探活自动剥离 /v1/messages，避免 404"""
+    from app.core.schemas import EndpointConfig
+    from app.infra.llm_factory import LLMFactory
+
+    ep = EndpointConfig(
+        id="ppio-premium",
+        provider="anthropic",
+        model_name="zai-org/glm-5.3-flash",
+        family="glm",
+        platform="anthropic",
+        api_key_env="PPIO_LLM_API_KEY",
+        base_url_env="PPIO_LLM_API_URL",
+    )
+    monkeypatch.setenv("PPIO_LLM_API_KEY", "sk-ppio-key")
+    monkeypatch.setenv("PPIO_LLM_API_URL", "https://api.ppio.com/anthropic/v1/messages")
+
+    # 1. 使用真实 LLMFactory 接缝
+    probe_real = EndpointPingProbe(factory=LLMFactory())
+    mock_anthropic = AsyncMock()
+    mock_anthropic.ainvoke.return_value = MagicMock(content="pong")
+
+    with patch("langchain_anthropic.ChatAnthropic", return_value=mock_anthropic) as cls_mock:
+        ok = await probe_real.ping_endpoint("ppio-premium", ep)
+        assert ok is True
+        assert cls_mock.call_args.kwargs["anthropic_api_url"] == "https://api.ppio.com/anthropic"
+
+    # 2. 注入自定义 factory 返回带 /v1/messages 的原始 URL 时仍应安全清洗
+    mock_factory = MagicMock()
+    mock_factory.resolve_credentials.return_value = ("sk-ppio-key", "https://api.ppio.com/anthropic/v1/messages")
+    probe_injected = EndpointPingProbe(factory=mock_factory)
+    with patch("langchain_anthropic.ChatAnthropic", return_value=mock_anthropic) as cls_mock2:
+        ok2 = await probe_injected.ping_endpoint("ppio-premium", ep)
+        assert ok2 is True
+        assert cls_mock2.call_args.kwargs["anthropic_api_url"] == "https://api.ppio.com/anthropic"
+
+
 def test_endpoint_healing_coordinator_detection_and_heal():
     """测试自愈协调器冷却状态检测与自愈恢复"""
     coordinator = EndpointHealingCoordinator()

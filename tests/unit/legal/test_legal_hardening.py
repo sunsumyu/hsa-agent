@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.api.legal_stream_coordinator import LegalStreamCoordinator
+from domains.legal.api.legal_stream_coordinator import LegalStreamCoordinator
 from domains.legal.agents.fact_extractor import extract_case_metrics
 from domains.legal.gates.estoppel_detector import EstoppelDetector
 from domains.legal.gates.legal_logic_gate import LegalLogicGate
@@ -148,7 +148,7 @@ async def test_law_grounding_rag_merge_and_citation_audit(monkeypatch):
         "1. [CITE:law_1234abcd] [来源: 法律/中华人民共和国民法典.pdf | 第120页] | [哈希: aabbccddeeff]\n"
         "   条文: 《中华人民共和国民法典》第六百七十九条 自然人之间的借款合同，自贷款人提供借款时成立。\n"
     )
-    with patch("app.skills.federated.law_rag_tools.query_law_database") as mock_tool:
+    with patch("domains.hsa.skills.federated.law_rag_tools.query_law_database") as mock_tool:
         mock_tool.ainvoke = AsyncMock(return_value=fake_rag_output)
         ctx, ledger = await retrieve_grounded_statutes("民间借贷纠纷", "自然人借款合意与交付")
 
@@ -205,8 +205,8 @@ async def test_coordinator_cause_safety_checkpointer_and_degraded_notice():
     assert coord._detect_cause("持借条要求归还借款10万元") == "民间借贷纠纷"
 
     with (
-        patch("app.api.legal_stream_coordinator.contract_reviewer.areview", new=AsyncMock(return_value=("审查正文", {"prompt": 0, "completion": 0, "degraded": True, "degrade_reason": "timeout_35.0s"}))),
-        patch("app.api.legal_stream_coordinator.history_manager.save_turn"),
+        patch("domains.legal.api.legal_stream_coordinator.contract_reviewer.areview", new=AsyncMock(return_value=("审查正文", {"prompt": 0, "completion": 0, "degraded": True, "degrade_reason": "timeout_35.0s"}))),
+        patch("domains.legal.api.legal_stream_coordinator.history_manager.save_turn"),
     ):
         chunks = [
             c

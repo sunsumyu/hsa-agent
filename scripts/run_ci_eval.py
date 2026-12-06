@@ -49,15 +49,68 @@ def _run_legal_benchmark_gate(threshold: float) -> bool:
     return report.overall_pass_rate >= threshold and report.total_cases > 0
 
 
+def _print_professional_scorecard(report, compare_last: bool, store) -> None:
+    """Print 5-dimensional evaluation scorecard and optional regression diff."""
+    s = report.summary
+    fmt_pct = lambda v: f"{v:.2%}" if v is not None else "未采样"
+    fmt_ms = lambda v: f"{v:.1f}ms" if v is not None else "未采样"
+    print("=" * 72)
+    print(f"📊 Argus 5 维专业评测计分卡 | Run: {report.run_id} | Suite: {report.suite_name} ({report.mode})")
+    print("=" * 72)
+    print(f"1. 任务完成率:   {s.task_completion_rate:.2%} ({s.passed_cases}/{s.total_cases})")
+    print(f"2. 工具成功率:   首轮 {fmt_pct(s.tool_first_pass_rate)} | 终态 {fmt_pct(s.tool_final_success_rate)} (总调用: {s.tool_calls_total})")
+    print(f"3. 首 Token 耗时: P50 {fmt_ms(s.ttft_p50_ms)} | P95 {fmt_ms(s.ttft_p95_ms)} | E2E均值 {s.e2e_avg_ms:.1f}ms")
+    print(f"4. 幻觉比例:     总 {s.hallucination_rate:.2%} (数值 {s.numeric_hallucination_rate:.2%}, 引文 {s.citation_hallucination_rate:.2%}, 误调 {s.tool_hallucination_rate:.2%})")
+    print(f"5. 调用成本:     总 ${s.total_cost_usd:.6f} | 单题均 ${s.avg_cost_usd_per_case:.6f} | Tokens {s.total_tokens:,}")
+    if report.gate_failures:
+        print("门禁未通过项:")
+        for msg in report.gate_failures:
+            print(f"  - {msg}")
+    if compare_last and store is not None:
+        runs = store.list_runs(limit=2, suite_name=report.suite_name)
+        if len(runs) >= 2:
+            diff = store.compare_runs(runs[1].run_id, runs[0].run_id)
+            print(f"对比上一次 ({runs[1].run_id}): gate={diff.gate_changed}, delta={diff.metric_deltas}")
+    print("=" * 72)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Argus 自动化评测与数据飞轮同步工具")
-    parser.add_argument("--mode", choices=["local", "cloud", "legal"], default="local", help="评测模式：local(医保脱机)、cloud(云端) 或 legal(法律门禁)")
+    parser.add_argument("--mode", choices=["local", "cloud", "legal", "live"], default="local", help="评测模式：local(医保脱机)、cloud(云端)、legal(法律门禁) 或 live(端到端实跑)")
     parser.add_argument("--dataset", default="tests/eval/golden_dataset.json", help="数据集路径或云端名称")
     parser.add_argument("--sync", help="同步本地 JSON 用例集到 LangSmith 云端 (传入 JSON 路径)")
     parser.add_argument("--name", default="medical-audit-golden-cases", help="同步到云端时的目标数据集名称")
     parser.add_argument("--threshold", type=float, default=0.90, help="发布合格门禁阈值 (默认 0.90 即 90%)")
     parser.add_argument("--include-legal", action="store_true", help="在 local/cloud 模式下同时执行法律对抗门禁")
+    parser.add_argument("--professional", action="store_true", help="启用 5 维专业评测计分卡模式")
+    parser.add_argument("--save", action="store_true", help="将评测结果持久化至 data/eval_history.db")
+    parser.add_argument("--export-md", help="导出 Markdown 5 维评测报告到指定路径")
+    parser.add_argument("--max-hallucination", type=float, default=0.05, help="最大允许幻觉率门限 (默认 0.05)")
+    parser.add_argument("--compare-last", action="store_true", help="与同套件最近一次历史记录做回归对比")
     args = parser.parse_args()
+
+    if args.professional or args.mode == "live":
+        register_services()
+        eval_svc = ServiceProvider.resolve("evaluation_service")
+        eval_svc.pass_threshold = args.threshold
+        target = "legal_benchmark" if args.mode == "legal" else args.dataset
+        report = eval_svc.run_professional_suite(
+            target,
+            mode=args.mode,
+            min_task_completion_rate=args.threshold,
+            max_hallucination_rate=args.max_hallucination,
+            save=(args.save or args.compare_last),
+        )
+        store = eval_svc.get_history_store() if (args.save or args.compare_last) else None
+        _print_professional_scorecard(report, args.compare_last, store)
+        if args.export_md:
+            from app.core.evaluation.runner import EvaluationSuiteRunner
+
+            md_text = EvaluationSuiteRunner.export_markdown_report(report)
+            with open(args.export_md, "w", encoding="utf-8") as mf:
+                mf.write(md_text)
+            print(f"📝 Markdown 评测报告已导出: {args.export_md}")
+        sys.exit(0 if report.gate_passed else 1)
 
     if args.mode == "legal":
         ok = _run_legal_benchmark_gate(args.threshold)

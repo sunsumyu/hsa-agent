@@ -284,6 +284,27 @@
         return '❌';
     }
 
+    function formatBytes(bytes) {
+        const val = Number(bytes || 0);
+        if (val < 1024) return `${val} B`;
+        if (val < 1024 * 1024) return `${(val / 1024).toFixed(1)} KB`;
+        if (val < 1024 * 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(1)} MB`;
+        return `${(val / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    function renderLayerMetrics(layer, bigId, subId, backendId) {
+        if (typeof layer.total_items === 'number') {
+            document.getElementById(bigId).textContent = layer.total_items.toLocaleString();
+            const hitPct = ((layer.hit_rate || 0) * 100).toFixed(1);
+            const sizeStr = formatBytes(layer.storage_size_bytes || 0);
+            document.getElementById(subId).textContent = `${layer.status} · 命中率 ${hitPct}% · ${sizeStr}`;
+        } else {
+            document.getElementById(bigId).textContent = statusIcon(layer.status);
+            document.getElementById(subId).textContent = layer.status;
+        }
+        document.getElementById(backendId).textContent = layer.backend;
+    }
+
     function badgeClass(s) {
         if (!s) return 'offline';
         const su = s.toUpperCase();
@@ -313,16 +334,10 @@
             document.getElementById('l0-backend').textContent = l0.backend;
 
             // L1 Semantic
-            const l1 = d.layers.l1_semantic;
-            document.getElementById('l1-status-icon').textContent = statusIcon(l1.status);
-            document.getElementById('l1-status').textContent = l1.status;
-            document.getElementById('l1-backend').textContent = l1.backend;
+            renderLayerMetrics(d.layers.l1_semantic, 'l1-status-icon', 'l1-status', 'l1-backend');
 
             // L2 Episodic
-            const l2 = d.layers.l2_episodic;
-            document.getElementById('l2-status-icon').textContent = statusIcon(l2.status);
-            document.getElementById('l2-status').textContent = l2.status;
-            document.getElementById('l2-backend').textContent = l2.backend;
+            renderLayerMetrics(d.layers.l2_episodic, 'l2-status-icon', 'l2-status', 'l2-backend');
 
             // L3 Perceptual
             const l3 = d.layers.l3_perceptual;
@@ -339,6 +354,8 @@
             document.getElementById('model-mode').textContent = infra.model_mode;
 
             // Overall badge
+            const l1 = d.layers.l1_semantic;
+            const l2 = d.layers.l2_episodic;
             const overallBadge = document.getElementById('overall-badge');
             const allOnline = l1.status === 'ONLINE' && l2.status === 'ONLINE';
             const hasDegraded = l3.status.includes('DEGRADED');

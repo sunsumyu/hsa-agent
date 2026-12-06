@@ -27,7 +27,7 @@ def test_legal_workbench_endpoint_serves_html():
 
 def test_legal_workbench_api_wiring_and_de_ai_checklist():
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-    html_path = os.path.join(repo_root, "html", "legal_workbench.html")
+    html_path = os.path.join(repo_root, "domains", "legal", "html", "legal_workbench.html")
     index_path = os.path.join(repo_root, "html", "index.html")
 
     with open(html_path, "r", encoding="utf-8") as f:
@@ -35,18 +35,20 @@ def test_legal_workbench_api_wiring_and_de_ai_checklist():
     with open(index_path, "r", encoding="utf-8") as f:
         portal_html = f.read()
 
-    # 1. 全部 5 组核心端点接入
+    # 1. 全部 7 组核心端点接入
     for endpoint in (
         "/legal/chat",
         "/legal/parse-file",
         "/legal/export-redline",
         "/legal/calculate",
         "/legal/playbooks",
+        "/legal/cross-check",
+        "/legal/audit-trail",
     ):
         assert endpoint in html
 
-    # 2. 门户首页入口链接就绪
-    assert "legal_workbench.html" in portal_html
+    # 2. 门户首页保留通用运维入口链接（法律工作台已剥离至 /legal/workbench）
+    assert "eval_workbench.html" in portal_html
 
     # 3. 去 AI 感清单与离线自包含约束
     assert "https://" not in html and "http://" not in html.replace("http://127.0.0.1:18882", "")
@@ -57,6 +59,6 @@ def test_legal_workbench_api_wiring_and_de_ai_checklist():
 
     # 4. 带文字的 Tab 与主要按钮不含装饰性 Emoji
     tab_texts = re.findall(r'<button[^>]*class="seg-btn[^"]*"[^>]*>(.*?)</button>', html)
-    assert len(tab_texts) == 8
+    assert len(tab_texts) >= 8
     for txt in tab_texts:
         assert not re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", txt)

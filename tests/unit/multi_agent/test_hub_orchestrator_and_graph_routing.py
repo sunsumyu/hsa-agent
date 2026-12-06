@@ -2,14 +2,14 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from langchain_core.messages import HumanMessage
-from app.multi_agent.contracts import (
+from domains.hsa.multi_agent.contracts import (
     ExecutionTier,
     GraphClueArtifact,
     ReviewVerdictArtifact,
     SQLAuditArtifact,
 )
-from app.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
-from app.orchestration.graph_route_coordinator import route_aligner_post
+from domains.hsa.multi_agent.hub_orchestrator import MultiAgentHubOrchestrator
+from domains.hsa.orchestration.graph_route_coordinator import route_aligner_post
 
 
 def test_route_aligner_post_dispatches_l2_to_multi_agent_hub():
@@ -126,40 +126,46 @@ async def test_hub_orchestrator_skips_graph_for_multi_dimension_sweep():
 
 @pytest.mark.asyncio
 async def test_aligner_stamps_execution_tier_l2_and_l0_fast():
-    from app.core.context.aligner_node_orchestrator import orchestrate_aligner_node
+    from domains.hsa.agents.aligner_node_orchestrator import orchestrate_aligner_node
 
     l2_state = {
         "messages": [HumanMessage(content="排查共用手机号团伙骗保")],
         "metadata": {"session_id": "s-l2"},
     }
-    with patch(
-        "app.core.context.coreference_rewriter.coreference_rewriter.resolve_coreference",
-        return_value=("排查共用手机号团伙骗保", "QUERY", []),
-    ):
-        with patch(
-            "app.core.context.funnel.semantic_funnel.execute_alignment_flow",
+    with (
+        patch("domains.hsa.infra.db_conn.is_clickhouse_in_cooldown", return_value=False),
+        patch(
+            "app.core.context.coreference_rewriter.coreference_rewriter.resolve_coreference",
+            return_value=("排查共用手机号团伙骗保", "QUERY", []),
+        ),
+        patch(
+            "domains.hsa.context.funnel.semantic_funnel.execute_alignment_flow",
             new_callable=AsyncMock,
             return_value={"temp_table": None, "explanation": "ok"},
-        ):
-            res_l2 = await orchestrate_aligner_node(l2_state)
-            assert res_l2["metadata"]["execution_tier"] == ExecutionTier.L2_MULTI_AGENT.value
+        ),
+    ):
+        res_l2 = await orchestrate_aligner_node(l2_state)
+        assert res_l2["metadata"]["execution_tier"] == ExecutionTier.L2_MULTI_AGENT.value
 
     l0_state = {
         "messages": [HumanMessage(content="查询男性用妇科药")],
         "metadata": {"fast_route_id": "rule_male_gynecology"},
     }
-    with patch(
-        "app.core.context.coreference_rewriter.coreference_rewriter.resolve_coreference",
-        return_value=("查询男性用妇科药", "QUERY", []),
+    with (
+        patch("domains.hsa.infra.db_conn.is_clickhouse_in_cooldown", return_value=False),
+        patch(
+            "app.core.context.coreference_rewriter.coreference_rewriter.resolve_coreference",
+            return_value=("查询男性用妇科药", "QUERY", []),
+        ),
     ):
         res_l0 = await orchestrate_aligner_node(l0_state)
         assert res_l0["metadata"]["execution_tier"] == ExecutionTier.L0_FAST.value
 
 
 def test_agent_graph_and_stream_renderer_include_multi_agent_hub():
-    from app.orchestration.agent_graph import workflow
+    from domains.hsa.orchestration.agent_graph import workflow
     from app.api.stream_protocol_renderer import StreamProtocolRenderer
 
     assert "MULTI_AGENT_HUB" in workflow.nodes
     packets = StreamProtocolRenderer().render_node_status("MULTI_AGENT_HUB", "MULTI_AGENT_HUB")
-    assert any("异构多专家协同中枢" in p for p in packets)
+    assert any("多维度并发核查" in p for p in packets)

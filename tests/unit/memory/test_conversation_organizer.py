@@ -207,7 +207,7 @@ def test_session_organize_and_split_rest_api(tmp_path, monkeypatch):
     assert len(org_data["topics"]) == 2
     assert len(org_data["noise_turns"]) == 2
 
-    resp_topics = client.get("/ins-fqz/agent/sessions/api_mix/topics")
+    resp_topics = client.get("/agent/sessions/api_mix/topics")
     assert resp_topics.status_code == 200
     assert resp_topics.json()["data"]["organized"] is True
     assert len(resp_topics.json()["data"]["turns"]) == 6

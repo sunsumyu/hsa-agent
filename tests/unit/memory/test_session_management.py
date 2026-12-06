@@ -186,7 +186,7 @@ def test_session_rest_api_endpoints_and_envelopes(tmp_path, monkeypatch):
     assert resp_list.status_code == 200
     assert resp_list.json()["data"]["total"] == 1
 
-    resp_detail = client.get("/ins-fqz/agent/sessions/api_s1")
+    resp_detail = client.get("/agent/sessions/api_s1")
     assert resp_detail.status_code == 200
     detail = resp_detail.json()["data"]
     assert detail["session_id"] == "api_s1"
@@ -241,9 +241,10 @@ async def test_sse_session_title_and_coordinator_background_scheduling(tmp_path)
     mock_req.query_params = {}
     mock_bg = MagicMock(spec=BackgroundTasks)
 
+    import domains.hsa.api.hsa_stream_coordinator  # noqa: F401
     with (
-        patch("app.api.chat_stream_coordinator.get_graph_executor", return_value=(mock_executor, "qwen-max")),
-        patch("app.api.chat_stream_coordinator.session_store", store),
+        patch("domains.hsa.api.hsa_stream_coordinator.get_graph_executor", return_value=(mock_executor, "qwen-max")),
+        patch("domains.hsa.api.hsa_stream_coordinator.session_store", store),
         patch("app.core.memory.history.HistoryManager.get_history", return_value=[]),
         patch("app.core.memory.history.HistoryManager.save_turn"),
         patch("app.core.memory.history.HistoryManager.dump_debug_history"),

@@ -357,8 +357,16 @@ class ConversationOrganizer:
         prompt = f"默认业务领域: {domain}\n总轮次: {len(turns)}\n{digest}"
         req_msgs = [SystemMessage(content=_ORGANIZE_SYSTEM_PROMPT), HumanMessage(content=prompt)]
         try:
+            from langchain_core.runnables import Runnable
+            from app.core.observability import build_obs_config
+
             llm = self._resolve_llm()
-            response = await asyncio.wait_for(llm.ainvoke(req_msgs), timeout=timeout_seconds)
+            if isinstance(llm, Runnable):
+                obs_config = build_obs_config(None, "conversation_organizer", {"session_id": domain})
+                coro = llm.ainvoke(req_msgs, config=obs_config)
+            else:
+                coro = llm.ainvoke(req_msgs)
+            response = await asyncio.wait_for(coro, timeout=timeout_seconds)
             parsed = _parse_llm_json(str(getattr(response, "content", response)))
             if parsed is None or (not parsed.get("topics") and not parsed.get("noise_turns")):
                 return organize_heuristically(turns, default_domain=domain)

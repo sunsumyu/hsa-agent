@@ -19,13 +19,13 @@ tests/unit/test_contradiction_self_healing_simulation.py
 import pytest
 from loguru import logger
 
-from app.core.planning.audit_intent_planner import AuditIntentPlanner, AuditArchetype
+from domains.hsa.planning.audit_intent_planner import AuditIntentPlanner, AuditArchetype
 from app.core.guardrails.contradiction_detector import ContradictionDetector
 from app.core.context.gates import QualityGate
-from app.agents.coder_quality_guard import check_pre_execution_gate
-from app.orchestration.graph_route_coordinator import route_sqlexec_post, route_critic_post
-from app.core.reflection.audit_reflection_engine import AuditReflectionEngine
-from app.agents.reflection_diagnostic_policy import ReflectionDiagnosticPolicy
+from domains.hsa.agents.coder_quality_guard import check_pre_execution_gate
+from domains.hsa.orchestration.graph_route_coordinator import route_sqlexec_post, route_critic_post
+from domains.hsa.reflection.audit_reflection_engine import AuditReflectionEngine
+from domains.hsa.agents.reflection_agent import ReflectionDiagnosticPolicy
 
 
 @pytest.fixture(autouse=True)

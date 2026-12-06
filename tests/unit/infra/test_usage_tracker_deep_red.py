@@ -147,3 +147,42 @@ class TestUsageTrackerDeepModules:
         blocked_out, err_out = tracker.check_role_budget("planner", input_tokens=500, output_tokens=1200)
         assert blocked_out is False
         assert "严重超限" in err_out
+
+    def test_governor_resets_and_recovers_zero_stability_score(self):
+        configs = {
+            "m1": ModelConfig(
+                id="m1",
+                provider="test",
+                model_name="m1",
+                family="test",
+                platform="test",
+                api_key_env="TEST_KEY",
+                daily_quota=1000,
+                rpm_limit=10,
+                tpm_limit=5000,
+                is_active=True,
+            )
+        }
+        blacklist_expiry = {}
+        stability_scores = {}
+
+        gov = ModelHealthGovernor(
+            model_configs=configs,
+            blacklist_expiry=blacklist_expiry,
+            stability_scores=stability_scores,
+        )
+
+        # 1. 403 熔断将稳定性扣至 0.0 后，reset_blacklists 必须将分数恢复为 1.0
+        gov.record_failure("m1", error_code="HTTP 403 NOT_ENOUGH_BALANCE")
+        assert gov.get_stability_score("m1") == 0.0
+        gov.reset_blacklists()
+        assert configs["m1"].is_active is True
+        assert gov.get_stability_score("m1") == 1.0
+
+        # 2. 黑名单自然过期解除时，稳定性分不得继续卡在 0.0
+        gov.record_failure("m1", error_code="HTTP 403 NOT_ENOUGH_BALANCE")
+        assert gov.get_stability_score("m1") == 0.0
+        blacklist_expiry["m1"] = 1.0  # 已过期时间戳
+        allowed, _, _, _ = gov.check_limit("m1", daily_usage=0, daily_requests=0, current_rpm=0, current_tpm=0)
+        assert allowed is True
+        assert gov.get_stability_score("m1") >= 0.5

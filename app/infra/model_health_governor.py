@@ -95,8 +95,15 @@ class ModelHealthGovernor:
             return
 
         current = self.get_stability_score(target_id)
-        deduction = 0.2
-        self.stability_scores[target_id] = max(0.0, current - deduction)
+        err_lower = error_code.lower()
+        is_rate_limit = any(
+            k in err_lower
+            for k in ["429", "rate limit", "too many requests", "rpm", "tpm", "concurrency", "并发", "流量控制"]
+        )
+        if is_rate_limit:
+            self.stability_scores[target_id] = max(0.2, current - 0.05)
+        else:
+            self.stability_scores[target_id] = max(0.0, current - 0.2)
         if on_persist:
             on_persist()
         logger.warning(f"!!! [健康降级] 节点 {target_id} 稳定性扣分: {current:.2f} -> {self.stability_scores[target_id]:.2f}")
@@ -143,10 +150,7 @@ class ModelHealthGovernor:
         if not model_cfg.is_active:
             expiry = self.blacklist_expiry.get(model_id, 0)
             if now > expiry:
-                model_cfg.is_active = True
-                self.blacklist_expiry.pop(model_id, None)
-                if on_persist:
-                    on_persist()
+                self._release_expired_blacklist(model_id, model_cfg, on_persist)
                 logger.info(f"✅ [黑名单到期] 模型 {model_id} 拉黑已自动解除，重新就绪。")
             else:
                 remaining = int(expiry - now)
@@ -154,9 +158,7 @@ class ModelHealthGovernor:
         elif model_id in self.blacklist_expiry:
             expiry = self.blacklist_expiry[model_id]
             if now > expiry:
-                self.blacklist_expiry.pop(model_id, None)
-                if on_persist:
-                    on_persist()
+                self._release_expired_blacklist(model_id, model_cfg, on_persist)
             else:
                 model_cfg.is_active = False
                 remaining = int(expiry - now)
@@ -180,10 +182,26 @@ class ModelHealthGovernor:
 
         return True, daily_usage, model_cfg.daily_quota, "配额充足"
 
+    def _release_expired_blacklist(
+        self,
+        model_id: str,
+        model_cfg: ModelConfig,
+        on_persist: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """解除到期黑名单并将零分僵尸节点恢复为最低可用健康分。"""
+        model_cfg.is_active = True
+        self.blacklist_expiry.pop(model_id, None)
+        if self.stability_scores.get(model_id, 1.0) <= 0.0:
+            self.stability_scores[model_id] = 0.5
+        if on_persist:
+            on_persist()
+
     def reset_blacklists(self, on_persist: Optional[Callable[[], None]] = None) -> None:
-        """强制重置全部黑名单"""
+        """强制重置全部黑名单并恢复健康分"""
         logger.info(">>> [算力治理] 正在执行全量黑名单清零，重启算力寻回流程。")
         self.blacklist_expiry.clear()
+        for mid in list(self.stability_scores.keys()):
+            self.stability_scores[mid] = 1.0
         for cfg in self.model_configs.values():
             cfg.is_active = True
             cfg.last_error = None

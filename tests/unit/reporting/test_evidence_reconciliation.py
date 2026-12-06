@@ -10,7 +10,7 @@ tests/unit/reporting/test_evidence_reconciliation.py
 """
 import pytest
 
-from app.reporting.reporter_node_orchestrator import reconcile_evidence_counts
+from domains.hsa.reporting.reporter_node_orchestrator import reconcile_evidence_counts
 
 
 def test_mismatch_returns_warning_with_lost_count():

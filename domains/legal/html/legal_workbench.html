@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Argus 法律智能体实务工作台</title>
+  <style>
+    :root {
+      --bg-canvas: #f5f4f0;
+      --bg-stage: #ffffff;
+      --bg-recessed: #ecebe6;
+      --bg-subtle: #faf9f6;
+      --ink-primary: #1a1d21;
+      --ink-secondary: #525866;
+      --ink-muted: #7b818f;
+      --border-hairline: #e4e2dc;
+      --border-control: #cfccc4;
+      --navy: #1e3a5f;
+      --navy-hover: #162c49;
+      --navy-tint: rgba(30, 58, 95, 0.07);
+      --crimson: #b91c1c;
+      --crimson-tint: rgba(185, 28, 28, 0.08);
+      --shadow-stage: 0 1px 2px rgba(26, 29, 33, 0.04), 0 12px 32px -8px rgba(26, 29, 33, 0.07);
+      --shadow-pill: 0 1px 3px rgba(26, 29, 33, 0.1), 0 1px 1px rgba(26, 29, 33, 0.05);
+      --shadow-btn: 0 1px 2px rgba(26, 29, 33, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 20px 24px 36px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+    }
+
+    .brand-meta {
+      font-size: 0.8125rem;
+      color: var(--ink-secondary);
+    }
+
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      position: relative;
+      flex-wrap: wrap;
+    }
+
+    /* 原生分段控制器：浅灰内陷底轨 + 纯白微投影悬浮滑块 */
+    .segmented-track {
+      display: inline-flex;
+      flex-wrap: wrap;
+      background: var(--bg-recessed);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 500;
+      padding: 7px 14px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .seg-btn:hover { color: var(--ink-primary); }
+
+    .seg-btn.active {
+      background: var(--bg-stage);
+      color: var(--ink-primary);
+      font-weight: 600;
+      box-shadow: var(--shadow-pill);
+    }
+
+    .btn-ghost {
+      appearance: none;
+      border: 1px solid var(--border-control);
+      background: var(--bg-stage);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(26, 29, 33, 0.04);
+      transition: border-color 0.15s ease, transform 0.08s ease;
+    }
+
+    .btn-ghost:hover { border-color: var(--navy); }
+    .btn-ghost:active { transform: translateY(1px); }
+
+    .settings-popover {
+      display: none;
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: 320px;
+      background: var(--bg-stage);
+      border: 1px solid var(--border-control);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: var(--shadow-stage);
+      z-index: 30;
+    }
+
+    .settings-popover.open { display: block; }
+
+    /* 单一核心舞台卡片（占首屏有效面积 >= 70%） */
+    .stage-card {
+      background: var(--bg-stage);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      box-shadow: var(--shadow-stage);
+      min-height: calc(100vh - 120px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel { display: none; flex: 1; }
+    .panel.active { display: flex; flex-direction: column; flex: 1; }
+
+    .split-canvas {
+      display: grid;
+      grid-template-columns: minmax(340px, 42%) minmax(0, 1fr);
+      flex: 1;
+      min-height: 580px;
+    }
+
+    @media (max-width: 900px) {
+      .split-canvas { grid-template-columns: 1fr; }
+      .pane-left { border-right: 0 !important; border-bottom: 1px solid var(--border-hairline); }
+    }
+
+    .pane-left {
+      padding: 24px;
+      border-right: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: var(--bg-subtle);
+    }
+
+    .pane-right {
+      padding: 24px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .row-inline {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    label.field-label {
+      display: block;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    input[type="date"],
+    select,
+    textarea {
+      width: 100%;
+      font-family: inherit;
+      font-size: 0.9rem;
+      color: var(--ink-primary);
+      background: var(--bg-stage);
+      border: 1px solid var(--border-control);
+      border-radius: 9px;
+      padding: 9px 12px;
+      outline: none;
+      box-shadow: inset 0 1px 2px rgba(26, 29, 33, 0.03);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--navy);
+      box-shadow: 0 0 0 3px var(--navy-tint);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 180px;
+      line-height: 1.65;
+    }
+
+    .btn-primary {
+      appearance: none;
+      border: 1px solid #162c49;
+      background: var(--navy);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      padding: 9px 18px;
+      border-radius: 9px;
+      cursor: pointer;
+      box-shadow: var(--shadow-btn);
+      transition: background 0.15s ease, transform 0.08s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-primary:hover { background: var(--navy-hover); }
+    .btn-primary:active { transform: translateY(1px); }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .kbd-hint { display: none; }
+    @media (hover: hover) and (min-width: 900px) {
+      .kbd-hint {
+        display: inline-block;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.18);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        font-weight: 400;
+      }
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: var(--bg-recessed);
+      color: var(--ink-secondary);
+    }
+
+    .badge.navy { background: var(--navy-tint); color: var(--navy); }
+    .badge.crimson { background: var(--crimson-tint); color: var(--crimson); }
+
+    .alert-box {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border-left: 3px solid var(--navy);
+      background: var(--navy-tint);
+      font-size: 0.875rem;
+    }
+
+    .alert-box.danger {
+      border-left-color: var(--crimson);
+      background: var(--crimson-tint);
+      color: #7f1d1d;
+    }
+
+    .dropzone {
+      border: 1.5px dashed var(--border-control);
+      border-radius: 12px;
+      background: var(--bg-stage);
+      padding: 28px 18px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--navy);
+      background: var(--navy-tint);
+    }
+
+    .stream-timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .stage-block {
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .stage-block:last-child { border-bottom: 0; }
+
+    .stage-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .prose {
+      font-size: 0.92rem;
+      color: var(--ink-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+
+    .data-table th, .data-table td {
+      padding: 8px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: top;
+    }
+
+    .data-table th {
+      color: var(--ink-secondary);
+      font-weight: 600;
+      background: var(--bg-subtle);
+    }
+
+    .metric-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 16px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .metric-cell .val {
+      font-size: 1.35rem;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--navy);
+    }
+
+    .metric-cell .lbl {
+      font-size: 0.78rem;
+      color: var(--ink-secondary);
+      margin-top: 2px;
+    }
+
+    .checkbox-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.85rem;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+
+    .empty-hint {
+      color: var(--ink-muted);
+      font-size: 0.9rem;
+      padding: 32px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Argus 法律智能体工作台</h1>
+        <span class="brand-meta">神经符号法理门禁 · 离线 OCR 质证 · Word 修订导出 · 定量司法精算</span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="segmented-track" role="tablist" aria-label="法律作业模式">
+          <button type="button" class="seg-btn active" data-tab="dialectic">案情辩法</button>
+          <button type="button" class="seg-btn" data-tab="evidence">卷宗与 OCR</button>
+          <button type="button" class="seg-btn" data-tab="redline">合同红线与批注</button>
+          <button type="button" class="seg-btn" data-tab="calculator">司法定量精算</button>
+          <button type="button" class="seg-btn" data-tab="crosscheck">交叉证据审计</button>
+          <button type="button" class="seg-btn" data-tab="audittrail">合规审计链</button>
+        </div>
+
+        <button type="button" class="btn-ghost" id="btn-toggle-settings">连接与隔离配置</button>
+        <div class="settings-popover" id="settings-popover">
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div>
+              <label class="field-label" for="cfg-api-base">后端服务地址（留空默认同源）</label>
+              <input type="text" id="cfg-api-base" placeholder="例如 http://127.0.0.1:18882" />
+            </div>
+            <div>
+              <label class="field-label" for="cfg-tenant">律所 / 租户标识（X-Tenant-Id）</label>
+              <input type="text" id="cfg-tenant" placeholder="default" />
+            </div>
+            <div>
+              <label class="field-label" for="cfg-user">经办律师标识（X-User-Id）</label>
+              <input type="text" id="cfg-user" placeholder="default" />
+            </div>
+            <div>
+              <label class="field-label" for="cfg-token">访问令牌（Bearer Token，可选）</label>
+              <input type="text" id="cfg-token" placeholder="未启用鉴权可留空" />
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+              <button type="button" class="btn-ghost" id="btn-save-settings">应用配置</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage-card">
+      <!-- 1. 案情辩法面板 -->
+      <section class="panel active" id="panel-dialectic">
+        <div class="split-canvas">
+          <div class="pane-left">
+            <div class="section-head">
+              <h2>涉案陈述与参数</h2>
+              <span class="badge navy" id="chat-thread-badge">会话: web-legal-01</span>
+            </div>
+
+            <div class="row-inline">
+              <div style="flex:1; min-width:160px;">
+                <label class="field-label" for="chat-cause">案由分类</label>
+                <select id="chat-cause">
+                  <option value="民间借贷纠纷">民间借贷纠纷</option>
+                  <option value="买卖合同纠纷">买卖合同纠纷</option>
+                  <option value="房屋租赁合同纠纷">房屋租赁合同纠纷</option>
+                  <option value="建设工程施工合同纠纷">建设工程施工合同纠纷</option>
+                  <option value="劳动争议纠纷">劳动争议纠纷</option>
+                  <option value="机动车交通事故责任纠纷">机动车交通事故责任纠纷</option>
+                  <option value="公司股东出资与损害公司利益纠纷">公司股东出资与损害公司利益纠纷</option>
+                  <option value="知识产权与商业秘密侵权纠纷">知识产权与商业秘密侵权纠纷</option>
+                  <option value="民商事综合纠纷">民商事综合纠纷</option>
+                </select>
+              </div>
+              <div style="flex:1; min-width:140px;">
+                <label class="field-label" for="chat-thread">案件编号</label>
+                <input type="text" id="chat-thread" value="web-legal-01" />
+              </div>
+            </div>
+
+            <div>
+              <label class="field-label" for="chat-input">案情事实、证据摘录与诉讼请求</label>
+              <textarea id="chat-input" placeholder="例如：2023年9月1日，张三向李四借款20万元并出具借条，约定年利率24%，另收每月服务费2%，有招商银行转账回单。2024年3月1日到期后经多次催告未还，现于2024年11月起诉要求归还本息。"></textarea>
+            </div>
+
+            <div class="row-inline" style="justify-content:space-between;">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="chat-hitl" />
+                启用缺证挂起人工补证
+              </label>
+              <button type="button" class="btn-primary" id="btn-run-chat">
+                发起三段论推演
+                <span class="kbd-hint">Ctrl+Enter</span>
+              </button>
+            </div>
+
+            <div class="row-inline" style="padding-top:10px; border-top:1px solid var(--border-hairline);">
+              <select id="pleading-doc-type" style="flex:1; min-width:140px;" aria-label="规范法律文书类型">
+                <option value="complaint">民事起诉状</option>
+                <option value="defense">民事答辩状</option>
+                <option value="demand_letter">商事催告律师函</option>
+                <option value="legal_memo">法律分析工作底稿</option>
+                <option value="enforcement_application">民事强制执行申请书</option>
+                <option value="preservation_application">诉讼财产保全申请书</option>
+              </select>
+              <input type="number" id="pleading-amount" placeholder="标的额(元，可选)" min="0" step="100" style="width:140px;" />
+              <button type="button" class="btn-ghost" id="btn-export-pleading">导出规范文书 .docx</button>
+            </div>
+            <div id="pleading-status" style="font-size:0.82rem; color:var(--ink-secondary);"></div>
+          </div>
+
+          <div class="pane-right">
+            <div class="section-head">
+              <h2>法庭推演与门禁审查流</h2>
+              <span class="badge" id="chat-status-badge">待命</span>
+            </div>
+            <div id="chat-output" class="stream-timeline">
+              <div class="empty-hint">提交案情后，系统将依次执行事实核验、争议焦点三段论拆解、红蓝攻防、LPR 与时效硬门禁校验及定量司法测算。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 卷宗与 OCR 质证面板 -->
+      <section class="panel" id="panel-evidence">
+        <div class="split-canvas">
+          <div class="pane-left">
+            <div class="section-head">
+              <h2>卷宗与图像证据上传</h2>
+              <span class="badge">PDF · DOCX · PNG/JPG · TXT</span>
+            </div>
+
+            <div class="dropzone" id="file-dropzone">
+              <div style="font-weight:600; margin-bottom:6px;">点击选择或拖拽法律文书至此区域</div>
+              <div style="font-size:0.82rem; color:var(--ink-secondary);">支持多页 PDF（纯图片扫描件自动触发离线 RapidOCR）、Word 文档及借条/回单照片</div>
+              <input type="file" id="file-input" accept=".pdf,.docx,.png,.jpg,.jpeg,.bmp,.webp,.txt,.md,.csv,.json" style="display:none;" />
+            </div>
+
+            <div id="file-selected-info" class="alert-box" style="display:none;"></div>
+
+            <div class="row-inline" style="justify-content:flex-end;">
+              <button type="button" class="btn-ghost" id="btn-handoff-chat" disabled>填入案情辩法</button>
+              <button type="button" class="btn-primary" id="btn-parse-file" disabled>执行结构化解析</button>
+            </div>
+          </div>
+
+          <div class="pane-right">
+            <div class="section-head">
+              <h2>凭证要素与条款切片</h2>
+              <div class="row-inline" id="ocr-badges"></div>
+            </div>
+            <div id="parse-output">
+              <div class="empty-hint">上传 PDF 合同、Word 协议或拍照证据后，将在此展示涉案主体、金额、关键日期、法定三性诊断及逐条切片。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 合同红线与批注导出面板 -->
+      <section class="panel" id="panel-redline">
+        <div class="split-canvas">
+          <div class="pane-left">
+            <div class="section-head">
+              <h2>合同正文与 Word 批注导出</h2>
+              <span class="badge navy">Track Changes .docx</span>
+            </div>
+
+            <div>
+              <label class="field-label" for="redline-title">导出修订稿标题</label>
+              <input type="text" id="redline-title" value="民商事合同审查修订稿" />
+            </div>
+
+            <div>
+              <label class="field-label" for="redline-text">待审查合同全文</label>
+              <textarea id="redline-text" style="min-height:240px;">第一条 借款条款：甲方出借人民币10万元给乙方，约定借款年利率36%。
+第二条 解除条款：任何情况下甲方均有权随时单方解除合同，乙方已交押金一概不退。
+第三条 验收付款：购货方应在收到货物并验收后90日内支付货款。</textarea>
+            </div>
+
+            <div class="row-inline" style="justify-content:flex-end;">
+              <button type="button" class="btn-primary" id="btn-export-redline">生成并下载 Word 修订批注稿</button>
+            </div>
+            <div id="redline-status" style="font-size:0.85rem; color:var(--ink-secondary);"></div>
+          </div>
+
+          <div class="pane-right">
+            <div class="section-head">
+              <h2>机构 Playbook 审校标准与防投毒入库</h2>
+              <button type="button" class="btn-ghost" id="btn-refresh-playbooks">刷新规则库</button>
+            </div>
+
+            <div style="overflow-x:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>编号</th>
+                    <th>风险项</th>
+                    <th>级别</th>
+                    <th>法定依据与替代条款</th>
+                  </tr>
+                </thead>
+                <tbody id="playbook-tbody">
+                  <tr><td colspan="4" style="color:var(--ink-muted);">切换至此页或点击刷新以加载机构规则...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div style="margin-top:16px; padding-top:16px; border-top:1px solid var(--border-hairline);">
+              <div style="font-weight:600; font-size:0.9rem; margin-bottom:10px;">新增企业审校红线（经经验防投毒硬门禁校验）</div>
+              <div class="row-inline" style="margin-bottom:10px;">
+                <input type="text" id="pb-id" placeholder="规则编号如 PB-CUSTOM-01" style="flex:1;" />
+                <input type="text" id="pb-name" placeholder="规则名称" style="flex:2;" />
+                <select id="pb-level" style="width:110px;">
+                  <option value="高危">高危</option>
+                  <option value="中危" selected>中危</option>
+                  <option value="优化">优化</option>
+                </select>
+              </div>
+              <div class="row-inline" style="margin-bottom:10px;">
+                <input type="text" id="pb-kws" placeholder="触发关键词（英文逗号分隔）" style="flex:1;" />
+                <input type="text" id="pb-statute" placeholder="法定依据（如《民法典》第五百八十五条）" style="flex:1;" />
+              </div>
+              <div class="row-inline">
+                <input type="text" id="pb-fallback" placeholder="合规替代条款" style="flex:1;" />
+                <button type="button" class="btn-ghost" id="btn-add-playbook">校验并录入</button>
+              </div>
+              <div id="playbook-msg" style="margin-top:10px; font-size:0.85rem;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 司法定量精算面板 -->
+      <section class="panel" id="panel-calculator">
+        <div class="split-canvas">
+          <div class="pane-left">
+            <div class="section-head">
+              <h2>司法定量计算器</h2>
+              <div class="segmented-track" id="calc-mode-track">
+                <button type="button" class="seg-btn active" data-calc="litigation_fee">受理/保全费</button>
+                <button type="button" class="seg-btn" data-calc="segmented_lpr">分段 LPR</button>
+                <button type="button" class="seg-btn" data-calc="delay_interest">迟延利息</button>
+                <button type="button" class="seg-btn" data-calc="labor_compensation">劳动赔偿</button>
+                <button type="button" class="seg-btn" data-calc="jurisdiction">管辖与仲裁</button>
+                <button type="button" class="seg-btn" data-calc="guarantee">担保与保证期间</button>
+              </div>
+            </div>
+
+            <div id="calc-fields" style="display:flex; flex-direction:column; gap:12px;"></div>
+
+            <div class="row-inline" style="justify-content:flex-end;">
+              <button type="button" class="btn-primary" id="btn-run-calc">执行精确核算</button>
+            </div>
+          </div>
+
+          <div class="pane-right">
+            <div class="section-head">
+              <h2>程序核算结果</h2>
+              <span class="badge navy" id="calc-basis-badge">法定确定性公式</span>
+            </div>
+            <div id="calc-output">
+              <div class="empty-hint">选择计算类型并输入参数，由后端确定性规则精确输出金额与分段明细。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 交叉证据审计面板 -->
+      <section class="panel" id="panel-crosscheck">
+        <div class="split-canvas">
+          <div class="pane-left">
+            <div class="section-head">
+              <h2>多文档交叉比对清单</h2>
+              <button type="button" class="btn-ghost" id="btn-xdoc-sample">载入砍头息示例</button>
+            </div>
+
+            <div>
+              <label class="field-label" for="xdoc-cause">比对案由基准</label>
+              <select id="xdoc-cause">
+                <option value="民间借贷纠纷">民间借贷纠纷</option>
+                <option value="买卖合同纠纷">买卖合同纠纷</option>
+                <option value="房屋租赁合同纠纷">房屋租赁合同纠纷</option>
+                <option value="建设工程施工合同纠纷">建设工程施工合同纠纷</option>
+                <option value="劳动争议纠纷">劳动争议纠纷</option>
+                <option value="公司股东出资与损害公司利益纠纷">公司股东出资与损害公司利益纠纷</option>
+                <option value="知识产权与商业秘密侵权纠纷">知识产权与商业秘密侵权纠纷</option>
+              </select>
+            </div>
+
+            <div id="xdoc-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+
+            <div class="row-inline" style="justify-content:space-between;">
+              <button type="button" class="btn-ghost" id="btn-xdoc-add">添加文书</button>
+              <button type="button" class="btn-primary" id="btn-xdoc-run">执行跨文档交叉审计</button>
+            </div>
+
+            <div class="row-inline" style="padding-top:10px; border-top:1px solid var(--border-hairline); justify-content:space-between;">
+              <input type="file" id="xdoc-files" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,.bmp,.webp,.txt,.md" style="flex:1; min-width:150px;" />
+              <button type="button" class="btn-ghost" id="btn-xdoc-upload">批量上传文件质证</button>
+              <button type="button" class="btn-ghost" id="btn-export-dossier">导出全案工作册 .docx</button>
+            </div>
+          </div>
+
+          <div class="pane-right">
+            <div class="section-head">
+              <h2>矛盾检出与要件覆盖率</h2>
+              <span class="badge navy" id="xdoc-ratio-badge">待审计</span>
+            </div>
+            <div id="xdoc-output">
+              <div class="empty-hint">录入两份及以上关联证据（如借条、补充协议、银行回单），系统将自动排查砍头息金额差额、主体背离、日期倒挂及条款冲突。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. 合规审计链面板 -->
+      <section class="panel" id="panel-audittrail">
+        <div class="pane-right" style="flex:1;">
+          <div class="section-head">
+            <div class="row-inline">
+              <h2>SHA-256 防篡改合规审计链</h2>
+              <span class="badge navy" id="audit-chain-badge">待校验</span>
+            </div>
+            <button type="button" class="btn-ghost" id="btn-refresh-audit">刷新审计链</button>
+          </div>
+          <div id="audit-summary-strip"></div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>序号</th>
+                  <th>时间 (UTC)</th>
+                  <th>动作</th>
+                  <th>状态</th>
+                  <th>租户 / 用户</th>
+                  <th>摘要明细</th>
+                  <th>条目哈希</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody">
+                <tr><td colspan="7" style="color:var(--ink-muted);">切换至此页或点击刷新以校验审计哈希链...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        apiBase: localStorage.getItem("argus_legal_api_base") || "",
+        tenantId: localStorage.getItem("argus_legal_tenant") || "",
+        userId: localStorage.getItem("argus_legal_user") || "",
+        token: localStorage.getItem("argus_legal_token") || "",
+        selectedFile: null,
+        lastParsed: null,
+        calcType: "litigation_fee",
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function apiUrl(path) {
+        const base = state.apiBase.trim().replace(/\/+$/, "");
+        return base ? `${base}${path}` : path;
+      }
+
+      function buildHeaders(extra) {
+        const h = Object.assign({}, extra || {});
+        if (state.tenantId.trim()) h["X-Tenant-Id"] = state.tenantId.trim();
+        if (state.userId.trim()) h["X-User-Id"] = state.userId.trim();
+        if (state.token.trim()) h["Authorization"] = `Bearer ${state.token.trim()}`;
+        return h;
+      }
+
+      // 配置弹窗
+      $("cfg-api-base").value = state.apiBase;
+      $("cfg-tenant").value = state.tenantId;
+      $("cfg-user").value = state.userId;
+      $("cfg-token").value = state.token;
+
+      $("btn-toggle-settings").addEventListener("click", () => {
+        $("settings-popover").classList.toggle("open");
+      });
+      $("btn-save-settings").addEventListener("click", () => {
+        state.apiBase = $("cfg-api-base").value;
+        state.tenantId = $("cfg-tenant").value;
+        state.userId = $("cfg-user").value;
+        state.token = $("cfg-token").value;
+        localStorage.setItem("argus_legal_api_base", state.apiBase);
+        localStorage.setItem("argus_legal_tenant", state.tenantId);
+        localStorage.setItem("argus_legal_user", state.userId);
+        localStorage.setItem("argus_legal_token", state.token);
+        $("settings-popover").classList.remove("open");
+      });
+
+      // 主分段 Tab 切换
+      document.querySelectorAll(".topbar .seg-btn[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".topbar .seg-btn[data-tab]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          const target = btn.getAttribute("data-tab");
+          document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+          $(`panel-${target}`).classList.add("active");
+          if (target === "redline") loadPlaybooks();
+          if (target === "audittrail") loadAuditTrail();
+        });
+      });
+
+      // 1. 案情辩法 SSE 流式请求
+      $("chat-thread").addEventListener("input", () => {
+        $("chat-thread-badge").textContent = `会话: ${$("chat-thread").value.trim() || "web-legal-01"}`;
+      });
+
+      async function runDialecticChat() {
+        const msg = $("chat-input").value.trim();
+        if (!msg) return;
+        const btn = $("btn-run-chat");
+        btn.disabled = true;
+        $("chat-status-badge").textContent = "推演中";
+        $("chat-output").innerHTML = "";
+
+        try {
+          const resp = await fetch(apiUrl("/legal/chat"), {
+            method: "POST",
+            headers: buildHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              thread_id: $("chat-thread").value.trim() || "web-legal-01",
+              message: msg,
+              cause_of_action: $("chat-cause").value,
+              enable_hitl: $("chat-hitl").checked,
+            }),
+          });
+          if (!resp.ok) {
+            const errTxt = await resp.text();
+            $("chat-output").innerHTML = `<div class="alert-box danger">请求被拦截（HTTP ${resp.status}）：${escapeHtml(errTxt)}</div>`;
+            $("chat-status-badge").textContent = "拦截/失败";
+            return;
+          }
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let buffer = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith("data:")) continue;
+              const payloadStr = line.slice(5).trim();
+              if (payloadStr === "[DONE]") continue;
+              try {
+                renderChatEvent(JSON.parse(payloadStr));
+              } catch (_) {
+                /* 忽略非 JSON 心跳帧 */
+              }
+            }
+          }
+          $("chat-status-badge").textContent = "推演完成";
+        } catch (err) {
+          $("chat-output").innerHTML += `<div class="alert-box danger">网络异常：${escapeHtml(err.message)}</div>`;
+          $("chat-status-badge").textContent = "异常";
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      function renderChatEvent(ev) {
+        if (ev.error) {
+          $("chat-output").innerHTML += `<div class="alert-box danger">${escapeHtml(ev.error)}</div>`;
+          return;
+        }
+        const node = ev.node || ev.step || "STEP";
+        const isGateFail = node === "GATE" && ev.gate_passed === false;
+        let contentHtml = "";
+        if (ev.summary) contentHtml += `<div class="prose">${escapeHtml(ev.summary)}</div>`;
+        if (Array.isArray(ev.foci) && ev.foci.length) {
+          contentHtml += `<ul>${ev.foci.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`;
+        }
+        if (ev.dialectic) {
+          contentHtml += `<div class="prose">攻防策略：${escapeHtml(ev.dialectic.counter_strategy || "")}</div>`;
+        }
+        if (ev.warning) {
+          contentHtml += `<div class="alert-box danger" style="margin-top:8px;">${escapeHtml(ev.warning)}</div>`;
+        }
+        if (ev.quality_score || ev.procedural_advisory) {
+          const badges = [];
+          if (ev.quality_score) {
+            const pct = Math.round(Number(ev.quality_score.overall_score || 0) * 100);
+            const hasPen = Array.isArray(ev.quality_score.hard_penalties) && ev.quality_score.hard_penalties.length > 0;
+            badges.push(`<span class="badge ${hasPen ? "crimson" : "navy"}">自检评分 ${pct}%</span>`);
+          }
+          if (ev.procedural_advisory && ev.procedural_advisory.jurisdiction) {
+            const j = ev.procedural_advisory.jurisdiction;
+            const jTxt = j.arbitration_valid ? j.arbitration_institution : j.court_level;
+            badges.push(`<span class="badge navy">管辖：${escapeHtml(jTxt)}</span>`);
+          }
+          if (ev.procedural_advisory && ev.procedural_advisory.guarantee) {
+            const g = ev.procedural_advisory.guarantee;
+            badges.push(`<span class="badge ${g.guarantee_expired || g.corporate_guarantee_valid === false ? "crimson" : "navy"}">担保：${escapeHtml(g.guarantee_mode)}</span>`);
+          }
+          if (badges.length) contentHtml += `<div class="row-inline" style="margin-bottom:8px;">${badges.join("")}</div>`;
+        }
+        if (ev.final_disposition) {
+          contentHtml += `<div class="prose">${escapeHtml(ev.final_disposition)}</div>`;
+        }
+        if (!contentHtml) return;
+        const badgeCls = isGateFail ? "badge crimson" : "badge navy";
+        $("chat-output").innerHTML += `
+          <div class="stage-block">
+            <div class="stage-header"><span class="${badgeCls}">${escapeHtml(node)}</span></div>
+            ${contentHtml}
+          </div>`;
+      }
+
+      $("btn-run-chat").addEventListener("click", runDialecticChat);
+      $("chat-input").addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          runDialecticChat();
+        }
+      });
+
+      // 2. 卷宗与 OCR 上传解析
+      const dropzone = $("file-dropzone");
+      const fileInput = $("file-input");
+
+      function setSelectedFile(file) {
+        if (!file) return;
+        state.selectedFile = file;
+        $("file-selected-info").style.display = "block";
+        $("file-selected-info").textContent = `已选择文件：${file.name}（${(file.size / 1024).toFixed(1)} KB）`;
+        $("btn-parse-file").disabled = false;
+      }
+
+      dropzone.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => setSelectedFile(fileInput.files[0]));
+      dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+      dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) setSelectedFile(e.dataTransfer.files[0]);
+      });
+
+      $("btn-parse-file").addEventListener("click", async () => {
+        if (!state.selectedFile) return;
+        $("btn-parse-file").disabled = true;
+        const fd = new FormData();
+        fd.append("file", state.selectedFile);
+        try {
+          const resp = await fetch(apiUrl("/legal/parse-file"), {
+            method: "POST",
+            headers: buildHeaders(),
+            body: fd,
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            $("parse-output").innerHTML = `<div class="alert-box danger">解析失败（HTTP ${resp.status}）：${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
+            return;
+          }
+          state.lastParsed = data;
+          $("btn-handoff-chat").disabled = false;
+          renderParsedResult(data);
+        } catch (err) {
+          $("parse-output").innerHTML = `<div class="alert-box danger">请求异常：${escapeHtml(err.message)}</div>`;
+        } finally {
+          $("btn-parse-file").disabled = false;
+        }
+      });
+
+      function renderParsedResult(d) {
+        const badges = [`<span class="badge navy">${d.page_count || 1} 页</span>`];
+        if (d.ocr_used) {
+          const conf = d.ocr_confidence != null ? `${(d.ocr_confidence * 100).toFixed(1)}%` : "已启用";
+          badges.push(`<span class="badge ${d.ocr_warning ? "crimson" : "navy"}">离线 OCR ${conf}</span>`);
+        }
+        $("ocr-badges").innerHTML = badges.join("");
+
+        const warnHtml = d.ocr_warning
+          ? `<div class="alert-box danger" style="margin-bottom:12px;">${escapeHtml(d.ocr_warning)}</div>`
+          : "";
+        const clausesHtml = (d.clauses || []).slice(0, 12).map((c) => `
+          <tr>
+            <td>第 ${c.page_num} 页</td>
+            <td><strong>${escapeHtml(c.heading)}</strong></td>
+            <td>${escapeHtml(c.body)}</td>
+          </tr>`).join("");
+
+        $("parse-output").innerHTML = `
+          ${warnHtml}
+          <div class="prose" style="margin-bottom:14px;">${escapeHtml(d.formatted_evidence_text)}</div>
+          ${clausesHtml ? `<table class="data-table"><thead><tr><th>页码</th><th>条款标题</th><th>正文切片</th></tr></thead><tbody>${clausesHtml}</tbody></table>` : ""}`;
+      }
+
+      $("btn-handoff-chat").addEventListener("click", () => {
+        if (!state.lastParsed) return;
+        $("chat-input").value = state.lastParsed.raw_text || state.lastParsed.formatted_evidence_text || "";
+        document.querySelector('.topbar .seg-btn[data-tab="dialectic"]').click();
+      });
+
+      function triggerBlobDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      $("btn-export-pleading").addEventListener("click", async () => {
+        const docType = $("pleading-doc-type").value;
+        const cause = $("chat-cause").value;
+        const facts = $("chat-input").value.trim();
+        const rawAmt = Number($("pleading-amount").value);
+        const payload = {
+          doc_type: docType,
+          cause_of_action: cause,
+          facts_and_reasons: facts,
+        };
+        if (rawAmt > 0) payload.claim_amount = rawAmt;
+        $("pleading-status").textContent = "正在生成规范法律文书 .docx...";
+        try {
+          const resp = await fetch(apiUrl("/legal/export-pleading"), {
+            method: "POST",
+            headers: buildHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) {
+            const txt = await resp.text();
+            $("pleading-status").innerHTML = `<span style="color:var(--crimson);">导出失败（HTTP ${resp.status}）：${escapeHtml(txt)}</span>`;
+            return;
+          }
+          const blob = await resp.blob();
+          const fname = `${docType}_${cause}.docx`;
+          triggerBlobDownload(blob, fname);
+          $("pleading-status").textContent = `已生成并下载 ${fname}。`;
+        } catch (err) {
+          $("pleading-status").innerHTML = `<span style="color:var(--crimson);">导出异常：${escapeHtml(err.message)}</span>`;
+        }
+      });
+
+      // 3. 合同红线导出与 Playbook 管理
+      $("btn-export-redline").addEventListener("click", async () => {
+        const contractText = $("redline-text").value.trim();
+        if (!contractText) return;
+        $("redline-status").textContent = "正在生成原生 Word 修订批注文件...";
+        try {
+          const resp = await fetch(apiUrl("/legal/export-redline"), {
+            method: "POST",
+            headers: buildHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              title: $("redline-title").value.trim() || "合同审查修订稿",
+              contract_text: contractText,
+            }),
+          });
+          if (!resp.ok) {
+            const txt = await resp.text();
+            $("redline-status").innerHTML = `<span style="color:var(--crimson);">导出失败（HTTP ${resp.status}）：${escapeHtml(txt)}</span>`;
+            return;
+          }
+          const blob = await resp.blob();
+          triggerBlobDownload(blob, "contract_redline.docx");
+          $("redline-status").textContent = "已生成并下载 contract_redline.docx（含 Word 修订追踪与右侧批注）。";
+        } catch (err) {
+          $("redline-status").innerHTML = `<span style="color:var(--crimson);">导出异常：${escapeHtml(err.message)}</span>`;
+        }
+      });
+
+      async function loadPlaybooks() {
+        try {
+          const resp = await fetch(apiUrl("/legal/playbooks"), { headers: buildHeaders() });
+          const data = await resp.json();
+          if (!resp.ok) {
+            $("playbook-tbody").innerHTML = `<tr><td colspan="4" style="color:var(--crimson);">${escapeHtml(data.detail || "加载失败")}</td></tr>`;
+            return;
+          }
+          const rows = (data.rules || []).map((r) => `
+            <tr>
+              <td><code>${escapeHtml(r.rule_id)}</code></td>
+              <td>${escapeHtml(r.name)}</td>
+              <td><span class="badge ${r.risk_level === "高危" ? "crimson" : "navy"}">${escapeHtml(r.risk_level)}</span></td>
+              <td><div>${escapeHtml(r.statute_basis)}</div><div style="color:var(--ink-secondary); margin-top:4px;">替代：${escapeHtml(r.fallback_clause)}</div></td>
+            </tr>`).join("");
+          $("playbook-tbody").innerHTML = rows || `<tr><td colspan="4">暂无 Playbook 规则</td></tr>`;
+        } catch (err) {
+          $("playbook-tbody").innerHTML = `<tr><td colspan="4" style="color:var(--crimson);">${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+
+      $("btn-refresh-playbooks").addEventListener("click", loadPlaybooks);
+      $("btn-add-playbook").addEventListener("click", async () => {
+        const kws = $("pb-kws").value.split(",").map((s) => s.trim()).filter(Boolean);
+        const payload = {
+          rule_id: $("pb-id").value.trim(),
+          name: $("pb-name").value.trim(),
+          risk_level: $("pb-level").value,
+          trigger_keywords: kws,
+          statute_basis: $("pb-statute").value.trim(),
+          fallback_clause: $("pb-fallback").value.trim(),
+        };
+        const resp = await fetch(apiUrl("/legal/playbooks"), {
+          method: "POST",
+          headers: buildHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          $("playbook-msg").innerHTML = `<div class="alert-box danger">准入拦截（HTTP ${resp.status}）：${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
+          return;
+        }
+        $("playbook-msg").innerHTML = `<div class="alert-box">规则 ${escapeHtml(data.rule.rule_id)} 已通过防投毒门禁并入库。</div>`;
+        loadPlaybooks();
+      });
+
+      // 4. 司法定量精算面板
+      function renderCalcFields() {
+        const t = state.calcType;
+        if (t === "litigation_fee") {
+          $("calc-fields").innerHTML = `
+            <div><label class="field-label">诉讼标的金额（元）</label><input type="number" id="c-amount" value="200000" /></div>
+            <label class="checkbox-inline"><input type="checkbox" id="c-summary" /> 适用简易程序减半收取受理费</label>`;
+        } else if (t === "segmented_lpr") {
+          $("calc-fields").innerHTML = `
+            <div><label class="field-label">计息本金（元）</label><input type="number" id="c-amount" value="100000" /></div>
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">起算日期</label><input type="date" id="c-start" value="2023-07-01" /></div>
+              <div style="flex:1;"><label class="field-label">截止日期</label><input type="date" id="c-end" value="2024-12-01" /></div>
+            </div>
+            <div><label class="field-label">LPR 倍数（法定民间借贷上限为 4.0）</label><input type="number" step="0.5" id="c-mult" value="1.0" /></div>`;
+        } else if (t === "delay_interest") {
+          $("calc-fields").innerHTML = `
+            <div><label class="field-label">生效判决未付本金（元）</label><input type="number" id="c-amount" value="100000" /></div>
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">履行期届满次日</label><input type="date" id="c-start" value="2024-01-01" /></div>
+              <div style="flex:1;"><label class="field-label">清偿/核算日</label><input type="date" id="c-end" value="2024-04-10" /></div>
+            </div>`;
+        } else if (t === "labor_compensation") {
+          $("calc-fields").innerHTML = `
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">离职前12月平均工资（元）</label><input type="number" id="c-sal" value="15000" /></div>
+              <div style="flex:1;"><label class="field-label">工作月数</label><input type="number" id="c-months" value="30" /></div>
+            </div>
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">当地社平工资（元，可选封顶）</label><input type="number" id="c-avg" placeholder="留空不触发三倍封顶" /></div>
+              <div style="flex:1;"><label class="field-label">未签书面合同月数</label><input type="number" id="c-unsigned" value="0" /></div>
+            </div>`;
+        } else if (t === "jurisdiction") {
+          $("calc-fields").innerHTML = `
+            <div><label class="field-label">涉案案由</label>
+              <select id="c-j-cause">
+                <option value="民间借贷纠纷">民间借贷纠纷</option>
+                <option value="买卖合同纠纷">买卖合同纠纷</option>
+                <option value="建设工程施工合同纠纷">建设工程施工合同纠纷</option>
+                <option value="房屋租赁合同纠纷">房屋租赁合同纠纷</option>
+                <option value="劳动争议纠纷">劳动争议纠纷</option>
+                <option value="知识产权与商业秘密侵权纠纷">知识产权与商业秘密侵权纠纷</option>
+              </select>
+            </div>
+            <div><label class="field-label">管辖或仲裁约定条款</label>
+              <textarea id="c-j-clause" style="min-height:72px;" placeholder="例如：因本合同产生的争议，双方约定提交北京仲裁委员会仲裁；或由原告住所地法院起诉。"></textarea>
+            </div>
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">标的额（元，用于测算级别管辖）</label><input type="number" id="c-j-amount" value="200000" /></div>
+              <label class="checkbox-inline" style="margin-top:18px;"><input type="checkbox" id="c-j-cross" /> 涉外/跨省案件</label>
+            </div>`;
+        } else {
+          $("calc-fields").innerHTML = `
+            <div><label class="field-label">保证担保条款原文</label>
+              <textarea id="c-g-clause" style="min-height:68px;" placeholder="例如：保证人承担保证责任直至主债务本息还清时为止。"></textarea>
+            </div>
+            <div class="row-inline">
+              <div style="flex:1;"><label class="field-label">主债务到期日</label><input type="date" id="c-g-due" value="2024-01-15" /></div>
+              <div style="flex:1;"><label class="field-label">主张权利/起诉日</label><input type="date" id="c-g-claim" value="2024-09-01" /></div>
+            </div>
+            <div class="row-inline">
+              <label class="checkbox-inline"><input type="checkbox" id="c-g-sued" /> 期间内已起诉主债务人</label>
+              <label class="checkbox-inline"><input type="checkbox" id="c-g-corp" /> 公司对外担保</label>
+              <label class="checkbox-inline"><input type="checkbox" id="c-g-rel" /> 关联担保</label>
+              <label class="checkbox-inline"><input type="checkbox" id="c-g-sh" /> 已有股东会决议</label>
+            </div>`;
+        }
+      }
+
+      document.querySelectorAll("#calc-mode-track .seg-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("#calc-mode-track .seg-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.calcType = btn.getAttribute("data-calc");
+          renderCalcFields();
+        });
+      });
+      renderCalcFields();
+
+      $("btn-run-calc").addEventListener("click", async () => {
+        const t = state.calcType;
+        if (t === "jurisdiction" || t === "guarantee") {
+          const ep = t === "jurisdiction" ? "/legal/jurisdiction-check" : "/legal/guarantee-check";
+          const bodyObj = t === "jurisdiction"
+            ? {
+                cause_of_action: $("c-j-cause").value,
+                clause_text: $("c-j-clause").value.trim(),
+                claim_amount: Number($("c-j-amount").value || 0) || null,
+                cross_province: $("c-j-cross").checked,
+              }
+            : {
+                guarantee_clause: $("c-g-clause").value.trim(),
+                principal_due_date: $("c-g-due").value || null,
+                claim_date: $("c-g-claim").value || null,
+                sued_principal_within_period: $("c-g-sued").checked,
+                is_corporate_guarantor: $("c-g-corp").checked,
+                is_related_party_guarantee: $("c-g-rel").checked,
+                has_shareholder_resolution: $("c-g-sh").checked,
+              };
+          const resp = await fetch(apiUrl(ep), {
+            method: "POST",
+            headers: buildHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(bodyObj),
+          });
+          const d = await resp.json();
+          if (!resp.ok) {
+            $("calc-output").innerHTML = `<div class="alert-box danger">${escapeHtml(d.detail || "核验失败")}</div>`;
+            return;
+          }
+          $("calc-basis-badge").textContent = (d.statute_basis || []).slice(0, 2).join("；") || "法定确定性规则";
+          renderCalcResult(t, d);
+          return;
+        }
+        const payload = { calc_type: t };
+        if (t === "litigation_fee") {
+          payload.amount = Number($("c-amount").value);
+          payload.summary_procedure = $("c-summary").checked;
+        } else if (t === "segmented_lpr") {
+          payload.principal = Number($("c-amount").value);
+          payload.start_date = $("c-start").value;
+          payload.end_date = $("c-end").value;
+          payload.multiplier = Number($("c-mult").value);
+        } else if (t === "delay_interest") {
+          payload.principal = Number($("c-amount").value);
+          payload.start_date = $("c-start").value;
+          payload.end_date = $("c-end").value;
+        } else {
+          payload.monthly_salary = Number($("c-sal").value);
+          payload.tenure_months = Number($("c-months").value);
+          if ($("c-avg").value) payload.local_avg_salary = Number($("c-avg").value);
+          payload.unsigned_months = Number($("c-unsigned").value || 0);
+        }
+
+        const resp = await fetch(apiUrl("/legal/calculate"), {
+          method: "POST",
+          headers: buildHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const d = await resp.json();
+        if (!resp.ok) {
+          $("calc-output").innerHTML = `<div class="alert-box danger">${escapeHtml(d.detail || "计算失败")}</div>`;
+          return;
+        }
+        $("calc-basis-badge").textContent = d.statute_basis || "法定确定性公式";
+        renderCalcResult(t, d);
+      });
+
+      function renderCalcResult(t, d) {
+        if (t === "jurisdiction") {
+          const flags = (d.risk_flags || []).map((f) => `<span class="badge crimson">${escapeHtml(f)}</span>`).join(" ");
+          $("calc-output").innerHTML = `
+            <div class="alert-box" style="margin-bottom:12px;">
+              <div><strong>${escapeHtml(d.summary)}</strong></div>
+              <div style="margin-top:6px;">审级/级别：<strong>${escapeHtml(d.court_level)}</strong> · 管辖地：${escapeHtml(d.recommended_venue)}</div>
+              ${flags ? `<div style="margin-top:6px;">${flags}</div>` : ""}
+            </div>`;
+        } else if (t === "guarantee") {
+          const flags = (d.risk_flags || []).map((f) => `<span class="badge crimson">${escapeHtml(f)}</span>`).join(" ");
+          $("calc-output").innerHTML = `
+            <div class="alert-box ${d.guarantee_expired || d.corporate_guarantee_valid === false ? "danger" : ""}" style="margin-bottom:12px;">
+              <div><strong>${escapeHtml(d.summary)}</strong></div>
+              <div style="margin-top:6px;">方式：<strong>${escapeHtml(d.guarantee_mode)}</strong> · 保证期间：${d.statutory_period_months} 个月 · 届满状态：${d.guarantee_expired ? "已届满免责" : "存续中"}</div>
+              ${flags ? `<div style="margin-top:6px;">${flags}</div>` : ""}
+            </div>`;
+        } else if (t === "litigation_fee") {
+          $("calc-output").innerHTML = `
+            <div class="metric-strip">
+              <div class="metric-cell"><div class="val">¥${d.payable_fee.toLocaleString()}</div><div class="lbl">应缴案件受理费（全额 ¥${d.full_fee.toLocaleString()}）</div></div>
+              <div class="metric-cell"><div class="val">¥${d.preservation_fee.toLocaleString()}</div><div class="lbl">财产保全申请费（封顶 ¥5,000）</div></div>
+            </div>`;
+        } else if (t === "segmented_lpr") {
+          const rows = (d.segments || []).map((s) => `
+            <tr><td>${s.start_date} ~ ${s.end_date}</td><td>${s.days} 天</td><td>${(s.lpr_rate * 100).toFixed(2)}%</td><td>${(s.applied_annual_rate * 100).toFixed(2)}%</td><td>¥${s.interest.toLocaleString()}</td></tr>`).join("");
+          $("calc-output").innerHTML = `
+            <div class="metric-strip">
+              <div class="metric-cell"><div class="val">¥${d.total_interest.toLocaleString()}</div><div class="lbl">分段累计利息（共 ${d.total_days} 天）</div></div>
+            </div>
+            <table class="data-table"><thead><tr><th>计息区间</th><th>天数</th><th>同期 LPR</th><th>执行年利率</th><th>分段利息</th></tr></thead><tbody>${rows}</tbody></table>`;
+        } else if (t === "delay_interest") {
+          $("calc-output").innerHTML = `
+            <div class="metric-strip">
+              <div class="metric-cell"><div class="val">¥${d.delay_interest.toLocaleString()}</div><div class="lbl">加倍迟延履行利息（${d.days} 天 × 日万分之 1.75）</div></div>
+            </div>`;
+        } else {
+          $("calc-output").innerHTML = `
+            <div class="metric-strip">
+              <div class="metric-cell"><div class="val">¥${d.severance_n.toLocaleString()}</div><div class="lbl">经济补偿金 N（${d.capped_n} 个月）</div></div>
+              <div class="metric-cell"><div class="val">¥${d.notice_pay_n_plus_1.toLocaleString()}</div><div class="lbl">N+1 补偿金</div></div>
+              <div class="metric-cell"><div class="val">¥${d.illegal_termination_2n.toLocaleString()}</div><div class="lbl">违法解除赔偿金 2N</div></div>
+              <div class="metric-cell"><div class="val">¥${d.unsigned_double_wage_diff.toLocaleString()}</div><div class="lbl">未签合同二倍工资差额</div></div>
+            </div>`;
+        }
+      }
+
+      // 5. 交叉证据审计
+      function addXdocRow(filename, content) {
+        const wrap = document.createElement("div");
+        wrap.className = "stage-block";
+        wrap.style.paddingBottom = "10px";
+        wrap.innerHTML = `
+          <div class="row-inline" style="margin-bottom:6px;">
+            <input type="text" class="xdoc-fn" placeholder="文书文件名（如 iou.txt）" value="${escapeHtml(filename || "")}" style="flex:1;" />
+            <button type="button" class="btn-ghost xdoc-del">移除</button>
+          </div>
+          <textarea class="xdoc-body" style="min-height:76px;" placeholder="粘贴文书或凭证正文内容">${escapeHtml(content || "")}</textarea>`;
+        wrap.querySelector(".xdoc-del").addEventListener("click", () => wrap.remove());
+        $("xdoc-list").appendChild(wrap);
+      }
+
+      function loadXdocSample() {
+        $("xdoc-list").innerHTML = "";
+        addXdocRow("iou.txt", "借条：出借人：上海星河科技有限公司，借款人：杭州云帆贸易有限公司，借款金额20万元，年利率10%，2024年5月10日签署。");
+        addXdocRow("bank_slip.txt", "银行转账电子回单：出借人：上海星河科技有限公司，借款人：杭州云帆贸易有限公司，转账18万元，2024年5月10日完成交付。");
+      }
+
+      loadXdocSample();
+      $("btn-xdoc-add").addEventListener("click", () => addXdocRow("", ""));
+      $("btn-xdoc-sample").addEventListener("click", loadXdocSample);
+
+      function renderCrossCheckResult(d) {
+        $("xdoc-ratio-badge").textContent = `要件覆盖 ${(d.coverage_ratio * 100).toFixed(0)}%`;
+        const conflictHtml = (d.conflicts || []).map((c) => `
+          <div class="alert-box ${c.severity === "高危" ? "danger" : ""}" style="margin-bottom:10px;">
+            <div><strong>[${escapeHtml(c.severity)} | ${escapeHtml(c.conflict_type)}]</strong> ${escapeHtml(c.summary)}</div>
+            <div style="margin-top:4px; font-size:0.8rem; color:var(--ink-secondary);">依据：${escapeHtml(c.statute_basis)}</div>
+          </div>`).join("") || `<div class="alert-box" style="margin-bottom:12px;">${escapeHtml(d.risk_summary)}</div>`;
+
+        const tlRows = (d.timeline || []).map((ev) => `
+          <tr>
+            <td><code>${escapeHtml(ev.date)}</code></td>
+            <td>${escapeHtml(ev.filename)}</td>
+            <td>${escapeHtml(ev.event_summary)}</td>
+            <td><span class="badge ${ev.is_anomaly ? "crimson" : "navy"}">${ev.is_anomaly ? "时序倒挂" : "正常"}</span></td>
+          </tr>`).join("");
+
+        const covRows = (d.element_coverage || []).map((el) => `
+          <tr>
+            <td>${escapeHtml(el.element_name)}</td>
+            <td><span class="badge ${el.covered ? "navy" : "crimson"}">${el.covered ? "已覆盖" : "缺失"}</span></td>
+            <td>${escapeHtml((el.matched_docs || []).join("、") || "—")}</td>
+          </tr>`).join("");
+
+        $("xdoc-output").innerHTML = `${conflictHtml}${tlRows ? `<table class="data-table" style="margin-bottom:12px;"><thead><tr><th>日期</th><th>凭证文件</th><th>摘要</th><th>时序</th></tr></thead><tbody>${tlRows}</tbody></table>` : ""}${covRows ? `<table class="data-table"><thead><tr><th>法定构成要件</th><th>覆盖状态</th><th>命中凭证</th></tr></thead><tbody>${covRows}</tbody></table>` : ""}`;
+      }
+
+      $("btn-xdoc-run").addEventListener("click", async () => {
+        const docs = Array.from(document.querySelectorAll("#xdoc-list .stage-block")).map((row) => ({
+          filename: row.querySelector(".xdoc-fn").value.trim() || "doc.txt",
+          content: row.querySelector(".xdoc-body").value.trim(),
+        })).filter((d) => d.content);
+        if (!docs.length) return;
+
+        const resp = await fetch(apiUrl("/legal/cross-check"), {
+          method: "POST",
+          headers: buildHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ cause_of_action: $("xdoc-cause").value, documents: docs }),
+        });
+        const d = await resp.json();
+        if (!resp.ok) {
+          $("xdoc-output").innerHTML = `<div class="alert-box danger">${escapeHtml(d.detail || "交叉审计失败")}</div>`;
+          return;
+        }
+        renderCrossCheckResult(d);
+      });
+
+      $("btn-xdoc-upload").addEventListener("click", async () => {
+        const files = $("xdoc-files").files;
+        if (!files || !files.length) return;
+        const fd = new FormData();
+        fd.append("cause_of_action", $("xdoc-cause").value);
+        for (const f of files) fd.append("files", f);
+        const resp = await fetch(apiUrl("/legal/cross-check-files"), {
+          method: "POST",
+          headers: buildHeaders(),
+          body: fd,
+        });
+        const d = await resp.json();
+        if (!resp.ok) {
+          $("xdoc-output").innerHTML = `<div class="alert-box danger">${escapeHtml(d.detail || "批量文件质证失败")}</div>`;
+          return;
+        }
+        renderCrossCheckResult(d);
+      });
+
+      $("btn-export-dossier").addEventListener("click", async () => {
+        const docs = Array.from(document.querySelectorAll("#xdoc-list .stage-block")).map((row) => ({
+          filename: row.querySelector(".xdoc-fn").value.trim() || "doc.txt",
+          content: row.querySelector(".xdoc-body").value.trim(),
+        })).filter((d) => d.content);
+        const resp = await fetch(apiUrl("/legal/export-dossier"), {
+          method: "POST",
+          headers: buildHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            cause_of_action: $("xdoc-cause").value,
+            facts_summary: $("chat-input").value.trim(),
+            documents: docs,
+          }),
+        });
+        if (!resp.ok) {
+          const txt = await resp.text();
+          $("xdoc-output").innerHTML = `<div class="alert-box danger">${escapeHtml(txt)}</div>`;
+          return;
+        }
+        const blob = await resp.blob();
+        triggerBlobDownload(blob, `case_dossier_${$("xdoc-cause").value}.docx`);
+      });
+
+      // 6. 防篡改合规审计链
+      async function loadAuditTrail() {
+        try {
+          const resp = await fetch(apiUrl("/legal/audit-trail"), { headers: buildHeaders() });
+          const d = await resp.json();
+          if (!resp.ok) {
+            $("audit-tbody").innerHTML = `<tr><td colspan="7" style="color:var(--crimson);">${escapeHtml(d.detail || "加载失败")}</td></tr>`;
+            return;
+          }
+          const ver = d.chain_verification || {};
+          const badge = $("audit-chain-badge");
+          badge.className = `badge ${ver.valid ? "navy" : "crimson"}`;
+          badge.textContent = ver.valid ? `链完整 (${ver.total_entries || 0} 条)` : `链异常 #${ver.broken_at_seq}`;
+          $("audit-summary-strip").innerHTML = `<div class="alert-box ${ver.valid ? "" : "danger"}" style="margin-bottom:12px;">${escapeHtml(ver.reason || "")}</div>`;
+
+          const rows = (d.entries || []).map((e) => `
+            <tr>
+              <td>#${e.seq}</td>
+              <td><code>${escapeHtml((e.timestamp || "").slice(0, 19))}</code></td>
+              <td><strong>${escapeHtml(e.action)}</strong></td>
+              <td><span class="badge ${e.status === "DENIED" || e.status === "REJECTED" ? "crimson" : "navy"}">${escapeHtml(e.status)}</span></td>
+              <td>${escapeHtml(e.tenant_id)} / ${escapeHtml(e.user_id)}</td>
+              <td>${escapeHtml(e.detail)}</td>
+              <td><code>${escapeHtml((e.entry_hash || "").slice(0, 12))}</code></td>
+            </tr>`).join("");
+          $("audit-tbody").innerHTML = rows || `<tr><td colspan="7" style="color:var(--ink-muted);">当前身份下暂无审计记录</td></tr>`;
+        } catch (err) {
+          $("audit-tbody").innerHTML = `<tr><td colspan="7" style="color:var(--crimson);">${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+
+      $("btn-refresh-audit").addEventListener("click", loadAuditTrail);
+    })();
+  </script>
+</body>
+</html>

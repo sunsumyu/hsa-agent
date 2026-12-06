@@ -1,8 +1,11 @@
 import pytest
-from app.infra.medical_intent_lexicon import expand_medical_intent, MEDICAL_KNOWLEDGE_MAP
-from app.infra.field_alias_catalog import FieldAliasCatalog
-from app.infra.sql_field_sanitizer import SQLFieldSanitizer
-from app.infra.field_knowledge_graph import FieldKnowledgeGraph, field_kg
+from domains.hsa.infra.medical_intent_lexicon import expand_medical_intent, MEDICAL_KNOWLEDGE_MAP
+from domains.hsa.infra.field_alias_catalog import FieldAliasCatalog
+from domains.hsa.infra.field_knowledge_graph import (
+    FieldKnowledgeGraph,
+    SQLFieldSanitizer,
+    field_kg,
+)
 
 
 def test_medical_intent_lexicon():

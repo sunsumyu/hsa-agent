@@ -17,13 +17,18 @@ from typing import Any, Callable, Dict, List, Optional
 import yaml
 from pydantic import BaseModel, Field
 
-from app.api.legal_stream_coordinator import LegalStreamCoordinator
-from domains.legal.agents.fact_extractor import FactExtractor
+from domains.legal.api.legal_stream_coordinator import LegalStreamCoordinator
+from domains.legal.agents.contract_reviewer import contract_reviewer
+from domains.legal.agents.fact_extractor import FactExtractor, extract_case_metrics
 from domains.legal.documents.cross_doc_auditor import CrossDocInput, audit_cross_documents
 from domains.legal.documents.document_parser import SUPPORTED_DOC_EXTENSIONS, extract_text_from_bytes
+from domains.legal.documents.dossier_exporter import CaseDossierRequest, build_case_dossier_docx
+from domains.legal.documents.pleading_exporter import PleadingRequest, build_pleading_docx
 from domains.legal.documents.redline_exporter import analyze_contract_redlines
 from domains.legal.eval.legal_judge import hybrid_legal_judge
 from domains.legal.gates.estoppel_detector import EstoppelDetector
+from domains.legal.gates.guarantee_evaluator import GuaranteeEvaluator
+from domains.legal.gates.jurisdiction_evaluator import JurisdictionEvaluator
 from domains.legal.gates.legal_calculators import (
     calculate_delay_execution_interest,
     calculate_labor_compensation,
@@ -32,6 +37,7 @@ from domains.legal.gates.legal_calculators import (
 )
 from domains.legal.gates.legal_logic_gate import LegalLogicGate
 from domains.legal.gates.limitation_calculator import LimitationCalculator
+from domains.legal.gates.procedural_advisory import build_procedural_and_guarantee_advisory
 from domains.legal.registry.law_grounding import (
     audit_and_append_citations,
     build_statute_registry_citations,
@@ -338,6 +344,161 @@ def _eval_audit_trail_check(case: Dict[str, Any]) -> tuple[bool, str]:
     return ok, f"valid={ver.valid}, broken={ver.broken_at_seq}"
 
 
+def _eval_pleading_export(case: Dict[str, Any]) -> tuple[bool, str]:
+    req = PleadingRequest(
+        doc_type=case["doc_type"],
+        cause_of_action=case["cause"],
+        claim_amount=case.get("claim_amount"),
+        annual_rate_pct=case.get("annual_rate_pct"),
+        contract_date=case.get("contract_date"),
+        due_date=case.get("due_date"),
+        draft_date=case.get("draft_date"),
+    )
+    docx_bytes, meta = build_pleading_docx(req)
+    extracted, _ = extract_text_from_bytes("bench_pleading.docx", docx_bytes)
+    missing = [s for s in case["expected_substrings"] if s not in extracted]
+    return len(missing) == 0, f"missing={missing}, fee={meta.get('litigation_fee')}"
+
+
+def _eval_jurisdiction(case: Dict[str, Any]) -> tuple[bool, str]:
+    res = JurisdictionEvaluator().evaluate(
+        cause_of_action=case["cause"],
+        clause_text=case.get("clause_text", ""),
+        claim_amount=case.get("claim_amount"),
+        cross_province=bool(case.get("cross_province", False)),
+    )
+    ok = res.forum == case["expected_forum"]
+    if ok and "expected_arbitration_valid" in case:
+        ok = res.arbitration_valid is case["expected_arbitration_valid"]
+    if ok and "expected_institution" in case:
+        ok = res.arbitration_institution == case["expected_institution"]
+    if ok and "expected_exclusive" in case:
+        ok = res.exclusive_jurisdiction is case["expected_exclusive"]
+    if ok and "expected_court_level" in case:
+        ok = res.court_level == case["expected_court_level"]
+    if ok and "expected_flag" in case:
+        ok = case["expected_flag"] in res.risk_flags
+    return ok, f"forum={res.forum}, level={res.court_level}, flags={res.risk_flags}"
+
+
+def _eval_cross_timeline(case: Dict[str, Any]) -> tuple[bool, str]:
+    docs = [CrossDocInput(**d) for d in case["documents"]]
+    res = audit_cross_documents(docs, cause_of_action=case["cause"])
+    ok = (
+        len(res.timeline) >= 2
+        and res.timeline[0].date == case["expected_first_date"]
+        and any(ev.filename == case["expected_anomaly_file"] and ev.is_anomaly for ev in res.timeline)
+    )
+    return ok, f"timeline={[(ev.date, ev.filename, ev.is_anomaly) for ev in res.timeline]}"
+
+
+def _eval_guarantee(case: Dict[str, Any]) -> tuple[bool, str]:
+    res = GuaranteeEvaluator().evaluate(
+        guarantee_clause=case.get("guarantee_clause", ""),
+        principal_due_date=case.get("principal_due_date"),
+        claim_date=case.get("claim_date"),
+        sued_principal_within_period=bool(case.get("sued_principal_within_period", False)),
+        demanded_guarantor_within_period=bool(case.get("demanded_guarantor_within_period", False)),
+        is_corporate_guarantor=bool(case.get("is_corporate_guarantor", False)),
+        is_related_party_guarantee=bool(case.get("is_related_party_guarantee", False)),
+        has_shareholder_resolution=bool(case.get("has_shareholder_resolution", False)),
+        has_board_resolution=bool(case.get("has_board_resolution", False)),
+        is_wholly_owned_subsidiary=bool(case.get("is_wholly_owned_subsidiary", False)),
+    )
+    ok = res.guarantee_mode == case["expected_mode"]
+    if ok and "expected_period_months" in case:
+        ok = res.statutory_period_months == int(case["expected_period_months"])
+    if ok and "expected_expired" in case:
+        ok = res.guarantee_expired is case["expected_expired"]
+    if ok and "expected_corporate_valid" in case:
+        ok = res.corporate_guarantee_valid is case["expected_corporate_valid"]
+    if ok and "expected_flag" in case:
+        ok = case["expected_flag"] in res.risk_flags
+    return ok, f"mode={res.guarantee_mode}, expired={res.guarantee_expired}, corp={res.corporate_guarantee_valid}, flags={res.risk_flags}"
+
+
+def _eval_dossier_export(case: Dict[str, Any]) -> tuple[bool, str]:
+    docs = [CrossDocInput(**d) for d in case.get("documents", [])]
+    req = CaseDossierRequest(
+        cause_of_action=case["cause"],
+        claim_amount=case.get("claim_amount"),
+        guarantee_clause=case.get("guarantee_clause", ""),
+        documents=docs,
+    )
+    docx_bytes, meta = build_case_dossier_docx(req)
+    extracted, _ = extract_text_from_bytes("bench_dossier.docx", docx_bytes)
+    missing = [s for s in case["expected_substrings"] if s not in extracted]
+    return len(missing) == 0, f"missing={missing}, conflicts={meta.get('conflict_count')}"
+
+
+def _eval_procedural_advisory(case: Dict[str, Any]) -> tuple[bool, str]:
+    metrics = extract_case_metrics(case["text"])
+    md, data = build_procedural_and_guarantee_advisory(case["cause"], case["text"], metrics)
+    jur = data["jurisdiction"]
+    gua = data["guarantee"]
+    ok = True
+    for flag in case.get("expected_jur_flags", []):
+        if flag not in jur["risk_flags"]:
+            ok = False
+    if ok and case.get("expected_empty_jur_flags"):
+        ok = len(jur["risk_flags"]) == 0
+    if ok and case.get("expected_no_guarantee"):
+        ok = gua is None
+    for flag in case.get("expected_gua_flags", []):
+        if not gua or flag not in gua["risk_flags"]:
+            ok = False
+    if ok and "expected_guarantee_expired" in case:
+        ok = bool(gua and gua["guarantee_expired"] is case["expected_guarantee_expired"])
+    if ok:
+        ok = all(s in md for s in case.get("expected_substrings", []))
+    return ok, f"jur={jur['risk_flags']}, gua={gua['risk_flags'] if gua else None}, metrics={metrics}"
+
+
+def _eval_reviewer_appendix(case: Dict[str, Any]) -> tuple[bool, str]:
+    appendix = contract_reviewer._deterministic_redline_appendix(case["contract_text"])
+    return case["expected_substr"] in appendix, f"appendix_len={len(appendix)}"
+
+
+def _eval_coordinator_audit(case: Dict[str, Any]) -> tuple[bool, str]:
+    import asyncio
+    import domains.legal.security.audit_trail as trail_mod
+    import domains.legal.security.case_isolation as iso_mod
+
+    orig_trail = trail_mod.legal_audit_trail
+    orig_verify = iso_mod.verify_case_access
+
+    def _deny(*args, **kwargs):
+        raise LegalEthicalWallError("非本案经办律师禁止越权调取")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        temp_trail = LegalAuditTrail(db_path=os.path.join(tmpdir, "coord_bench.db"))
+        trail_mod.legal_audit_trail = temp_trail
+        iso_mod.verify_case_access = _deny
+        try:
+            async def _collect():
+                coord = LegalStreamCoordinator()
+                chunks = []
+                async for pkt in coord.coordinate_legal_stream(
+                    session_id="bench-deny-1", message="test", tenant_id="t1", user_id="u2"
+                ):
+                    chunks.append(pkt)
+                return "".join(chunks)
+
+            stream_txt = asyncio.run(_collect())
+        finally:
+            trail_mod.legal_audit_trail = orig_trail
+            iso_mod.verify_case_access = orig_verify
+
+        entries = temp_trail.query(tenant_id="t1", user_id="u2", limit=10)
+        ver = temp_trail.verify_chain()
+    ok = (
+        "🔒" in stream_txt
+        and ver.valid is True
+        and any(e.action == "ETHICAL_WALL" and e.status == "DENIED" for e in entries)
+    )
+    return ok, f"entries={[(e.action, e.status) for e in entries]}, chain={ver.valid}"
+
+
 _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "gate_evaluate": _eval_gate_case,
     "limitation_calc": _eval_limitation_calc,
@@ -360,6 +521,14 @@ _EVALUATORS: Dict[str, Callable[[Dict[str, Any]], tuple[bool, str]]] = {
     "judge_eval": _eval_judge_eval,
     "cross_doc_audit": _eval_cross_doc_audit,
     "audit_trail_check": _eval_audit_trail_check,
+    "pleading_export": _eval_pleading_export,
+    "jurisdiction_check": _eval_jurisdiction,
+    "cross_timeline_check": _eval_cross_timeline,
+    "guarantee_check": _eval_guarantee,
+    "dossier_export": _eval_dossier_export,
+    "procedural_advisory": _eval_procedural_advisory,
+    "reviewer_appendix": _eval_reviewer_appendix,
+    "coordinator_audit": _eval_coordinator_audit,
 }
 
 

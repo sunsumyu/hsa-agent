@@ -6,7 +6,7 @@ app/core/memory/rag_utils.py
 """
 
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from loguru import logger
 
 # 重新导出纯文本算法深模块，保持 100% 向后兼容
@@ -18,7 +18,13 @@ from app.core.memory.markdown_chunker import (
 )
 
 
-async def generate_mqe_queries(query: str, n: int = 3) -> List[str]:
+async def generate_mqe_queries(
+    query: str,
+    n: int = 3,
+    *,
+    config: Optional[Any] = None,
+    state: Optional[Dict[str, Any]] = None,
+) -> List[str]:
     """
     [V4.6] MQE：生成多样化的审计查询扩展
     """
@@ -28,7 +34,7 @@ async def generate_mqe_queries(query: str, n: int = 3) -> List[str]:
             ("system", f"你是一位医保审计专家。请针对用户的原始查询，生成 {n} 个语义等价但表述不同的专业审计查询。要求：使用中文，简短专业，涵盖可能的业务别名。"),
             ("human", f"原始查询：{query}"),
         ]
-        response = await llm_provider.chat(role="planner_light", messages=prompt)
+        response = await llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state)
         text = str(response.content)
         lines = [re.sub(r'^\d+\.\s*', '', ln.strip("- \t")) for ln in text.splitlines()]
         return [ln for ln in lines if ln][:n]
@@ -37,7 +43,12 @@ async def generate_mqe_queries(query: str, n: int = 3) -> List[str]:
         return []
 
 
-async def generate_hyde_document(query: str) -> Optional[str]:
+async def generate_hyde_document(
+    query: str,
+    *,
+    config: Optional[Any] = None,
+    state: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
     """
     [V4.6] HyDE：生成假设性审计证据段落
     """
@@ -47,7 +58,7 @@ async def generate_hyde_document(query: str) -> Optional[str]:
             ("system", "根据用户提出的审计问题，先写一段可能的违规事实描述或政策条文原文（不要包含分析过程），用于向量检索。"),
             ("human", f"问题：{query}\n请直接输出一段客观、包含关键术语的专业段落。"),
         ]
-        response = await llm_provider.chat(role="coder_light", messages=prompt)
+        response = await llm_provider.chat(role="coder_light", messages=prompt, config=config, state=state)
         return str(response.content)
     except Exception as e:
         logger.warning(f"HyDE 生成失败: {e}")

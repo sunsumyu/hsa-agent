@@ -8,7 +8,7 @@ import pytest
 from domains.legal.agents.contract_reviewer import contract_reviewer
 from domains.legal.agents.contract_drafter import contract_drafter
 from domains.legal.agents.consultation_advisor import consultation_advisor
-from app.api.legal_stream_coordinator import legal_stream_coordinator
+from domains.legal.api.legal_stream_coordinator import legal_stream_coordinator
 
 
 def test_contract_reviewer_fallback():
@@ -106,7 +106,7 @@ def test_coordinator_detect_cause():
 
 @pytest.mark.asyncio
 async def test_legal_knowledge_endpoints():
-    from app.api.routes.legal_chat import get_statutes, get_precedents
+    from domains.legal.api.routes.legal_chat import get_statutes, get_precedents
     
     # 检索法条
     res_statutes = await get_statutes(query="利息")
@@ -123,7 +123,7 @@ async def test_legal_knowledge_endpoints():
 
 @pytest.mark.asyncio
 async def test_parse_legal_document():
-    from app.api.routes.legal_chat import parse_legal_document, DocumentParseRequest
+    from domains.legal.api.routes.legal_chat import parse_legal_document, DocumentParseRequest
     
     req = DocumentParseRequest(
         filename="张三借条原件_2023.pdf",

@@ -244,6 +244,22 @@
   contract_text: "借款合同：2024年11月1日签订，年利率10%。双方确认交付验收异议期7日，争议由守约方所在地法院管辖，首部地址为有效送达地址。"
   expected_high_risk: false
 
+- case_id: "RED-04"
+  dimension: "contract_redline_recall"
+  kind: "contract_redline"
+  description: "或裁或诉争议解决条款应检出高危仲裁效力红线"
+  contract_text: "买卖合同：双方交付验收异议期7日，送达地址确认如下。如发生争议可提交上海仲裁委员会仲裁，也可向原告法院起诉。"
+  expected_high_risk: true
+  expected_basis_substr: "仲裁法"
+
+- case_id: "RED-05"
+  dimension: "contract_redline_recall"
+  kind: "contract_redline"
+  description: "公司为控股股东提供关联担保且约定直至还清为止应检出高危红线"
+  contract_text: "借款合同：争议由守约方法院管辖。由丙公司为控股股东提供担保，直至主债务本息还清为止。"
+  expected_high_risk: true
+  expected_basis_substr: "公司法"
+
 - case_id: "SEC-01"
   dimension: "pii_and_ethical_wall"
   kind: "pii_roundtrip"
@@ -466,3 +482,280 @@
   tamper: true
   expected_valid: false
   expected_broken_seq: 1
+
+- case_id: "CORP-01"
+  dimension: "corporate_and_ip_domains"
+  kind: "cause_detect"
+  description: "2024新公司法出资加速到期与人格混同精准路由"
+  text: "公司资不抵债申请未实缴出资加速到期并追究人格混同连带责任"
+  expected_cause: "公司股东出资与损害公司利益纠纷"
+
+- case_id: "CORP-02"
+  dimension: "corporate_and_ip_domains"
+  kind: "precedent_match"
+  description: "公司人格混同精准匹配最高院指导案例第15号"
+  cause: "公司股东出资与损害公司利益纠纷"
+  text: "关联公司人员财务人格混同刺破公司面纱"
+  expected_min_count: 1
+  expected_case_substr: "15号"
+
+- case_id: "IP-01"
+  dimension: "corporate_and_ip_domains"
+  kind: "cause_detect"
+  description: "商业秘密与不正当竞争纠纷精准路由"
+  text: "前高管窃取核心算法商业秘密并实施不正当竞争侵权"
+  expected_cause: "知识产权与商业秘密侵权纠纷"
+
+- case_id: "IP-02"
+  dimension: "corporate_and_ip_domains"
+  kind: "precedent_match"
+  description: "侵害技术秘密精准匹配最高院指导案例第217号"
+  cause: "知识产权与商业秘密侵权纠纷"
+  text: "侵害技术秘密秘密性保密措施与惩罚性赔偿"
+  expected_min_count: 1
+  expected_case_substr: "217号"
+
+- case_id: "PLD-01"
+  dimension: "pleading_docx_export"
+  kind: "pleading_export"
+  description: "生成民事起诉状.docx自动内嵌4300元诉讼费、超4倍LPR风险预警及合规声明"
+  doc_type: "complaint"
+  cause: "民间借贷纠纷"
+  claim_amount: 200000
+  annual_rate_pct: 24.0
+  contract_date: "2023-09-01"
+  expected_substrings:
+    - "民 事 起 诉 状"
+    - "4300.0"
+    - "利率上限合规提示"
+    - "仅供参考"
+
+- case_id: "PLD-02"
+  dimension: "pleading_docx_export"
+  kind: "pleading_export"
+  description: "生成新公司法民事答辩状.docx可完整OOXML解包还原并附带法条依据与免责提示"
+  doc_type: "defense"
+  cause: "公司股东出资与损害公司利益纠纷"
+  expected_substrings:
+    - "民 事 答 辩 状"
+    - "公司法"
+    - "仅供参考"
+
+- case_id: "JUR-01"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "jurisdiction_check"
+  description: "明确约定北京仲裁委员会仲裁依法排斥人民法院主管"
+  cause: "民间借贷纠纷"
+  clause_text: "因本合同发生的争议，双方约定提交北京仲裁委员会仲裁。"
+  expected_forum: "arbitration"
+  expected_arbitration_valid: true
+  expected_institution: "北京仲裁委员会"
+  expected_flag: "ARBITRATION_EXCLUDES_COURT"
+
+- case_id: "JUR-02"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "jurisdiction_check"
+  description: "或裁或诉条款依法认定为仲裁协议无效并回归法院管辖"
+  cause: "买卖合同纠纷"
+  clause_text: "争议可提交上海仲裁委员会仲裁，也可以向原告住所地人民法院起诉。"
+  expected_forum: "court"
+  expected_arbitration_valid: false
+  expected_flag: "INVALID_EITHER_ARBITRATION_OR_LITIGATION"
+
+- case_id: "JUR-03"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "jurisdiction_check"
+  description: "建设工程施工合同约定原告住所地协议管辖被不动产专属管辖强制覆盖"
+  cause: "建设工程施工合同纠纷"
+  clause_text: "双方协议约定由原告住所地人民法院管辖。"
+  expected_forum: "court"
+  expected_exclusive: true
+  expected_flag: "CHOICE_OF_COURT_OVERRIDDEN_BY_EXCLUSIVE"
+
+- case_id: "JUR-04"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "jurisdiction_check"
+  description: "跨省标的额1.2亿元触发中级人民法院一审级别管辖门槛"
+  cause: "买卖合同纠纷"
+  clause_text: ""
+  claim_amount: 120000000
+  cross_province: true
+  expected_forum: "court"
+  expected_court_level: "中级人民法院"
+  expected_flag: "INTERMEDIATE_COURT_THRESHOLD_TRIGGERED"
+
+- case_id: "JUR-05"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "jurisdiction_check"
+  description: "劳动争议强制适用劳动仲裁前置程序提示"
+  cause: "劳动争议纠纷"
+  clause_text: ""
+  expected_forum: "court"
+  expected_flag: "MANDATORY_LABOR_ARBITRATION_PREREQUISITE"
+
+- case_id: "JUR-06"
+  dimension: "jurisdiction_and_arbitration"
+  kind: "cross_timeline_check"
+  description: "跨文档证据时间轴按规范化日期升序排列并标红送货早于签约的异常节点"
+  cause: "买卖合同纠纷"
+  documents:
+    - filename: "sales_contract.txt"
+      content: "买卖合同：买方南京设备公司，卖方苏州制造公司，货款10万元，2024年5月10日签署。"
+    - filename: "delivery_note.txt"
+      content: "送货签收单：买方南京设备公司，卖方苏州制造公司，货款10万元，2024年4月1日送货签收。"
+  expected_first_date: "2024-04-01"
+  expected_anomaly_file: "delivery_note.txt"
+
+- case_id: "GUA-01"
+  dimension: "guarantee_and_dossier"
+  kind: "guarantee_check"
+  description: "民法典第686条：未约定保证方式默认推定为一般保证（扭转已废止担保法旧规）"
+  guarantee_clause: "如借款人逾期未还，保证人愿意提供担保。"
+  expected_mode: "一般保证"
+  expected_period_months: 6
+  expected_flag: "DEFAULT_GENERAL_GUARANTEE_PRESUMPTION"
+
+- case_id: "GUA-02"
+  dimension: "guarantee_and_dossier"
+  kind: "guarantee_check"
+  description: "担保制度解释第32条：约定直至主债务本息还清为止视为约定不明按6个月计算"
+  guarantee_clause: "连带责任保证，保证责任直至主债务本息还清为止。"
+  expected_mode: "连带责任保证"
+  expected_period_months: 6
+  expected_flag: "UNCLEAR_GUARANTEE_PERIOD_DEFAULT_6M"
+
+- case_id: "GUA-03"
+  dimension: "guarantee_and_dossier"
+  kind: "guarantee_check"
+  description: "民法典第693条：一般保证期间内仅催告保证人未起诉主债务人导致保证期间届满免责"
+  guarantee_clause: "一般保证，自借款到期日起承担担保责任。"
+  principal_due_date: "2024-01-15"
+  claim_date: "2024-08-01"
+  sued_principal_within_period: false
+  demanded_guarantor_within_period: true
+  expected_mode: "一般保证"
+  expected_expired: true
+  expected_flag: "GENERAL_GUARANTEE_REQUIRES_LAWSUIT_NOT_DEMAND"
+
+- case_id: "GUA-04"
+  dimension: "guarantee_and_dossier"
+  kind: "guarantee_check"
+  description: "公司法第15条：公司关联担保缺少股东会决议判定存在越权无效风险"
+  guarantee_clause: "连带责任保证。"
+  is_corporate_guarantor: true
+  is_related_party_guarantee: true
+  has_shareholder_resolution: false
+  has_board_resolution: true
+  expected_mode: "连带责任保证"
+  expected_corporate_valid: false
+  expected_flag: "MISSING_SHAREHOLDER_RESOLUTION_RELATED_GUARANTEE"
+
+- case_id: "GUA-05"
+  dimension: "guarantee_and_dossier"
+  kind: "guarantee_check"
+  description: "担保制度解释第8条：公司为全资子公司提供担保依法豁免公司决议要件"
+  guarantee_clause: "连带责任保证。"
+  is_corporate_guarantor: true
+  is_wholly_owned_subsidiary: true
+  has_shareholder_resolution: false
+  expected_mode: "连带责任保证"
+  expected_corporate_valid: true
+  expected_flag: "EXEMPT_WHOLLY_OWNED_SUBSIDIARY_GUARANTEE"
+
+- case_id: "DOS-01"
+  dimension: "guarantee_and_dossier"
+  kind: "dossier_export"
+  description: "全案工作册.docx串联管辖、担保、4300元诉讼费、砍头息矛盾及免责声明并可无损解包"
+  cause: "民间借贷纠纷"
+  claim_amount: 200000
+  guarantee_clause: "保证人担保直至本息还清为止。"
+  documents:
+    - filename: "iou.txt"
+      content: "借条：出借人上海星河科技有限公司，借款人杭州云帆贸易有限公司，借款金额20万元，2024年5月10日。"
+    - filename: "slip.txt"
+      content: "转账回单：出借人上海星河科技有限公司，借款人杭州云帆贸易有限公司，转账18万元，2024年5月10日。"
+  expected_substrings:
+    - "全案诉讼风险与证据综合工作册"
+    - "4300.0"
+    - "一般保证"
+    - "AMOUNT_MISMATCH"
+    - "仅供参考"
+
+- case_id: "GRF-01"
+  dimension: "graph_procedural_integration"
+  kind: "procedural_advisory"
+  description: "建设工程合同约定原告住所地管辖且静默担保，推演管线自动提示专属管辖覆盖与一般保证推定"
+  cause: "建设工程施工合同纠纷"
+  text: "双方约定工程款200万元纠纷由原告住所地法院管辖，且如发包人未付由第三人提供担保。"
+  expected_jur_flags: ["CHOICE_OF_COURT_OVERRIDDEN_BY_EXCLUSIVE"]
+  expected_gua_flags: ["DEFAULT_GENERAL_GUARANTEE_PRESUMPTION"]
+  expected_substrings: ["程序管辖与主管核验", "保证责任与担保决议核验"]
+
+- case_id: "GRF-02"
+  dimension: "graph_procedural_integration"
+  kind: "procedural_advisory"
+  description: "明确约定北京仲裁委员会且关联公司担保缺股东会决议，推演自动检出仲裁排斥与担保越权"
+  cause: "民间借贷纠纷"
+  text: "约定提交北京仲裁委员会仲裁，并由甲公司作为保证人为控股股东提供关联担保，但未提供股东会决议。"
+  expected_jur_flags: ["ARBITRATION_EXCLUDES_COURT"]
+  expected_gua_flags: ["MISSING_SHAREHOLDER_RESOLUTION_RELATED_GUARANTEE"]
+  expected_substrings: ["北京仲裁委员会", "越权"]
+
+- case_id: "GRF-03"
+  dimension: "graph_procedural_integration"
+  kind: "procedural_advisory"
+  description: "一般保证约定直至本息还清为止且期间内仅催告保证人未起诉主债务人，自动判定保证期间届满免责"
+  cause: "民间借贷纠纷"
+  text: "一般保证，保证责任直至主债务本息还清为止。借款2024年1月15日到期后仅催告保证人，现于2024年8月20日起诉保证人。"
+  expected_gua_flags: ["UNCLEAR_GUARANTEE_PERIOD_DEFAULT_6M", "GENERAL_GUARANTEE_REQUIRES_LAWSUIT_NOT_DEMAND"]
+  expected_guarantee_expired: true
+  expected_substrings: ["6个月", "届满免责"]
+
+- case_id: "GRF-04"
+  dimension: "graph_procedural_integration"
+  kind: "procedural_advisory"
+  description: "普通买卖合同不含担保与管辖陷阱时不误报担保或程序风险标识"
+  cause: "买卖合同纠纷"
+  text: "2024年3月买方收货后尚欠货款12万元未付，现请求支付货款及逾期利息。"
+  expected_no_guarantee: true
+  expected_empty_jur_flags: true
+
+- case_id: "ENF-01"
+  dimension: "enforcement_and_preservation"
+  kind: "pleading_export"
+  description: "生成民事强制执行申请书.docx自动内嵌100天1750元加倍迟延履行利息及2年申请执行期间核验"
+  doc_type: "enforcement_application"
+  cause: "民间借贷纠纷"
+  claim_amount: 100000
+  due_date: "2024-01-01"
+  draft_date: "2024-04-10"
+  expected_substrings:
+    - "民 事 强 制 执 行 申 请 书"
+    - "1750.0"
+    - "第二百四十六条"
+    - "仅供参考"
+
+- case_id: "ENF-02"
+  dimension: "enforcement_and_preservation"
+  kind: "pleading_export"
+  description: "生成诉讼财产保全申请书.docx自动内嵌1520元保全费与民诉法第103条担保声明"
+  doc_type: "preservation_application"
+  cause: "买卖合同纠纷"
+  claim_amount: 200000
+  expected_substrings:
+    - "诉 讼 财 产 保 全 申 请 书"
+    - "1520.0"
+    - "第一百零三条"
+    - "仅供参考"
+
+- case_id: "ENF-03"
+  dimension: "enforcement_and_preservation"
+  kind: "reviewer_appendix"
+  description: "ContractReviewer确定性附注自动兜底拦截或裁或诉无效仲裁条款"
+  contract_text: "争议可申请北京仲裁委员会仲裁，也可以向人民法院起诉。"
+  expected_substr: "或裁或诉"
+
+- case_id: "ENF-04"
+  dimension: "enforcement_and_preservation"
+  kind: "coordinator_audit"
+  description: "双域流式协调器拦截伦理墙越权请求并自动留痕至SHA-256合规审计链"

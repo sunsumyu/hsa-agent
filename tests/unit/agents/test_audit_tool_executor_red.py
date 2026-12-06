@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from app.agents.audit_tool_executor import invoke_tools_safely
+from domains.hsa.agents.audit_tool_executor import invoke_tools_safely
 
 
 @pytest.mark.asyncio
@@ -35,6 +35,27 @@ async def test_invoke_tools_probe_sql_intercepted():
     
     results = await invoke_tools_safely(tool_calls, [mock_tool], state)
     assert len(results) == 1
+
+
+@pytest.mark.asyncio
+async def test_invoke_tools_statistical_baseline_exempted():
+    """两阶段审计的全局统计基线查询（如 quantile/avg）必须放行，不得被探针红线误杀。"""
+    tool_calls = [{
+        "name": "execute_audit_sql",
+        "args": {"sql": "SELECT quantile(0.95)(fund_pay_sumamt) AS p95, avg(fund_pay_sumamt) AS avg_pay FROM fqz_gz_jzsj_all_ql"},
+        "id": "call_baseline"
+    }]
+    mock_tool = MagicMock()
+    mock_tool.name = "execute_audit_sql"
+    mock_tool.func = None
+    mock_tool.coroutine = None
+    mock_tool.ainvoke = AsyncMock(return_value={"status": "SUCCESS", "data": "[{'p95': 1200.0}]"})
+
+    results = await invoke_tools_safely(tool_calls, [mock_tool], {"sql_history": []})
+    assert len(results) == 1
+    _, res = results[0]
+    assert res["status"] == "SUCCESS"
+    mock_tool.ainvoke.assert_called_once()
     tc, res = results[0]
     assert res["status"] == "ERROR"
     assert "算力安全红线拦截" in res["error_message"]
@@ -58,6 +79,27 @@ async def test_invoke_tools_metadata_probe_exempted():
     
     results = await invoke_tools_safely(tool_calls, [mock_tool], state)
     assert len(results) == 1
+
+
+@pytest.mark.asyncio
+async def test_invoke_tools_statistical_baseline_exempted():
+    """两阶段审计的全局统计基线查询（如 quantile/avg）必须放行，不得被探针红线误杀。"""
+    tool_calls = [{
+        "name": "execute_audit_sql",
+        "args": {"sql": "SELECT quantile(0.95)(fund_pay_sumamt) AS p95, avg(fund_pay_sumamt) AS avg_pay FROM fqz_gz_jzsj_all_ql"},
+        "id": "call_baseline"
+    }]
+    mock_tool = MagicMock()
+    mock_tool.name = "execute_audit_sql"
+    mock_tool.func = None
+    mock_tool.coroutine = None
+    mock_tool.ainvoke = AsyncMock(return_value={"status": "SUCCESS", "data": "[{'p95': 1200.0}]"})
+
+    results = await invoke_tools_safely(tool_calls, [mock_tool], {"sql_history": []})
+    assert len(results) == 1
+    _, res = results[0]
+    assert res["status"] == "SUCCESS"
+    mock_tool.ainvoke.assert_called_once()
     tc, res = results[0]
     assert res.get("status") == "SUCCESS"
     mock_tool.ainvoke.assert_called_once()

@@ -1,5 +1,5 @@
 import pytest
-from app.reporting.turn_lifecycle import (
+from domains.hsa.reporting.turn_lifecycle import (
     extract_key_entities,
     resolve_format_preference,
     create_turn_commit_patch,

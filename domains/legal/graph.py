@@ -20,8 +20,10 @@ from domains.legal.agents.fact_extractor import FactExtractor
 from domains.legal.agents.focus_planner import FocusPlanner
 from domains.legal.agents.dialectic_arguer import DialecticArguer
 from domains.legal.agents.judge_adjudicator import JudgeAdjudicator
+from domains.legal.eval.legal_judge import hybrid_legal_judge
 from domains.legal.gates.legal_calculators import build_quantitative_summary
 from domains.legal.gates.legal_logic_gate import LegalLogicGate
+from domains.legal.gates.procedural_advisory import build_procedural_and_guarantee_advisory
 from domains.legal.registry.law_grounding import (
     audit_and_append_citations,
     retrieve_grounded_statutes,
@@ -190,26 +192,36 @@ async def reporter_node(state: LegalCaseState):
     meta = dict(state.get("metadata") or {})
     user_role = meta.get("user_role", "judge")
     cause = meta.get("cause", "民间借贷纠纷")
+    user_q = meta.get("user_question", "")
     metrics = dict(state.get("structured_metrics") or {})
     quant_summary = build_quantitative_summary(cause, metrics)
+    proc_md, proc_data = build_procedural_and_guarantee_advisory(cause, user_q, metrics)
+    combined_quant = "\n\n".join(part for part in (quant_summary, proc_md) if part)
     ledger = list(state.get("citation_ledger") or [])
     disposition, usage = await adjudicator.aadjudicate(
         state.get("dialectic_history", []),
-        user_question=meta.get("user_question", ""),
+        user_question=user_q,
         cause_of_action=cause,
         evidence_items=state.get("evidence_items", []),
         gate_error=state.get("error_log"),
         user_role=user_role,
         citation_ledger=ledger,
-        quantitative_summary=quant_summary,
+        quantitative_summary=combined_quant,
     )
     if quant_summary and "确定性司法定量测算清单" not in disposition:
         disposition = f"{disposition.rstrip()}\n\n{quant_summary}"
+    if proc_md and "程序管辖与主管核验" not in disposition and "保证责任与担保决议核验" not in disposition:
+        disposition = f"{disposition.rstrip()}\n\n{proc_md}"
     verified_disposition, audit = audit_and_append_citations(
         disposition, ledger, contract_date=metrics.get("contract_date")
     )
+    quality = hybrid_legal_judge.score_deterministic(
+        verified_disposition, citation_ledger=ledger, contract_date=metrics.get("contract_date")
+    )
     meta = _merge_usage(meta, usage)
     meta["citation_audit"] = audit.model_dump()
+    meta["procedural_advisory"] = proc_data
+    meta["quality_score"] = quality.model_dump()
     return {
         "final_disposition": verified_disposition,
         "metadata": meta,

@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 # 待提取的目标深模块
-from app.agents.coder_prompt_assembler import (
+from domains.hsa.agents.coder_prompt_assembler import (
     compact_coder_messages,
     build_schema_hint,
     build_scenario_guidelines,
@@ -64,7 +64,7 @@ def test_resolve_ontology_context_selective_loading():
     normal_ontology = resolve_ontology_context("查询住院基金支出异常", methodology="按机构汇总分析")
     assert "暂无需加载图谱本体" in normal_ontology
 
-    with patch("app.agents.coder_prompt_assembler.neo4j_manager") as mock_neo4j:
+    with patch("domains.hsa.agents.coder_prompt_assembler.neo4j_manager") as mock_neo4j:
         mock_neo4j.get_ontology.return_value = "(:Person)-[:SHARED_PHONE]->(:Person)"
         graph_ontology = resolve_ontology_context("排查家庭医生签约团伙欺诈环", methodology="")
         assert "SHARED_PHONE" in graph_ontology

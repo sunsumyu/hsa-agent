@@ -4,7 +4,7 @@ import os
 
 # 导入基准评测模块中的评估函数
 sys.path.insert(0, os.path.abspath("."))
-from app.reporting.audit_metric_evaluator import AuditMetricEvaluator
+from domains.hsa.reporting.audit_metric_evaluator import AuditMetricEvaluator
 
 def test_evaluate_handles_grouped_settlement_counts():
     # 场景: Agent 按 3 个日期 GROUP BY，字段名为 setl_count，总笔数累加是 2500

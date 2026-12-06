@@ -7,8 +7,8 @@ tests/unit/core/test_state_governance_red.py
 import pytest
 from langchain_core.messages import HumanMessage, AIMessage
 
+from domains.hsa.state.case_state import AuditState
 from app.core.state import (
-    AuditState,
     build_initial_audit_state,
     create_turn_reset_patch,
     filter_state_for_logging,

@@ -72,7 +72,7 @@ def test_feedback_endpoint_success(isolated_chat_client):
     assert res_data.get("run_id") == "run-uuid-12345"
 
     # 测试兼容别名路径 /ins-fqz/agent/feedback
-    resp_alias = client.post("/ins-fqz/agent/feedback", json=payload)
+    resp_alias = client.post("/agent/feedback", json=payload)
     assert resp_alias.status_code == 200
 
     # 断言 fake 成功捕获了 2 次反馈记录

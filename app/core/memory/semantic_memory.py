@@ -12,10 +12,43 @@ from langchain_core.messages import BaseMessage
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from loguru import logger
+import math
 from app.core.memory import memory_hub
 from app.infra.redis_client import redis_manager
-from app.core.memory.decay_scoring import compute_decayed_score
 from app.core.memory.vector_adapter_factory import get_vector_adapter
+
+
+def compute_decayed_score(
+    raw_l2_score: float,
+    timestamp: Optional[Union[str, datetime]] = None,
+    decay_rate: float = 0.05,
+    now: Optional[datetime] = None,
+) -> float:
+    """计算融合 L2 几何距离与时间衰减的最终记忆相关度评分。"""
+    current_time = now or datetime.now()
+    safe_l2 = max(0.0, float(raw_l2_score))
+    similarity = 1.0 / (1.0 + safe_l2)
+
+    if timestamp is not None:
+        if isinstance(timestamp, str):
+            try:
+                ts_dt = datetime.fromisoformat(timestamp)
+            except Exception:
+                ts_dt = None
+        elif isinstance(timestamp, datetime):
+            ts_dt = timestamp
+        else:
+            ts_dt = None
+
+        if ts_dt is not None:
+            days_passed = max(0, (current_time - ts_dt).days)
+            time_weight = math.exp(-decay_rate * days_passed)
+        else:
+            time_weight = 0.8
+    else:
+        time_weight = 0.8
+
+    return similarity * time_weight
 # from sentence_transformers import SentenceTransformer, util - Lazy loaded below
 
 # ============================================================

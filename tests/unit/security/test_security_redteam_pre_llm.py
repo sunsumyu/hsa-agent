@@ -24,8 +24,8 @@ from app.core.context.direct_turn_dispatcher import (
     DirectTurnDispatcher,
     DirectTurnContext,
     direct_turn_dispatcher,
+    handle_direct_turn,
 )
-from app.core.context.direct_turn_handler import handle_direct_turn
 
 
 # ─────────────────────────────────────────────────────────────────────────────

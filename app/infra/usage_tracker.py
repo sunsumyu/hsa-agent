@@ -250,6 +250,7 @@ class UsageTracker:
 
         # 计费估算日志
         model_cfg = self.model_configs.get(model_id)
+        total_cost = 0.0
         if model_cfg:
             i_cost = (input_tokens / 1000) * model_cfg.input_cost_1k
             o_cost = (output_tokens / 1000) * model_cfg.output_cost_1k
@@ -260,6 +261,12 @@ class UsageTracker:
                 f"用量流水: {model_id} | Input:{input_tokens} | Output:{output_tokens} | "
                 f"Total:{total} | RPD:{rpd} | RPM:{rpm} | 计费: ${total_cost:.4f}"
             )
+
+        from app.core.evaluation.telemetry import record_active_llm_usage
+        from app.core.guardrails.run_budget_guard import record_run_budget_usage
+
+        record_active_llm_usage(model_id, input_tokens, output_tokens, total_cost)
+        record_run_budget_usage(tokens=total, cost_usd=total_cost, steps=1)
 
     def check_limit(self, model_id: str):
         """委托健康治理器检查限额与黑名单状态。
@@ -349,9 +356,12 @@ class UsageTracker:
         return "\n".join(report)
 
     @staticmethod
-    def infer_provider(model_id: str) -> str:
-        """根据模型 ID 推断供应商名称"""
+    def infer_provider(model_id: str, api_key_env: str = "") -> str:
+        """根据模型 ID 与密钥环境变量推断供应商名称"""
         mid = model_id.lower()
+        env = (api_key_env or "").lower()
+        if "ppio" in mid or "ppio" in env:
+            return "PPIO"
         if any(k in mid for k in ["qwen", "bailian", "aliyun", "dashscope"]):
             return "阿里云百炼"
         if any(k in mid for k in ["doubao", "volcano", "ark", "ep-", "volc"]):
@@ -397,8 +407,9 @@ class UsageTracker:
 
             nodes.append({
                 "id": model_id,
-                "provider": self.infer_provider(model_id),
+                "provider": self.infer_provider(model_id, getattr(cfg, "api_key_env", "")),
                 "tier": cfg.priority if hasattr(cfg, "priority") else 1,
+                "weight": getattr(cfg, "weight", 100),
                 "status": status,
                 "daily_tokens": daily_tokens,
                 "daily_requests": daily_requests,

@@ -27,7 +27,7 @@ load_dotenv()
 from app.core.bootstrap import register_services
 register_services()
 
-from app.infra.db_conn import get_clickhouse_client
+from domains.hsa.infra.db_conn import get_clickhouse_client
 from app.skills.security import SQLGuardian
 from app.core.context.gates import QualityGate
 

@@ -1,6 +1,6 @@
 import pytest
 import sqlglot
-from app.core.protocol.clickhouse_healer import ClickHouseDialectHealer
+from domains.hsa.protocol.clickhouse_healer import ClickHouseDialectHealer
 
 
 def test_healer_repairs_mysql_datediff_and_ifnull():

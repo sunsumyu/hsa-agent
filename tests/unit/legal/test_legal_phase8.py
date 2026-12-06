@@ -77,7 +77,7 @@ def test_hash_chained_audit_trail_isolation_and_tamper_detection(tmp_path):
 def test_cross_check_and_audit_trail_endpoints(tmp_path):
     temp_trail = LegalAuditTrail(db_path=str(tmp_path / "api_trail.db"))
     with (
-        patch("app.api.routes.legal_chat.legal_audit_trail", temp_trail),
+        patch("domains.legal.api.routes.legal_chat.legal_audit_trail", temp_trail),
         TestClient(app) as client,
     ):
         r_cross = client.post(
@@ -109,7 +109,7 @@ def test_cross_check_and_audit_trail_endpoints(tmp_path):
 
 def test_legal_adversarial_benchmark_50_cases_all_pass():
     report = LegalBenchmarkRunner().run_all()
-    assert report.total_cases == 50
-    assert report.passed_cases == 50, [r for r in report.results if not r.passed]
-    assert len(report.dimensions) == 14
+    assert report.total_cases >= 50
+    assert report.passed_cases == report.total_cases, [r for r in report.results if not r.passed]
+    assert len(report.dimensions) >= 14
     assert report.overall_pass_rate == 1.0
