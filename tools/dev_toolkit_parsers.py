@@ -50,6 +50,10 @@ def _add_model_parsers(subparsers) -> argparse.ArgumentParser:
 
     mtool_p = model_sub.add_parser("test-tools", help="测试模型 Tool Calling 函数调用能力")
     mtool_p.add_argument("model_id", help="模型 ID")
+
+    mbill_p = model_sub.add_parser("billing", help="查询 PPIO 真实账户余额与实际账单明细")
+    mbill_p.add_argument("-d", "--days", type=int, default=7, help="查询近 N 天账单（默认 7 天）")
+    mbill_p.add_argument("--scope", choices=["apikey", "account"], default="apikey", help="账单维度：apikey 或 account")
     return model_parser
 
 

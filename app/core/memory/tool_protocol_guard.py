@@ -24,9 +24,13 @@ def compress_tool_content(messages: List[Any], max_len: int = 2000) -> List[Any]
             if len(content) > 400:
                 summary_parts = []
 
-                # 尝试解析结构化结果
+                # 尝试解析结构化结果（兼容标准 JSON 与单引号 Python dict 字符串）
                 try:
-                    data = json.loads(content)
+                    try:
+                        data = json.loads(content)
+                    except (ValueError, TypeError):
+                        import ast
+                        data = ast.literal_eval(content) if content.lstrip().startswith("{") else None
                     if isinstance(data, dict):
                         status = data.get("status", "")
                         msg = data.get("message", "")

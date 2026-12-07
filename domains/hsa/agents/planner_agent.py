@@ -62,12 +62,9 @@ class AuditPlannerAgent:
                 span.set_result("未命中缓存")
 
         if cached_plan:
-            # [FIX-TRACE] to_legacy_list 必须在 span 提交后调用：
-            # 否则 CACHE_CHECK 事件尚未入列，命中分支的执行轨迹恒为空
-            return {
-                **cached_plan,
-                "execution_trace": tracer.to_legacy_list(),
-            }
+            from app.core.state_governance import NODE_WRITE_ALLOWLIST
+            allowed_keys = NODE_WRITE_ALLOWLIST["PLANNER"]
+            return {k: v for k, v in cached_plan.items() if k in allowed_keys}
 
         # 2. Fast Route 快速路由
         route = fast_router.classify(user_input)

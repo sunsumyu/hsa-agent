@@ -170,4 +170,26 @@ def test_normalizer_drops_truncated_raw_arguments_tool_call():
     assert empty_res.tool_calls == []
 
 
+def test_smart_parse_tool_params_sql_priority_over_json_and_kv():
+    """纯 SQL（含逗号和等号）必须直通返回 {'sql': ...}，不得误走 json.loads 或 KV 分割告警。"""
+    from unittest.mock import patch
+    from app.core.utils import smart_parse_tool_params
+
+    sql = "SELECT setl_id, psn_no FROM fqz_gz_jzsj_all_ql WHERE med_type = '住院' LIMIT 10"
+    with patch("app.core.utils.logger") as mock_logger:
+        res = smart_parse_tool_params(sql)
+
+    assert res == {"sql": sql}
+    mock_logger.warning.assert_not_called()
+    mock_logger.debug.assert_not_called()
+    assert smart_parse_tool_params('{"sql": "SELECT 1", "db_type": "clickhouse"}') == {
+        "sql": "SELECT 1",
+        "db_type": "clickhouse",
+    }
+    assert smart_parse_tool_params("sql=SELECT 1, db_type=clickhouse") == {
+        "sql": "SELECT 1",
+        "db_type": "clickhouse",
+    }
+
+
 

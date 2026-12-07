@@ -76,3 +76,41 @@ def test_heal_group_by_215_does_not_leak_across_ctes():
     )
     healed = heal_clickhouse_execution_error(sql, err)
     assert healed is None or "GROUP BY psn_id, psn_no" not in healed
+
+
+def test_heal_code43_unwraps_redundant_date_conversion_on_datetime():
+    """当对 DateTime 列误套 toDateOrNull 报 Code 43 时，自动剥离冗余转换函数。"""
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+
+    sql = "SELECT toDateOrNull(start_date) AS adm, toDateOrNull(end_date) AS dscg FROM fqz_gz_jzsj_all_ql WHERE toDateOrNull(start_date) IS NOT NULL"
+    err = (
+        "Code: 43. DB::Exception: Illegal type DateTime of first argument of function toDateOrNull. "
+        "Conversion functions with postfix 'OrZero' or 'OrNull' should take String or integer argument"
+    )
+    healed = heal_clickhouse_execution_error(sql, err)
+    assert healed is not None
+    assert "toDateOrNull" not in healed
+    assert "start_date AS adm" in healed
+    assert "end_date AS dscg" in healed
+
+
+def test_heal_code_41_datetime_empty_comparison():
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+
+    sql = "SELECT psn_no FROM fqz_gz_jzsj_all_ql WHERE setl_time <> '' AND trim(setl_time) != ''"
+    err = "Code: 41. DB::Exception: Cannot read DateTime: while converting '' to DateTime. (CANNOT_PARSE_DATETIME)"
+    healed = heal_clickhouse_execution_error(sql, err)
+    assert healed is not None
+    assert "''" not in healed
+    assert "trim(" not in healed.lower()
+    assert "NOT (setl_time IS NULL)" in healed or "setl_time IS NOT NULL" in healed
+
+
+def test_heal_code_43_string_date_passed_to_format_datetime():
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+
+    sql = "SELECT formatDateTime(setl_time, '%Y-%m') AS ym FROM fqz_fymx_test"
+    err = "Code: 43. DB::Exception: Illegal type String of first argument of function formatDateTime. (ILLEGAL_TYPE_OF_ARGUMENT)"
+    healed = heal_clickhouse_execution_error(sql, err)
+    assert healed is not None
+    assert "toDateTime(substring(TRIM(setl_time), 1, 19))" in healed or "toDateTime(substring(trim(setl_time), 1, 19))" in healed

@@ -29,6 +29,9 @@ class ClickHouseDialectHealer:
     _DATE_FIELDS = frozenset([
         "setl_time", "start_date", "end_date", "fee_ocur_time", "setl_date"
     ])
+    _STRICT_DATETIME_FIELDS = frozenset(["start_date", "end_date"])
+    _STRING_NUMERIC_FIELDS = frozenset(["ipt_days"])
+    _TAB_PADDED_FIELDS = frozenset(["gend"])
 
     @classmethod
     def heal(cls, sql: str) -> str:
@@ -110,11 +113,27 @@ class ClickHouseDialectHealer:
                 node.replace(new_node)
                 logger.debug(f"[AST自愈] 重写 DATEDIFF 为 dateDiff: {new_node.sql(dialect='clickhouse')}")
                 return True
-        elif func_name in ("IFNULL", "COALESCE"):
-            args = cls._collect_func_args(node, include_this_first=True)
+        elif func_name in ("IFNULL", "COALESCE", "NVL", "ISNULL"):
+            args = cls._collect_func_args(node, include_this_first=isinstance(node, exp.Coalesce))
             if len(args) == 2:
                 node.replace(exp.Anonymous(this="ifNull", expressions=[args[0].copy(), args[1].copy()]))
-                logger.debug("[AST自愈] 重写 IFNULL 为 ifNull")
+                logger.debug(f"[AST自愈] 重写 {func_name} 为 ifNull")
+                return True
+            if func_name == "ISNULL" and len(args) == 1:
+                node.replace(exp.Anonymous(this="isNull", expressions=[args[0].copy()]))
+                logger.debug("[AST自愈] 重写 ISNULL(x) 为 isNull(x)")
+                return True
+        elif func_name in ("REGEXP_LIKE", "REGEXPLIKE"):
+            args = cls._collect_func_args(node)
+            if len(args) == 2:
+                node.replace(exp.Anonymous(this="match", expressions=[args[0].copy(), args[1].copy()]))
+                logger.debug("[AST自愈] 重写 REGEXP_LIKE 为 match")
+                return True
+        elif func_name in ("STR_TO_DATE", "STRTODATE"):
+            args = cls._collect_func_args(node)
+            if len(args) >= 1:
+                node.replace(exp.Anonymous(this="parseDateTimeBestEffortOrNull", expressions=[args[0].copy()]))
+                logger.debug("[AST自愈] 重写 STR_TO_DATE 为 parseDateTimeBestEffortOrNull")
                 return True
         elif func_name in ("DATE_FORMAT", "DATEFORMAT"):
             args = cls._collect_func_args(node)
@@ -325,6 +344,82 @@ class ClickHouseDialectHealer:
         return expression
 
     @classmethod
+    def _heal_datetime_empty_and_trim(
+        cls,
+        expression: exp.Expression,
+        target_fields: Optional[frozenset] = None,
+    ) -> None:
+        """消除 DateTime 列上的空字符串比较 (Code: 41) 与冗余 trim() 包装。"""
+        fields = target_fields or cls._STRICT_DATETIME_FIELDS
+        for trim_node in list(expression.find_all(exp.Trim)):
+            inner = trim_node.this
+            if isinstance(inner, exp.Column) and inner.name.lower() in fields:
+                trim_node.replace(inner.copy())
+
+        for cmp_cls, is_neq in ((exp.NEQ, True), (exp.EQ, False)):
+            for cmp_node in list(expression.find_all(cmp_cls)):
+                left, right = cmp_node.left, cmp_node.right
+                col = left if isinstance(left, exp.Column) else (right if isinstance(right, exp.Column) else None)
+                lit = right if col is left else left
+                if (
+                    isinstance(col, exp.Column)
+                    and col.name.lower() in fields
+                    and isinstance(lit, exp.Literal)
+                    and lit.is_string
+                    and str(lit.this) == ""
+                ):
+                    if is_neq:
+                        cmp_node.replace(exp.Not(this=exp.Is(this=col.copy(), expression=exp.Null())))
+                    else:
+                        cmp_node.replace(exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0)))
+
+    @classmethod
+    def _heal_string_numeric_columns(cls, expression: exp.Expression) -> None:
+        """为直接参与数值聚合或数值比较的 String 数值列（如 ipt_days）补齐 toFloat64OrZero()。"""
+        def _wrap_col(col: exp.Column) -> exp.Expression:
+            return exp.Anonymous(this="toFloat64OrZero", expressions=[col.copy()])
+
+        for agg_cls in (exp.Avg, exp.Sum):
+            for agg_node in list(expression.find_all(agg_cls)):
+                inner = agg_node.this
+                if isinstance(inner, exp.Column) and inner.name.lower() in cls._STRING_NUMERIC_FIELDS:
+                    agg_node.set("this", _wrap_col(inner))
+
+        for cmp_cls in (exp.GT, exp.GTE, exp.LT, exp.LTE):
+            for cmp_node in list(expression.find_all(cmp_cls)):
+                left, right = cmp_node.left, cmp_node.right
+                if (
+                    isinstance(left, exp.Column)
+                    and left.name.lower() in cls._STRING_NUMERIC_FIELDS
+                    and isinstance(right, exp.Literal)
+                    and not right.is_string
+                ):
+                    cmp_node.set("this", _wrap_col(left))
+                elif (
+                    isinstance(right, exp.Column)
+                    and right.name.lower() in cls._STRING_NUMERIC_FIELDS
+                    and isinstance(left, exp.Literal)
+                    and not left.is_string
+                ):
+                    cmp_node.set("expression", _wrap_col(right))
+
+    @classmethod
+    def _heal_tab_trim_on_coded_columns(cls, expression: exp.Expression) -> None:
+        """ClickHouse trim() 不去除尾部 \\t，对已知带制表符枚举列补齐 replaceAll(..., '\\t', '')。"""
+        for trim_node in list(expression.find_all(exp.Trim)):
+            inner = trim_node.this
+            if not (isinstance(inner, exp.Column) and inner.name.lower() in cls._TAB_PADDED_FIELDS):
+                continue
+            parent = trim_node.parent
+            if isinstance(parent, exp.Anonymous) and parent.name.lower() == "replaceall":
+                continue
+            wrapped = exp.Anonymous(
+                this="replaceAll",
+                expressions=[trim_node.copy(), exp.Literal.string("\t"), exp.Literal.string("")],
+            )
+            trim_node.replace(wrapped)
+
+    @classmethod
     def heal_expression(cls, expression: exp.Expression) -> exp.Expression:
         """
         AST 级别自愈：直接对已解析的 sqlglot Expression 进行 ClickHouse 方言转换。
@@ -333,6 +428,9 @@ class ClickHouseDialectHealer:
             return expression
 
         cls._rewrite_date_year_equalities(expression)
+        cls._heal_datetime_empty_and_trim(expression)
+        cls._heal_string_numeric_columns(expression)
+        cls._heal_tab_trim_on_coded_columns(expression)
         for node in expression.walk():
             if not isinstance(node, (exp.Func, exp.Anonymous)):
                 continue

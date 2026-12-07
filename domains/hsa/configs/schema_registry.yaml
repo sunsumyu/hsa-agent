@@ -111,8 +111,8 @@ tables:
       - { name: med_type,         type: String,   desc: "医疗类型 (住院/门诊/药店)" }
       - { name: setl_id,          type: String,   desc: "结算ID" }
       - { name: setl_time,        type: DateTime, desc: "结算时间" }
-      - { name: start_date,       type: String,   desc: "入院/开始日期" }
-      - { name: end_date,         type: String,   desc: "出院/结束日期" }
+      - { name: start_date,       type: DateTime, desc: "入院/开始日期 (DateTime，严禁再套 toDateOrNull)" }
+      - { name: end_date,         type: DateTime, desc: "出院/结束日期 (DateTime，严禁再套 toDateOrNull)" }
       - { name: ipt_days,         type: String,   desc: "住院天数 (String, 需 toUInt32OrZero)" }
       - { name: dise_name,        type: String,   desc: "诊断名称" }
       - { name: medfee_sumamt,    type: Float64,  desc: "医疗总费用" }

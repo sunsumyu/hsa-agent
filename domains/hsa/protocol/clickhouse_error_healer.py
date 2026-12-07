@@ -124,6 +124,123 @@ def heal_group_by_215(sql_text: str, err_str: str) -> str:
     return sql_text
 
 
+def heal_date_conversion_on_datetime_43(sql_text: str, err_str: str) -> str:
+    """
+    [Code: 43] DateTime 列误套 String 解析函数自愈器：
+    当 ClickHouse 报错 `Illegal type DateTime of first argument of function toDateOrNull` 等时，
+    用 sqlglot AST 自动剥离冗余外层转换函数（如 toDateOrNull(start_date) -> start_date）。
+    """
+    fn_match = re.search(
+        r"Illegal\s+type\s+DateTime\s+of\s+first\s+argument\s+of\s+function\s+(\w+)",
+        err_str,
+        re.IGNORECASE,
+    )
+    if not fn_match:
+        return sql_text
+    bad_fn = fn_match.group(1).strip().lower()
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        tree = sqlglot.parse_one(sql_text, read="clickhouse")
+        changed = False
+
+        def _unwrap(node: exp.Expression) -> exp.Expression:
+            nonlocal changed
+            if isinstance(node, exp.Anonymous) and node.name.lower() == bad_fn and len(node.expressions) == 1:
+                changed = True
+                return node.expressions[0]
+            if isinstance(node, exp.Func) and node.sql_name().lower() == bad_fn and node.this is not None:
+                changed = True
+                return node.this
+            return node
+
+        tree = tree.transform(_unwrap)
+        if changed:
+            logger.warning(f"🔧 [ClickHouseHealer] Code: 43 剥离 DateTime 列上的冗余转换 `{bad_fn}(...)`")
+            return tree.sql(dialect="clickhouse")
+    except Exception as exc:
+        logger.debug(f"[ClickHouseHealer] AST Code 43 heal skipped: {exc}")
+    return sql_text
+
+
+def heal_string_date_func_43(sql_text: str, err_str: str) -> str:
+    """
+    [Code: 43] String 日期列直接传入日期函数自愈器：
+    当 ClickHouse 报错 `Illegal type String of ... argument of function formatDateTime/toYYYYMM/toYear...` 时，
+    自动将裸列参数包裹为 `toDateTime(substring(trim(col), 1, 19))`。
+    """
+    fn_match = re.search(
+        r"Illegal\s+type\s+String\s+of\s+(?:first\s+)?argument\s+of\s+function\s+(\w+)",
+        err_str,
+        re.IGNORECASE,
+    )
+    if not fn_match:
+        return sql_text
+    bad_fn = fn_match.group(1).strip().lower()
+    if bad_fn not in {"formatdatetime", "toyyyymm", "toyyyymmdd", "toyear", "tomonth", "todate"}:
+        return sql_text
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        tree = sqlglot.parse_one(sql_text, read="clickhouse")
+        changed = False
+
+        def _wrap_str_date(node: exp.Expression) -> exp.Expression:
+            nonlocal changed
+            is_match = (
+                (isinstance(node, exp.Anonymous) and node.name.lower() == bad_fn and node.expressions)
+                or (isinstance(node, exp.Func) and node.sql_name().lower() == bad_fn and node.this is not None)
+            )
+            if not is_match:
+                return node
+            target = node.expressions[0] if isinstance(node, exp.Anonymous) else node.this
+            if isinstance(target, exp.Column):
+                wrapped = sqlglot.parse_one(
+                    f"toDateTime(substring(trim({target.sql(dialect='clickhouse')}), 1, 19))",
+                    read="clickhouse",
+                )
+                if isinstance(node, exp.Anonymous):
+                    node.expressions[0] = wrapped
+                else:
+                    node.set("this", wrapped)
+                changed = True
+            return node
+
+        tree = tree.transform(_wrap_str_date)
+        if changed:
+            logger.warning(f"🔧 [ClickHouseHealer] Code: 43 为 `{bad_fn}` 内的 String 日期列补齐 toDateTime(substring(trim(...)))")
+            return tree.sql(dialect="clickhouse")
+    except Exception as exc:
+        logger.debug(f"[ClickHouseHealer] AST String-date Code 43 heal skipped: {exc}")
+    return sql_text
+
+
+def heal_datetime_empty_41(sql_text: str) -> str:
+    """
+    [Code: 41] DateTime 字段与空字符串 '' 比较或冗余 trim() 自愈器：
+    当 ClickHouse 报 CANNOT_PARSE_DATETIME（如 Cannot read DateTime: while converting ''）时，
+    剥离所有日期时间列上的 <> '' / = '' / trim()。
+    """
+    try:
+        import sqlglot
+        from domains.hsa.protocol.clickhouse_healer import ClickHouseDialectHealer
+
+        tree = sqlglot.parse_one(sql_text, read="clickhouse")
+        ClickHouseDialectHealer._heal_datetime_empty_and_trim(
+            tree,
+            target_fields=ClickHouseDialectHealer._DATE_FIELDS,
+        )
+        healed = tree.sql(dialect="clickhouse")
+        if healed != sql_text:
+            logger.warning("🔧 [ClickHouseHealer] Code: 41 已清理 DateTime 列上的空字符串比较/trim()")
+        return healed
+    except Exception as exc:
+        logger.debug(f"[ClickHouseHealer] AST Code 41 heal skipped: {exc}")
+        return sql_text
+
+
 def heal_shadowing_alias_184(sql_text: str) -> str:
     """
     [Code: 184] 别名遮蔽物理列自愈器：
@@ -177,6 +294,37 @@ def heal_clickhouse_execution_error(sql: str, err_msg: str) -> Optional[str]:
         healed = heal_shadowing_alias_184(sql)
         if healed != sql:
             return healed
+
+    # 4. Code 41: DateTime 列与空字符串比较或无法解析
+    if "Code: 41" in err_str or "CANNOT_PARSE_DATETIME" in err_str or "Cannot read DateTime" in err_str:
+        healed = heal_datetime_empty_41(sql)
+        if healed != sql:
+            return healed
+
+    # 5. Code 43 / Code 386: DateTime 列误套字符串函数，或 String 数值列类型不兼容
+    if (
+        "Code: 43" in err_str
+        or "ILLEGAL_TYPE_OF_ARGUMENT" in err_str
+        or "Code: 386" in err_str
+        or "NO_COMMON_TYPE" in err_str
+    ):
+        healed = heal_date_conversion_on_datetime_43(sql, err_str)
+        if healed != sql:
+            return healed
+        healed_str_date = heal_string_date_func_43(sql, err_str)
+        if healed_str_date != sql:
+            return healed_str_date
+        try:
+            import sqlglot
+            from domains.hsa.protocol.clickhouse_healer import ClickHouseDialectHealer
+
+            tree = sqlglot.parse_one(sql, read="clickhouse")
+            ClickHouseDialectHealer._heal_string_numeric_columns(tree)
+            healed_num = tree.sql(dialect="clickhouse")
+            if healed_num != sql:
+                return healed_num
+        except Exception as exc:
+            logger.debug(f"[ClickHouseHealer] AST Code 43/386 heal skipped: {exc}")
 
     return None
 

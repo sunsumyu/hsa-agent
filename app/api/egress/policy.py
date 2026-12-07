@@ -143,6 +143,7 @@ OPS_PLANE_ROUTES: Tuple[Tuple[str, str], ...] = (
     ("POST", "/api/memory/forget"),
     ("GET", "/api/memory/cache-stats"),
     ("GET", "/api/usage/stats"),
+    ("GET", "/api/usage/ppio-billing"),
     ("POST", "/api/usage/reset-blacklists"),
     ("GET", "/api/prompts/list"),
     ("GET", "/api/prompts/{prompt_id}/details"),

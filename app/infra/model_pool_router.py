@@ -48,10 +48,17 @@ class ModelPoolRouter:
             self._llm_factory = LLMFactory()
         return self._llm_factory
 
-    def get_llm_from_pool(self, pool_id: str) -> Tuple[Any, str]:
+    def get_llm_from_pool(self, pool_id: str, _visited: Optional[set] = None) -> Tuple[Any, str]:
         """从指定算力池选出最优主节点，并将其余健康备选节点挂载为 `with_fallbacks` 降级链。"""
+        visited = set(_visited or ())
+        visited.add(pool_id)
         selected_ep = self.pool_manager.select_best_endpoint(pool_id)
         if not selected_ep:
+            pool_cfg = self.pool_manager.pools.get(pool_id)
+            fb_pool = getattr(pool_cfg, "fallback_pool", None) if pool_cfg else None
+            if fb_pool and fb_pool not in visited:
+                logger.info(f"🔀 [PoolRouter] 池 {pool_id} 无可用端点，自动切换至 fallback_pool={fb_pool}")
+                return self.get_llm_from_pool(fb_pool, _visited=visited)
             raise ValueError(f"!!! [算力枯竭] 池 {pool_id} 及其降级链已全部失效。")
 
         main_llm = self.llm_factory.create_llm(selected_ep.id, selected_ep)

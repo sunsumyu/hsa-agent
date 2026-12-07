@@ -253,6 +253,44 @@ class AuditReportRenderer:
             llm_conclusion += match_visualization(user_question, finding_count)
         return llm_conclusion + build_actionable_steps(include_internal_metadata=include_internal_metadata)
 
+    def _assemble_restricted_notice(
+        self,
+        user_question: str,
+        policy_basis: Optional[str],
+        llm_conclusion: str,
+        audit_metadata: Dict[str, Any],
+        include_internal_metadata: bool,
+    ) -> str:
+        """核查未完成/执行失败时输出明确错误告知，不拼装正式稽核报告。"""
+        admin_name = self._get_admin_name(audit_metadata.get("tenant_id"))
+        reason_text = (llm_conclusion or "").strip() or (
+            "本次核查未能完成，未取得有效数据结果，因此未产出确切违规结论。尚无法判定是否存在违规。"
+        )
+        if "尚无法判定是否存在违规" not in reason_text:
+            reason_text = f"{reason_text}\n\n尚无法判定是否存在违规。"
+        lines = [
+            "# ❌ 核查未能完成",
+            "",
+            f"> **执行主体**：{admin_name}  | **生成时间**：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  | **核查状态**：❌ 执行失败 / 未取得有效数据结果  | **风险评定**：无法评定",
+            "",
+            "本次核查在数据取证阶段未能成功完成，**未生成正式稽核报告**。",
+            "",
+            "## 核查任务",
+            "",
+            user_question,
+            "",
+        ]
+        if policy_basis:
+            lines += [f"**参考政策依据**：{policy_basis}", ""]
+        lines += [
+            "## 错误说明与处理建议",
+            "",
+            reason_text,
+            "",
+            self._chapter6_traceability(audit_metadata, include_internal_metadata=include_internal_metadata),
+        ]
+        return "\n".join(lines)
+
     def _assemble_markdown(
         self,
         sections: List[str],
@@ -318,6 +356,25 @@ class AuditReportRenderer:
                 include_internal_metadata=include_internal_metadata,
             )
         risk_level = "无法评定" if is_restricted else self._calc_risk_level(total_amount, finding_count)
+
+        if is_restricted:
+            full_markdown = self._assemble_restricted_notice(
+                user_question=user_question,
+                policy_basis=policy_basis,
+                llm_conclusion=llm_conclusion,
+                audit_metadata=updated_meta,
+                include_internal_metadata=include_internal_metadata,
+            )
+            summary = llm_conclusion.strip()[:200] + ("..." if len(llm_conclusion.strip()) > 200 else "")
+            return RenderedReport(
+                markdown=full_markdown,
+                summary=summary,
+                risk_level=risk_level,
+                total_amount=total_amount,
+                finding_count=finding_count,
+                audit_metadata=updated_meta,
+                sanitized_conclusion=sanitized_conclusion,
+            )
 
         sections = [
             self._chapter1_task(user_question, policy_basis),

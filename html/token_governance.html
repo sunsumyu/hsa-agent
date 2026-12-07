@@ -127,6 +127,61 @@
     </div>
 </div>
 
+<!-- PPIO 真实账单与余额 -->
+<div class="card" style="margin-bottom: 28px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+        <div>
+            <h3 style="margin-bottom:4px;">💳 PPIO 官方真实余额与账单（人民币 CNY）</h3>
+            <div id="ppio-status" style="color:var(--muted); font-size:0.82rem;">正在查询 PPIO 官方账单...</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center;">
+            <select id="ppio-days" onchange="loadPpioBilling(false)" style="background:#1e293b; color:var(--text); border:1px solid #334155; padding:8px 12px; border-radius:8px; font-family:'Outfit',sans-serif;">
+                <option value="1">近 1 天</option>
+                <option value="7" selected>近 7 天</option>
+                <option value="30">近 30 天</option>
+            </select>
+            <button class="refresh-btn" onclick="loadPpioBilling(true)">🔄 刷新真实账单</button>
+        </div>
+    </div>
+    <div class="kpi-row" style="margin-bottom:18px;">
+        <div class="kpi-card" style="background:#020617;">
+            <div class="kpi-label">账户可用余额</div>
+            <div class="kpi-value" id="ppio-balance" style="color:var(--accent)">—</div>
+            <div class="kpi-sub" id="ppio-cash">现金余额: —</div>
+        </div>
+        <div class="kpi-card" style="background:#020617;">
+            <div class="kpi-label">周期实际扣费</div>
+            <div class="kpi-value" id="ppio-spend" style="color:var(--yellow)">—</div>
+            <div class="kpi-sub" id="ppio-voucher">代金券抵扣: —</div>
+        </div>
+        <div class="kpi-card" style="background:#020617;">
+            <div class="kpi-label">账单请求次数</div>
+            <div class="kpi-value" id="ppio-reqs" style="color:var(--blue)">—</div>
+            <div class="kpi-sub" id="ppio-scope">维度: API Key</div>
+        </div>
+        <div class="kpi-card" style="background:#020617;">
+            <div class="kpi-label">账单实际 Tokens</div>
+            <div class="kpi-value" id="ppio-tokens" style="color:var(--purple)">—</div>
+            <div class="kpi-sub" id="ppio-io">In — / Out —</div>
+        </div>
+    </div>
+    <table class="node-table">
+        <thead>
+            <tr>
+                <th>模型名称</th>
+                <th>系列</th>
+                <th>请求数</th>
+                <th>Input Tokens</th>
+                <th>Output Tokens</th>
+                <th>实际扣费 (CNY)</th>
+            </tr>
+        </thead>
+        <tbody id="ppio-tbody">
+            <tr><td colspan="6" class="no-data">等待加载 PPIO 账单明细...</td></tr>
+        </tbody>
+    </table>
+</div>
+
 <!-- Node Table -->
 <div class="card">
     <h3>🛡️ 全节点算力清单 (实时)</h3>
@@ -284,6 +339,59 @@ async function loadData() {
     }
 }
 
+async function loadPpioBilling(force = false) {
+    const days = document.getElementById('ppio-days').value || '7';
+    const statusEl = document.getElementById('ppio-status');
+    const tbody = document.getElementById('ppio-tbody');
+    try {
+        const res = await fetch(`${API}/api/usage/ppio-billing?days=${days}&force=${force ? 'true' : 'false'}`);
+        if (res.status === 403) {
+            statusEl.textContent = '🔒 仅限管理员访问（403）';
+            tbody.innerHTML = '<tr><td colspan="6" class="no-data">需要管理员权限访问 PPIO 账单接口</td></tr>';
+            return;
+        }
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.error || '查询失败');
+        const d = json.data;
+        if (!d.available) {
+            statusEl.textContent = '⚠️ 未获取到官方账单：' + (d.error || '未知原因');
+            tbody.innerHTML = `<tr><td colspan="6" class="no-data">${d.error || 'PPIO 账单暂不可用'}</td></tr>`;
+            return;
+        }
+
+        const bal = d.balance || {};
+        const sum = d.summary || {};
+        document.getElementById('ppio-balance').textContent = '¥' + Number(bal.available_cny || 0).toFixed(4);
+        document.getElementById('ppio-cash').textContent = `现金余额: ¥${Number(bal.cash_cny || 0).toFixed(4)}`;
+        document.getElementById('ppio-spend').textContent = '¥' + Number(sum.total_pay_cny || 0).toFixed(4);
+        document.getElementById('ppio-voucher').textContent = `代金券抵扣: ¥${Number(sum.total_voucher_cny || 0).toFixed(4)}`;
+        document.getElementById('ppio-reqs').textContent = sum.total_requests ?? 0;
+        document.getElementById('ppio-scope').textContent = `近 ${d.days} 天 (${d.scope === 'apikey' ? 'API Key' : '账户'}维度)`;
+        document.getElementById('ppio-tokens').textContent = fmtNum(sum.total_tokens || 0);
+        document.getElementById('ppio-io').textContent = `In ${fmtNum(sum.total_input_tokens || 0)} / Out ${fmtNum(sum.total_output_tokens || 0)}`;
+        statusEl.textContent = `已同步 PPIO 官方账单${d.cached ? '（60s 缓存）' : '（实时）'} · ${new Date(d.fetched_at).toLocaleString('zh-CN')}`;
+
+        const rows = d.by_model || [];
+        if (rows.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" class="no-data">近 ${d.days} 天暂无 PPIO 模型消费记录</td></tr>`;
+        } else {
+            tbody.innerHTML = rows.map(r => `
+                <tr>
+                    <td style="font-family:monospace; font-size:0.82rem; color:var(--blue)">${r.model}</td>
+                    <td><span class="badge-provider">${r.series || '—'}</span></td>
+                    <td>${r.requests}</td>
+                    <td>${fmtNum(r.input_tokens)}</td>
+                    <td>${fmtNum(r.output_tokens)}</td>
+                    <td style="color:var(--yellow); font-weight:600;">¥${Number(r.pay_cny || 0).toFixed(4)}</td>
+                </tr>
+            `).join('');
+        }
+    } catch (e) {
+        statusEl.textContent = '查询失败：' + e.message;
+        tbody.innerHTML = `<tr><td colspan="6" class="no-data">无法连接后端接口 (${API}/api/usage/ppio-billing)</td></tr>`;
+    }
+}
+
 async function resetBlacklists() {
     if (!confirm('确认清除所有黑名单并恢复全部算力节点？')) return;
     try {
@@ -298,6 +406,7 @@ async function resetBlacklists() {
 
 let pollTimer = null;
 loadData();
+loadPpioBilling(false);
 pollTimer = setInterval(loadData, 20000);
 </script>
 </body>

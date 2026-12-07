@@ -198,11 +198,14 @@ async def orchestrate_standard_report(
         core_sql=state.get("sql_query"),
     )
 
-    return {
+    from app.core.state_governance import NODE_WRITE_ALLOWLIST
+    allowed = NODE_WRITE_ALLOWLIST["REPORTER"]
+    patch = {
         "structured_report": rendered,
         "messages": [AIMessage(content=rendered.markdown)],
         **commit_patch,
     }
+    return {k: v for k, v in patch.items() if k in allowed}
 
 
 async def orchestrate_reporter_node(

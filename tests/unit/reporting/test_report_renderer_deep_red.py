@@ -123,3 +123,19 @@ def test_render_user_default_report_blocks_all_internal_leaks():
         "SQL 固化留痕",
     ):
         assert leaked not in md, f"默认用户报告泄露内部技术细节: {leaked}"
+
+
+def test_report_renderer_restricted_renders_error_notice():
+    """验证受限/执行失败模式下输出明确错误告知，而不输出《医保专项稽核报告》"""
+    renderer = AuditReportRenderer()
+    report = renderer.render(
+        user_question="按月统计各定点医院的统筹基金支出环比变化",
+        llm_conclusion="本次核查未能完成，未取得有效数据结果，因此未产出确切违规结论。尚无法判定是否存在违规。",
+        raw_data=[],
+        sql_query=None,
+        is_restricted=True,
+    )
+    assert "# ❌ 核查未能完成" in report.markdown
+    assert "未生成正式稽核报告" in report.markdown
+    assert "医保专项稽核报告" not in report.markdown
+    assert report.risk_level == "无法评定"

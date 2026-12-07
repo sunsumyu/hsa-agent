@@ -239,6 +239,7 @@ _UNCLOSED_BLOCK_TAIL_RE = re.compile(
 # 故过滤期间以私有区占位符代替，全部过滤结束后还原。
 _ANSWER_MARKER_RE = re.compile(r"\[\[\[(AUDIT_REPORT_V2|END_REPORT)\]\]\]", re.IGNORECASE)
 _MARKER_TOKENS = {"AUDIT_REPORT_V2": "\ue000", "END_REPORT": "\ue001"}
+_CITE_LINK_RE = re.compile(r"\[(?:law|rag|pol)_[a-zA-Z0-9_]+\]\(#cite:(?:law|rag|pol)_[a-zA-Z0-9_]+\)")
 # 残留自检：上述过滤后不应再出现的内部标识（出现即说明存在未知形态，兜底掩码）
 _RESIDUAL_INTERNAL_RE = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+\b"
@@ -295,9 +296,17 @@ def sanitize_answer_text(
     )
     cleaned = _ANSWER_CONTROL_TAG_RE.sub("", cleaned)
     if mask_identifiers and mask_sql_keywords:
-        cleaned, hits = _RESIDUAL_INTERNAL_RE.subn("【业务稽核维度】", cleaned)
+        cite_links: List[str] = []
+        def _shield_cite(m: re.Match[str]) -> str:
+            idx = len(cite_links)
+            cite_links.append(m.group(0))
+            return f"\ue002{idx}\ue003"
+
+        protected = _CITE_LINK_RE.sub(_shield_cite, cleaned)
+        protected, hits = _RESIDUAL_INTERNAL_RE.subn("【业务稽核维度】", protected)
         if hits:
             logger.warning(f"🛡️ [OutputSentinel] 交付正文残留内部标识 {hits} 处，已兜底掩码，请检查上游脱敏边界。")
+        cleaned = re.sub(r"\ue002(\d+)\ue003", lambda m: cite_links[int(m.group(1))], protected)
     if drop_tech_meta_sentences:
         cleaned = _drop_tech_meta_around_markers(cleaned)
     # 清理嵌套在 SQL 函数表达式中的脱敏占位符（如 toDateTime(substring(trim(【业务稽核维度】),1,19))）

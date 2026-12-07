@@ -31,6 +31,7 @@ FastAPI + LangGraph 多智能体医保智能审计系统（`app/api` 薄控制�
 
 | 文档 / Skill | 何时查阅 |
 | :--- | :--- |
+| `docs/README.md` | 查找架构导读、SPEC 规约、业务百科或归档索引时（全仓文档总入口） |
 | `CONTEXT.md` | 修改审计逻辑、Prompt、SQL 校验或评测用例前（领域定义与反模式，含出口门禁） |
 | `app/api/egress/policy.py` | 新增 SSE 事件、带内标签、交付节点、API 路由，或调整「谁能看哪类内容」之前（唯一策略表） |
 | `docs/guardrails_and_antipatterns.md` §2.13 | 新增流式出口、错误出口或历史落盘路径之前 |

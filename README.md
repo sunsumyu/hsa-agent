@@ -1,126 +1,86 @@
-# Argus: 医疗审计智能体核心框架
+# Argus-Agent：多智能体医保智能审计与法律推理引擎
 
-![Argus Banner](https://images.unsplash.com/photo-1576091160550-2173dad99901?auto=format&fit=crop&q=80&w=2000)
+**Argus-Agent** 是基于 **FastAPI + LangGraph** 构建的多智能体认知审计系统，聚焦 **医保基金智能稽核（HSA）** 与 **民商事法律推理（`domains/legal`）** 两大垂直领域。系统将大模型的概率语义推理与确定性神经符号门禁（`sqlglot` AST 校验、逻辑矛盾拦截、确定性数据对账、出口单一通道 `EgressGate`）深度结合，确保在海量结算数据与复杂法规场景下实现可解释、低幻觉、合规可控的端到端交付。
 
-## 🚀 项目概述
-
-**Argus** 是一款专为 **国家医保局 (HSA)** 审计场景设计的多智能体系统。它通过 LLM (大语言模型) 驱动的推理引擎，自动化完成从自然语言指令到复杂 SQL 查询执行、海量数据检索、违规行为判定以及专业审计报告生成的全流程。
-
-本项目旨在解决传统医疗审计中"规则死板、覆盖面窄、误报率高"的痛点，通过 **物理真实对齐** 与 **AST 安全过滤** 等核心技术，将 LLM 的推理能力安全、精准地引入到真实的生产环境（18GB+ 结算数据量级）。
-
-## 💎 技术核心创新
-
-### 1. 物理真实对齐 (Physical Truth Alignment)
-通过内置的 `SchemaManager` 动态同步 ClickHouse 数据库的物理 Schema，并将其注入到 Agent 的 Context 中。
-- **解决痛点**：彻底消除 LLM 在生成 SQL 时因“凭空想象”字段名导致的 `Missing Column` 错误。
-- **效果**：SQL 执行成功率从 **30%** 提升至 **98%**。
-
-### 2. SQL 安全卫士 (SQLGuardian)
-基于 `sqlglot` 的 AST (抽象语法树) 级安全拦截引擎。
-- **安全加固**：强制拦截 `DELETE`, `DROP`, `TRUNCATE` 等危险操作。
-- **性能保护**：自动识别并拦截无索引的全表扫描或可能导致 Cartesian Explosion (笛卡尔积爆炸) 的复杂 Join 操作。
-
-### 3. 认知记忆系统 (Cognitive Memory)
-构建了基于 **Importance-Weighted** 的跨会话记忆机制。
-- **经验沉淀**：系统会自动提取过往审计任务中的“典型误判”或“高效 SQL 模板”存入向量库。
-- **智能召回**：新任务启动时，系统会优先检索相关经验，实现“越审越聪明”。
-
-## 🏗️ 核心架构图
-
-```mermaid
-graph TD
-    User([审计命题]) --> Router{语义分流器}
-    Router -- 结构化审计 --> Graph[LangGraph 推理流]
-    Router -- 知识查询 --> RAG[RAG 知识库]
-    
-    subgraph LangGraph 推理核心
-        Graph --> Planner[Planner: 任务拆解]
-        Planner --> Coder[Coder: SQL 生成与执行]
-        Coder --> SQLGuardian{SQL 安全拦截}
-        SQLGuardian -- 通过 --> DB[(ClickHouse 结算库)]
-        DB --> Evaluator[Evaluator: 结果验证]
-        Evaluator -- 证据链不足 --> Planner
-    end
-    
-    subgraph 基础设施层
-        Schema[SchemaManager: 物理对齐]
-        Memory[CognitiveMemory: 认知记忆]
-        Tools[Toolkit: Neo4j/Search/Python]
-    end
-    
-    Evaluator --> Report[7-Dimension 审计报告]
-```
-
-## 📊 7-维度评测框架 (HSA-Benchmark)
-
-我们制定了严苛的审计智能体评价体系，确保输出结果的专业性与可靠性：
-
-| 维度 | 定义 | 核心评估点 |
-| :--- | :--- | :--- |
-| **Faithfulness** | 忠实度 | 判定结论是否完全基于检索到的原始数据 |
-| **Answer Relevance** | 回答相关性 | 是否精准回应了审计命题的合规性要求 |
-| **Context Precision** | 上下文精度 | SQL 召回的数据是否是判定的关键证据 |
-| **SQL Correctness** | SQL 正确性 | 语法合规性、分区键利用率、多表关联逻辑 |
-| **Evidence Strength** | 证据链强度 | 报告中是否包含 psn_no, setl_id 等物理证据锚点 |
-| **Policy Compliance** | 政策对齐度 | 判定结果是否符合《医疗保障基金使用监督管理条例》 |
-| **Professionalism** | 报告专业度 | 术语使用、风险分级建议、逻辑结构严密性 |
-
-## 🚀 性能基准 (V2.0 vs V1.0)
-
-| 指标 | V1.0 (Heuristic) | V2.0 (Agentic) | 关键技术 |
-| :--- | :--- | :--- | :--- |
-| **SQL 召回准确率** | 62% | **98%** | SchemaManager 物理注入 |
-| **平均任务延时** | 45s | **12s** | FastRoute & SQL Cache |
-| **Token 消耗成本** | 21k+ (QA-01) | **3.5k (QA-01)** | 提示词压缩与 Planner 优化 |
-| **数据安全性** | 逻辑过滤 (易绕过) | **AST 结构过滤** | sqlglot AST Parser |
-
-## 📁 目录说明
-
-```text
-argus/
-├── app/            # 应用入口与 API 服务
-├── cores/          # Agent 核心逻辑 (Graph, Memory, Schema)
-├── tools/          # 专用工具集 (SQLRunner, GraphQuerier, AuditReportGenerator)
-├── prompts/        # 角色提示词库 (Planner, Coder, Evaluator, Critic)
-├── configs/        # 全局配置 (LLM, DB, Security Whitelist)
-├── data/           # 样例数据、物理 Schema 缓存与政策字典
-├── scripts/        # 批处理、Benchmark 运行与数据迁移脚本
-└── tests/          # 系统级与组件级测试用例
-```
-
-## 🛠️ 安装与运行
-
-1. **环境克隆**:
-   ```bash
-  git clone https://github.com/sunsumyu/argus.git
-  cd argus
-   ```
-
-2. **依赖安装**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **配置注入**:
-   编辑 `.env` 文件，确保 `CLICKHOUSE_URL` 和 `OPENAI_API_KEY` 正确配置。
-
-4. **启动审计**:
-   ```bash
-   python -m scripts.run_audit --query "检查是否存在通过‘分解住院’规避大额结算监控的情况"
-   ```
-
-## 📚 核心文档
-- [数据库物理数据范围与测试用例编写指南](file:///F:/chain/argus-agent/docs/database_data_scopes.md)：详述 ClickHouse 各表真实行数、字段特征、金额分布、真实违规值与测试用例边界。
-- [全域业务语义字典](file:///F:/chain/argus-agent/docs/database_mapping.md)：医保审计字段命名规范与核心表字段业务含义。
-- [架构重构与工程设计指南 (Refactoring & Architecture Guide)](file:///F:/chain/argus-agent/docs/ARCHITECTURE_REFACTORING_GUIDE.md)：基于 Martin Fowler《重构》与《演进式架构》体系的坏味道治理、设计模式落地与 10 秒 Code Review 架构门禁。
-
-## 📅 路线图 (Roadmap)
-
-- [x] 基于 LangGraph 的多智能体循环架构
-- [x] 物理 Schema 动态映射与 SQL 安全卫士
-- [x] 跨会话认知记忆系统
-- [ ] **Statistical Baseline (P95)**: 引入统计学异常点自动识别
-- [ ] **Neo4j 知识图谱深度融合**: 识别家族式医保套现团伙
+> 📚 **全仓文档总索引**：所有架构导读、端到端数据流演练、技术规范（SPEC）、业务百科与面试全书，请统一查阅 **[docs/README.md](docs/README.md)**。
 
 ---
-*Powered by DeepMind Advanced Agentic Coding Team*
+
+## 核心架构与能力
+
+1. **认知解耦与神经符号门禁**：将意图规划（`AuditSubject` / `ViolationFeature` / `Archetype`）与 SQL 语法合成解耦；在物理执行与经验入库前执行 `sqlglot` AST 安全与逻辑矛盾静态拦截（详见 [docs/guardrails_and_antipatterns.md](docs/guardrails_and_antipatterns.md)）。
+2. **物理真实对齐与动态 Schema**：通过 `domains/hsa/configs/schema_registry.yaml` 与 `SchemaManager` 实时注入 ClickHouse 物理表结构与枚举契约，消除字段幻觉。
+3. **确定性对账与记忆防投毒**：违规笔数与涉案金额由确定性代码直接核算底层结果行（含剥离 `UNION ALL` 汇总尾行）；经验库沉淀前经 AST 静态校验防污染。
+4. **出口单一通道（Egress Gate）**：所有发往客户端的内容统一由 `app/api/egress` 的 `EgressGate` 依据 `policy.py` 按受众与内容级别放行渲染，严禁思维链或内部诊断信息外泄。
+5. **双域扩展能力（`domains/legal`）**：支持民商事 8 大案由三段论推理、司法精算、扫描件 OCR、跨文书质证、`.docx` 修订稿/诉状导出与 SHA-256 防篡改审计链（详见 [domains/legal/README.md](domains/legal/README.md)）。
+
+---
+
+## 目录结构概览
+
+```text
+argus-agent/
+├── AGENTS.md           # 仓库唯一权威宪法与死门禁
+├── CONTEXT.md          # 领域核心词汇表（14 条统一业务语言）
+├── app/                # 主应用与分层核心
+│   ├── api/            # FastAPI 路由与出口门禁（egress/）
+│   ├── core/           # 核心编排图、状态机、记忆与通用底座
+│   ├── infra/          # ClickHouse、Neo4j、向量库与模型路由基础设施
+│   ├── skills/         # SQL 工具、RAG 与领域技能
+│   ├── data/           # 数据访问与校验逻辑
+│   └── static/         # 静态资源
+├── domains/legal/      # 民商事法律智能体深模块
+├── configs/            # Schema 注册表与审计知识库配置
+├── data/               # 法规语料、知识库索引与审计笔记
+├── docs/               # 全域文档中心（总索引见 docs/README.md）
+├── html/               # 监控看板、法律工作台与交互式面试工具
+├── scripts/            # 标准化运维、造数、语料与评测 CLI（见 scripts/README.md）
+├── tools/              # 统一只读诊断工具箱（dev_toolkit.py）
+└── tests/              # 单元测试（tests/unit/）与评测套件（tests/eval/）
+```
+
+---
+
+## 快速启动与验证
+
+> [!IMPORTANT]
+> **Windows 运行时底线**：后端必须通过 `python -m app.main` 启动（内置 `WindowsSelectorEventLoopPolicy` 与 `PHOENIX_GRPC_PORT=4517`），切勿绕过入口直接启动。
+
+1. **安装依赖与配置环境**：
+   ```powershell
+   pip install -r requirements.txt
+   # 配置 .env（ClickHouse、Neo4j、模型 API Key 等）
+   ```
+
+2. **启动服务**：
+   ```powershell
+   python -m app.main
+   ```
+
+3. **常用验证命令（切勿裸跑 `pytest`，默认会触发高成本 LLM 评测）**：
+   ```powershell
+   # 纯单元测试（零 LLM 消耗）
+   pytest tests/unit -o "addopts="
+
+   # 出口门禁架构守卫
+   pytest tests/unit/egress -o "addopts="
+
+   # 静态代码质量审计
+   python scripts/code_quality_audit.py
+
+   # 统一只读诊断工具箱（DB / Model / Graph / Log）
+   python tools/dev_toolkit.py --help
+
+   # 本地 CI 门禁评测
+   python scripts/run_ci_eval.py --mode local
+   ```
+
+---
+
+## 核心文档直达
+
+- **[文档总索引与阅读地图](docs/README.md)** — 按角色与问题 1 秒直达全部文档
+- **[AGENTS.md](AGENTS.md)** — 仓库宪法、六大死门禁与标准验收命令
+- **[CONTEXT.md](CONTEXT.md)** — 领域核心术语表与反模式关联
+- **[端到端数据流实战演练](docs/END_TO_END_DATA_FLOW_WALKTHROUGH.md)** — 真实样本逐帧走查与核心组件源码解析
+- **[架构重构与工程设计指南](docs/ARCHITECTURE_REFACTORING_GUIDE.md)** — 深模块原则与防腐接缝设计

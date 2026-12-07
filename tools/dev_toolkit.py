@@ -420,6 +420,18 @@ def _handle_model(args, parser) -> None:
         _print_json(test_model_call(args.model_id, args.prompt))
     elif args.action == "test-tools":
         _print_json(test_tool_calling(args.model_id))
+    elif args.action == "billing":
+        from dotenv import load_dotenv
+        from app.infra.ppio_billing import get_ppio_billing_snapshot
+
+        load_dotenv()
+        _print_json(
+            get_ppio_billing_snapshot(
+                days=args.days,
+                force_refresh=True,
+                by_apikey=(args.scope == "apikey"),
+            )
+        )
     else:
         parser.print_help()
 

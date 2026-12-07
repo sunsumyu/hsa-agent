@@ -177,9 +177,10 @@ async def sqlexec_node(state: AuditState, config: RunnableConfig):
     res = await coder_agent.execute(state, config)
 
     # [V2.0 NEW] Gate 3: 执行结果与原始意图的一致性校验
-    if not res.get("error_log"):
+    if res.get("error_log"):
+        await emit_progress_status("SQLEXEC", "数据取证查询执行失败，正在尝试自动纠偏...", config)
+    else:
         await emit_progress_status("SQLEXEC", "已完成数仓检索，正在核对结果一致性...", config)
-    if not res.get("error_log"):
         temp_state = state.copy()
         temp_state.update(res)
         from app.core.context.gates import QualityGate
@@ -187,6 +188,7 @@ async def sqlexec_node(state: AuditState, config: RunnableConfig):
         if not validation_res.get("passed", True):
             gate_error = validation_res.get("error") or "结果与意图对齐校验失败"
             logger.warning(f"🚨 [Gate 3 Result Intercept] {gate_error}")
+            await emit_progress_status("SQLEXEC", "结果一致性校验未通过，正在尝试纠偏...", config)
             res["error_log"] = gate_error
             res["retry_count"] = state.get("retry_count", 0) + 1
             res["sql_retry_count"] = state.get("sql_retry_count", 0) + 1
