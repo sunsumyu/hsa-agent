@@ -404,6 +404,25 @@ class ClickHouseDialectHealer:
                     cmp_node.set("expression", _wrap_col(right))
 
     @classmethod
+    def _heal_division_by_zero(cls, expression: exp.Expression) -> None:
+        """ClickHouse 除以 0 返回 inf/nan 而非 NULL，对非常量分母自动包裹 nullIf(denom, 0)。"""
+        for div_node in list(expression.find_all(exp.Div)):
+            denom = div_node.expression
+            if denom is None:
+                continue
+            if isinstance(denom, exp.Literal) and not denom.is_string:
+                try:
+                    if float(str(denom.this)) != 0.0:
+                        continue
+                except ValueError:
+                    pass
+            if isinstance(denom, exp.Anonymous) and denom.name.lower() == "nullif":
+                continue
+            if isinstance(denom, exp.Nullif):
+                continue
+            div_node.set("expression", exp.Nullif(this=denom.copy(), expression=exp.Literal.number(0)))
+
+    @classmethod
     def _heal_tab_trim_on_coded_columns(cls, expression: exp.Expression) -> None:
         """ClickHouse trim() 不去除尾部 \\t，对已知带制表符枚举列补齐 replaceAll(..., '\\t', '')。"""
         for trim_node in list(expression.find_all(exp.Trim)):
@@ -431,6 +450,7 @@ class ClickHouseDialectHealer:
         cls._heal_datetime_empty_and_trim(expression)
         cls._heal_string_numeric_columns(expression)
         cls._heal_tab_trim_on_coded_columns(expression)
+        cls._heal_division_by_zero(expression)
         for node in expression.walk():
             if not isinstance(node, (exp.Func, exp.Anonymous)):
                 continue

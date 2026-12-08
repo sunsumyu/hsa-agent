@@ -113,4 +113,14 @@ def test_heal_code_43_string_date_passed_to_format_datetime():
     err = "Code: 43. DB::Exception: Illegal type String of first argument of function formatDateTime. (ILLEGAL_TYPE_OF_ARGUMENT)"
     healed = heal_clickhouse_execution_error(sql, err)
     assert healed is not None
-    assert "toDateTime(substring(TRIM(setl_time), 1, 19))" in healed or "toDateTime(substring(trim(setl_time), 1, 19))" in healed
+    assert "todatetime(substring(trim(setl_time), 1, 19))" in healed.lower()
+
+
+def test_heal_code_53_join_type_mismatch():
+    from domains.hsa.protocol.clickhouse_error_healer import heal_clickhouse_execution_error
+
+    sql = "SELECT a.psn_no FROM fqz_gz_jzsj_all_ql a JOIN fqz_fymx_test b ON a.setl_id = b.setl_id"
+    err = "Code: 53. DB::Exception: Type mismatch in IN or JOIN section. (TYPE_MISMATCH)"
+    healed = heal_clickhouse_execution_error(sql, err)
+    assert healed is not None
+    assert "toString(a.setl_id) = toString(b.setl_id)" in healed

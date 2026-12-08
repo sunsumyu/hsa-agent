@@ -63,3 +63,10 @@ def test_heal_tab_trim_on_gend():
     sql = "SELECT psn_no FROM fqz_fymx_test WHERE trim(gend) = '1'"
     out = ClickHouseDialectHealer.heal(sql)
     assert "replaceAll(TRIM(gend), '\\t', '') = '1'" in out or "replaceAll(trim(gend), '\\t', '') = '1'" in out
+
+
+def test_heal_division_by_zero_guards_non_constant_denominator():
+    sql = "SELECT sum_amt / total_cnt AS avg_amt, sum_amt / 100 AS pct FROM fqz_gz_jzsj_all_ql"
+    out = ClickHouseDialectHealer.heal(sql)
+    assert "nullIf(total_cnt, 0)" in out or "NULLIF(total_cnt, 0)" in out
+    assert "sum_amt / 100" in out

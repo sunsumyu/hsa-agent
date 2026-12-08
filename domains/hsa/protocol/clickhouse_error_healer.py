@@ -164,6 +164,36 @@ def heal_date_conversion_on_datetime_43(sql_text: str, err_str: str) -> str:
     return sql_text
 
 
+def heal_join_type_mismatch_53(sql_text: str) -> str:
+    """
+    [Code: 53] JOIN ON 关联键类型不匹配自愈器：
+    当 ClickHouse 报 `TYPE_MISMATCH`（如 String 与 Int64/UInt64 直接 JOIN）时，
+    将 JOIN ON 等式两侧的裸列统一包裹为 `toString(...)`。
+    """
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        tree = sqlglot.parse_one(sql_text, read="clickhouse")
+        changed = False
+        for join_node in tree.find_all(exp.Join):
+            on_expr = join_node.args.get("on")
+            if on_expr is None:
+                continue
+            for eq_node in list(on_expr.find_all(exp.EQ)):
+                left, right = eq_node.left, eq_node.right
+                if isinstance(left, exp.Column) and isinstance(right, exp.Column):
+                    eq_node.set("this", exp.Anonymous(this="toString", expressions=[left.copy()]))
+                    eq_node.set("expression", exp.Anonymous(this="toString", expressions=[right.copy()]))
+                    changed = True
+        if changed:
+            logger.warning("🔧 [ClickHouseHealer] Code: 53 已为 JOIN ON 关联键补齐 toString() 类型对齐")
+            return tree.sql(dialect="clickhouse")
+    except Exception as exc:
+        logger.debug(f"[ClickHouseHealer] AST Code 53 heal skipped: {exc}")
+    return sql_text
+
+
 def heal_string_date_func_43(sql_text: str, err_str: str) -> str:
     """
     [Code: 43] String 日期列直接传入日期函数自愈器：
@@ -191,6 +221,7 @@ def heal_string_date_func_43(sql_text: str, err_str: str) -> str:
             nonlocal changed
             is_match = (
                 (isinstance(node, exp.Anonymous) and node.name.lower() == bad_fn and node.expressions)
+                or (bad_fn == "formatdatetime" and isinstance(node, exp.TimeToStr) and node.this is not None)
                 or (isinstance(node, exp.Func) and node.sql_name().lower() == bad_fn and node.this is not None)
             )
             if not is_match:
@@ -325,6 +356,12 @@ def heal_clickhouse_execution_error(sql: str, err_msg: str) -> Optional[str]:
                 return healed_num
         except Exception as exc:
             logger.debug(f"[ClickHouseHealer] AST Code 43/386 heal skipped: {exc}")
+
+    # 6. Code 53: JOIN ON 关联键类型不匹配 (TYPE_MISMATCH)
+    if "Code: 53" in err_str or "TYPE_MISMATCH" in err_str:
+        healed_join = heal_join_type_mismatch_53(sql)
+        if healed_join != sql:
+            return healed_join
 
     return None
 
