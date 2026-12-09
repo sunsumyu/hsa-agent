@@ -92,11 +92,11 @@
 
 ### 3.2 准则二：上下文隔离与避免错误重放（Anti-Error-Replay）
 * **Hello-Agents 实践**：在重试纠错链路中，**严格控制上下文预算**（单次上下文设定字节上限），严禁将动辄数千字节的模型失败回复或大段报错堆栈原封不动地回灌重放。重放会导致模型陷入对自身错误的注意力强化（Error Reinforcement Loop）。
-* **对 Argus 的映射**：[AuditReflectionEngine](file:///f:/chain/argus-agent/app/core/reflection/audit_reflection_engine.py) 生成的反馈必须是**高度提炼的结构化诊断**（如：`"字段 gend 包含了全集排除，请改为正向筛选 gend LIKE '1%'"`），而不是把整个错误的 SQL 和数据库全部上下文无脑堆叠。
+* **对 Argus 的映射**：[AuditReflectionEngine](file:///f:/chain/argus-agent/domains/hsa/reflection/audit_reflection_engine.py) 生成的反馈必须是**高度提炼的结构化诊断**（如：`"字段 gend 包含了全集排除，请改为正向筛选 gend LIKE '1%'"`），而不是把整个错误的 SQL 和数据库全部上下文无脑堆叠。
 
 ### 3.3 准则三：走向 Schema 强契约（AgentScope 2.0 升级启示）
 * **Hello-Agents 实践**：Chapter 6 全面拥抱 AgentScope 2.0，核心在于弃用模糊的自由文本管道，全面采用 `structured_schema` 与 `structured_output` 契约，结合现代 MCP 协议。
-* **对 Argus 的映射**：Prompt 中绝不让模型猜测字段含义或枚举值；必须通过权威 [schema_registry.yaml](file:///f:/chain/argus-agent/configs/schema_registry.yaml) 与 [CONTEXT.md](file:///f:/chain/argus-agent/CONTEXT.md) 作为单一事实源，通过结构化意图（`IntentPlan`）进行强约束。
+* **对 Argus 的映射**：Prompt 中绝不让模型猜测字段含义或枚举值；必须通过权威 [schema_registry.yaml](file:///f:/chain/argus-agent/domains/hsa/configs/schema_registry.yaml) 与 [CONTEXT.md](file:///f:/chain/argus-agent/CONTEXT.md) 作为单一事实源，通过结构化意图（`IntentPlan`）进行强约束。
 
 ### 3.4 准则四：Evaluator-Optimizer 与强化自愈闭环
 * **Hello-Agents 实践**：Chapter 11 (Agentic-RL) 与 Chapter 4 (Reflection / Evaluator-Optimizer) 强调，单次预测的准确率存在天花板，必须具备环境反馈（Reward/Evaluation）驱动的闭环优化能力。
@@ -120,8 +120,8 @@
 
 ### 4.2 深度模块二：意图规划与认知解耦器 (`AuditIntentPlanner`)
 * **定位**：神经系统的 Plan-and-Solve 分层引擎。
-* **源码**：[app/core/planning/audit_intent_planner.py](file:///f:/chain/argus-agent/app/core/planning/audit_intent_planner.py)
-* **挂载点**：[app/agents/coder_agent.py](file:///f:/chain/argus-agent/app/agents/coder_agent.py) 代码生成流水线前置阶段。
+* **源码**：[app/core/planning/audit_intent_planner.py](file:///f:/chain/argus-agent/domains/hsa/planning/audit_intent_planner.py)
+* **挂载点**：[app/agents/coder_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/coder_agent.py) 代码生成流水线前置阶段。
 * **技术实现**：
   * 将“写 SQL”前置拆解为“业务意图抽象”；
   * 强制区分三大要素：
@@ -132,7 +132,7 @@
 
 ### 4.3 深度模块三：执行后验反思自愈引擎 (`AuditReflectionEngine`)
 * **定位**：Evaluator-Optimizer 闭环守护者。
-* **源码**：[app/core/reflection/audit_reflection_engine.py](file:///f:/chain/argus-agent/app/core/reflection/audit_reflection_engine.py)
+* **源码**：[app/core/reflection/audit_reflection_engine.py](file:///f:/chain/argus-agent/domains/hsa/reflection/audit_reflection_engine.py)
 * **挂载点**：Coder 质量门禁与执行诊断通道。
 * **技术实现**：
   * 监听 SQL 真实执行结果；
@@ -142,8 +142,8 @@
 
 ### 4.4 深度模块四：客观度量与报告对账器 (`AuditMetricEvaluator`)
 * **定位**：端到端输出事实一致性对账器（Deterministic Truth-Verification）。
-* **源码**：[app/evaluation/audit_metric_evaluator.py](file:///f:/chain/argus-agent/app/evaluation/audit_metric_evaluator.py)
-* **挂载点**：[app/core/agent_graph.py](file:///f:/chain/argus-agent/app/core/agent_graph.py) 的 `reporter_node`。
+* **源码**：[app/evaluation/audit_metric_evaluator.py](file:///f:/chain/argus-agent/domains/hsa/reporting/audit_metric_evaluator.py)
+* **挂载点**：[app/core/agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py) 的 `reporter_node`。
 * **技术实现**：
   * 纯代码解析 ClickHouse 执行返回的原始行记录（`db_rows`）；
   * 智能识别并自动剔除 `UNION ALL` 产生的统计汇总尾行（避免重复累加条数与金额）；
@@ -152,7 +152,7 @@
 
 ### 4.5 深度模块五：经验库防投毒门禁 (`ExperienceManager` Anti-Poisoning Gate)
 * **定位**：长程语义记忆污染切断器（Anti-Error-Replay / Memory Protection）。
-* **源码**：[app/memory/experience.py](file:///f:/chain/argus-agent/app/memory/experience.py)
+* **源码**：[app/memory/experience.py](file:///f:/chain/argus-agent/app/core/memory/experience.py)
 * **挂载点**：`save_audit_experience` 存储入口。
 * **技术实现**：
   * 任何准备作为“成功经验（Golden Examples）”固化入 FAISS 向量库与 `pool.json` 的 SQL，必须无条件通过 `ContradictionDetector.detect` 的静态 AST 审查；

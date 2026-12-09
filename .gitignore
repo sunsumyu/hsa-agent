@@ -85,7 +85,7 @@ tmp/
 # ── 大仓库内脏文件 ────────────────────────────────────────
 
 docs-log/
-docs/
+docs/archive/benchmark_logs/
 tools/_history_chunk.md
 /data/
 # 运行时缓存 (app/data 源码包内, 不可整目录误伤)
