@@ -25,7 +25,7 @@
 
 ### 1.1 业务背景与使命
 - **业务领域**：省级医疗保障基金合规审计与欺诈骗保稽核。
-- **数据规模**：底层为 PB 级、数十亿条行记录的异构数据仓库（ClickHouse 列式分析引擎 + PostgreSQL 业务库 + Qdrant 向量库 + Neo4j 欺诈图谱）。
+- **数据规模**：底层为 PB 级、数十亿条行记录的异构数据仓库（ClickHouse 列式分析引擎 + PostgreSQL 业务库 + Milvus / Qdrant / FAISS 向量检索 + Neo4j 欺诈图谱）。
 - **痛点目标**：传统人工抽检覆盖率不足 0.1%，规则引擎硬编码无法应对隐蔽拆单、时序重叠和多机构协同套现。系统目标是通过 AI Agent 实现对海量就诊结算流水的**自动化、高确定性、可解释、证据链闭环**的智能违规排查。
 
 ### 1.2 四大底层工程哲学
@@ -146,15 +146,15 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
                        │
          ┌─────────────┴─────────────┐
          ▼                           ▼
- Dense 向量检索 (Qdrant)      Sparse 稀疏检索 (BM25)
- [Top-30 语义粗排]            [Top-30 专名/编码粗排]
-         │                           │
-         └─────────────┬─────────────┘
-                       ▼
-            RRF 倒数秩融合去重 (Top-20)
-                       ▼
-           BGE-Reranker-large 精排
-           (Cross-Encoder, Top-3~5)
+ Dense 向量检索 (Milvus/Qdrant/FAISS)  Sparse 稀疏检索 (BM25)
+ [Top-30 语义粗排]                     [Top-30 专名/编码粗排]
+         │                                     │
+         └──────────────────┬──────────────────┘
+                            ▼
+                 RRF 倒数秩融合去重 (Top-20)
+                            ▼
+             bge-reranker-v2-m3 精排 (0.5s 降级)
+                 (Cross-Encoder, Top-3~5)
                        ▼
          注入 Coder / Planner 确定性上下文
 ```
@@ -356,7 +356,7 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ## 6. 核心领域模型与真实代码反模式案例
 
 ### 6.1 医保审计经典 7 大业务原型（`AuditArchetype`）
-定义在 `app/core/planning/audit_intent_planner.py`：
+定义在 `domains/hsa/planning/audit_intent_planner.py`：
 1. **EXCLUSION_MUTEX（互斥排他型）**：主体生理属性与诊疗项目适应症冲突（如男性做宫内节育、男性开具妇科专属性中成药）。
 2. **TEMPORAL_OVERLAP（时序重叠型）**：同一参保人在同一时间区间在两家异地医院并发住院。
 3. **FREQUENCY_OUTLIER（频次与统计离群型）**：超量开药、单笔高额离群、远超同级医院 P95/P99 分位数。
@@ -522,22 +522,24 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 
 ## 10. 项目核心源码拓扑与代码映射清单
 
-| 文件绝对路径 | 核心类 / 函数 / 模块 | 核心职责说明 |
+| 文件路径 | 核心类 / 函数 / 模块 | 核心职责说明 |
 | :--- | :--- | :--- |
-| `app/core/agent_graph.py` | `build_graph()`, `workflow` | 基于 LangGraph 的多 Agent 状态图构建器，包含各节点与条件边连接 |
+| `domains/hsa/orchestration/agent_graph.py` | `build_graph()`, `workflow` | 基于 LangGraph 的多 Agent 状态图构建器，包含各节点与条件边连接 |
 | `app/core/state.py` | `AuditState`, Reducers | 分层状态定义（WorkflowState, TaskArtifacts, AuditDomainContext） |
 | `app/core/state_governance.py` | `create_turn_reset_patch` | 多轮对话轮末/轮首无副作用清洗补丁生成器 |
-| `app/core/planning/audit_intent_planner.py` | `AuditIntentPlanner` | 意图抽象规划器，锁定主体客体与 7 大审计任务原型 |
+| `domains/hsa/planning/audit_intent_planner.py` | `AuditIntentPlanner` | 意图抽象规划器，锁定主体客体与 7 大审计任务原型 |
 | `app/core/context/gates.py` | `QualityGate` | 自适应质量门控门面（Gate 1 意图门控、Gate 2 语义门控、Gate 3 结果门控） |
 | `app/core/intent_validator.py` | `IntentValidator` | 意图-方法论一致性校验器，硬拦截排名基线冲突、药店超大阈值等 |
-| `app/core/guardrails/intent_alignment_guard.py` | `guard_intent_alignment` | Gate 1 意图门控守卫实现（深模块与异常降级放行） |
-| `app/agents/coder_agent.py` | `AuditCoderAgent` | 审计代码生成智能体，包含 `CORE_CODER_TOOLS` 窄接口与 FastRoute 直通 |
-| `app/agents/coder_prompt_assembler.py` | `assemble_coder_prompt` | Coder 上下文组装器（含消息压缩、Schema 提示、Neo4j 本体按需加载） |
-| `app/skills/fast_router.py` | `FastAuditRouter`, `RouteType` | 快速规则路由器，高频已知规则毫秒级短路跳过 LLM |
-| `app/skills/security.py` | `SQLGuardian` | 生产级 SQL 安全哨兵门面，串联 AST 审计、防注入与分区裁剪 |
-| `app/memory/message_sanitizer.py` | `sanitize_for_thinking_mode` | 思考模型消息历史净化器与滑窗压缩器 |
-| `app/memory/tool_protocol_guard.py` | `ensure_tool_pairing`, 压缩器 | 工具调用协议配对守护与审计证据摘要压缩深模块 |
-| `app/reporting/audit_metric_evaluator.py` | `AuditMetricEvaluator` | 客观度量对账器，纯代码对数据库原始行进行总额与人次统计 |
+| `app/core/guardrails/pipeline_gates.py` | `guard_intent_alignment` | Gate 1 意图门控守卫实现（深模块与异常降级放行） |
+| `domains/hsa/agents/coder_agent.py` | `AuditCoderAgent` | 审计代码生成智能体，包含 `CORE_CODER_TOOLS` 窄接口与 FastRoute 直通 |
+| `domains/hsa/agents/coder_prompt_assembler.py` | `assemble_coder_prompt` | Coder 上下文组装器（含消息压缩、Schema 提示、Neo4j 本体按需加载） |
+| `domains/hsa/skills/federated/fast_router.py` | `FastAuditRouter`, `RouteType` | 快速规则路由器，高频已知规则毫秒级短路跳过 LLM |
+| `app/skills/security/security.py` | `SQLGuardian` | 生产级 SQL 安全哨兵门面，串联 AST 审计、防注入与分区裁剪 |
+| `app/core/memory/vector_adapter_factory.py` | `get_vector_adapter` | `Milvus`（稠密+稀疏混合）/ `Qdrant` / `FAISS` 三后端向量容灾工厂 |
+| `app/core/memory/message_sanitizer.py` | `sanitize_for_thinking_mode` | 思考模型消息历史净化器与滑窗压缩器 |
+| `app/core/memory/tool_protocol_guard.py` | `ensure_tool_pairing`, 压缩器 | 工具调用协议配对守护与审计证据摘要压缩深模块 |
+| `domains/hsa/reporting/audit_metric_evaluator.py` | `AuditMetricEvaluator` | 客观度量对账器，纯代码对数据库原始行进行总额与人次统计 |
+| `app/api/egress/policy.py` | `EgressGate` 策略表 | 出站单一通道策略注册表（按来源定级与普通用户/管理员受众隔离） |
 | `domains/hsa/configs/schema_registry.yaml` | Schema Registry | 单一事实源数据字典注册表（物理字段取值、注释与枚举映射） |
 | `tests/unit/security/test_intent_alignment_guard_red.py` | 单元测试套件 | Gate 1 意图门控红队单元测试（固化典型反模式用例） |
 | `tests/unit/test_audit_intent_planner.py` | 单元测试套件 | 意图规划与审计原型锁定的 TDD 测试用例集 |
@@ -545,4 +547,4 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ---
 
 > **给后续阅读此文档的 AI 的建议**：  
-> 若要全面理解或重构此项目，请优先从 `app/core/agent_graph.py`（调度中枢）与 `CONTEXT.md`（领域契约 SSOT）切入；涉及 SQL 安全与门控请查阅 `app/skills/security.py` 与 `app/core/context/gates.py`；多轮状态治理直接查阅 `app/core/state_governance.py`。
+> 若要全面理解或重构此项目，请优先从 `domains/hsa/orchestration/agent_graph.py`（调度中枢）、`app/api/egress/policy.py`（出站边界）与 `CONTEXT.md`（领域契约 SSOT）切入；涉及 SQL 安全与门控请查阅 `app/skills/security/security.py` 与 `app/core/context/gates.py`；多轮状态治理直接查阅 `app/core/state_governance.py`。
