@@ -125,15 +125,26 @@
 
 ---
 
-### Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？
+### Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？（深挖：`json-repair` 修完内容还是残缺的怎么办？修不了怎么办？）
 
-**高分作答要点**：
-1. **输入侧物理对齐**：通过 `SchemaManager` 与 `schema_registry.yaml` 动态注入真实表结构与枚举值，从源头杜绝字段幻觉。
-2. **工具调用层容错**：统一工具调用适配层 + `json-repair` 修复长上下文输出导致的截断 JSON。
-3. **执行前神经符号硬拦截（不靠 Prompt 自律）**：
-   - 用 `sqlglot` 解析 AST，静态拦截 `DROP/DELETE` 等高危 DDL/DML，拦截 `col = 'A' AND col = 'B'` 或单行伪排除等逻辑矛盾，并自动遍历 AST 注入多租户隔离条件；
-   - 经验库沉淀前同样过一遍 AST 校验（Anti-Poisoning），防止错误 SQL 污染后续检索。
-4. **输出侧确定性对账**：违规笔数与涉案金额不由大模型估算，而是由 Python 直接核算底层明细行（自动剥离 `UNION ALL` 汇总尾行），确保数值 100% 精确。
+**考察意图**：高手面试官一定会追问——“`json-repair` 只能把没闭合的引号和大括号补上，被腰斩的 SQL 或缺失字段不还是错的吗？”只答 `json-repair` 会被认为没踩过真实生产坑。
+
+**高分作答要点（对齐本仓库 [structured_output_guard.py](../app/core/protocol/structured_output_guard.py) 与 [tool_normalizer.py](../app/core/protocol/tool_normalizer.py) 四层防御实现）**：
+
+1. **第一层：源头防截断（把长文本剥离出 JSON，避免撞 `max_tokens`）**
+   - 截断根因往往是让模型在同一个 JSON 里既塞大段思维草稿/长篇报告又塞工具参数。我们一方面将五章节长报告改为 Python 确定性渲染（只让模型输出百字结论），另一方面在 `StructuredOutputGuard` 中先剥离 `<think>/<thought>` 块并拦截英文草稿外溢（`has_english_draft_leakage`），支持原生受控解码的模型优先走 `with_structured_output`（`source="native"`）。
+
+2. **第二层：本地语法自愈 + 语义完整性二次硬校验（绝不盲信 `json-repair`！）**
+   - **区分“格式瑕疵”与“内容腰斩”**：`json.loads` 失败时才降级调 `json_repair`（仅用于救回尾随逗号、单引号、漏写末尾 `}` 等完整输出下的轻微语法瑕疵，标记 `source="repaired_local"`）。
+   - **怎么防“括号补上了，但里面内容被截断了一半”？靠两道后置硬门槛**：
+     1. **结构化对象过 Pydantic `model_validate`**：若因截断导致必填字段缺失、枚举砍半或类型不符，Pydantic 立即抛 `ValidationError` 拦下，绝不把残缺字典放行；
+     2. **工具调用过网关残缺丢弃 + `sqlglot` AST 校验**：在 [tool_normalizer.py](../app/core/protocol/tool_normalizer.py) 中，若检测到流式工具参数未闭合（`raw_arguments` 残缺）直接在网关层丢弃该调用；即便字符串被补齐引号放进 `sql` 字段（如 `"SELECT ... WHERE setl_ti"`），紧接着过 `sqlglot` AST 解析也会因语法树不完整当场拦截，绝不会发往 ClickHouse。
+
+3. **第三层：真截断或本地修不了怎么办？—— 带精确错误定位的有界 LLM 重试（`source="repaired_llm"`）**
+   - 本地解析或 Pydantic / AST 校验失败后，**不盲目原样重跑**，而是由 `StructuredOutputGuard.build_repair_prompt()` 提取精确的错误字段路径与原因（`loc: msg`）+ 目标字段清单 + 原输出片段，拼成紧凑纠错提示词驱动模型做 **1~2 次有界修复重试（`max_repair_retries`）**（SQL 链路则由 `Critic` 携带 AST 报错原因驱动 `Coder` 精简重写）。
+
+4. **第四层：重试耗尽依然失败怎么办？—— 确定性规则降级（`source="fallback"`，绝不裸抛 500）**
+   - 达到重试上限仍未通过校验时，触发注入的确定性兜底函数 `fallback_fn`：例如动态调度器（[dynamic_supervisor.py](../domains/hsa/multi_agent/dynamic_supervisor.py)）自动回退到规则默认执行计划；SQL 反思环（`ReflectionDiagnosticPolicy`）触发逃生舱熔断，输出带诊断说明的受限核查报告；最终涉案金额统一由 Python 剥离 `UNION ALL` 尾行确定性核算。
 
 ---
 
