@@ -10,7 +10,7 @@
 
 - [Q1. 三层意图识别（正则 → 训练小模型 → 大模型）中，为什么小模型会产生偏移？怎么解决？](#q1-三层意图识别正则--训练小模型--大模型中为什么小模型会产生偏移怎么解决)
 - [Q2. 为什么不用 LangChain 的 `ModelRequest` 中间件？](#q2-为什么不用-langchain-的-modelrequest-中间件)
-- [Q3. 向量库为什么选 `FAISS + Qdrant` 双后端，而不用 `Milvus`？](#q3-向量库为什么选-faiss--qdrant-双后端而不用-milvus)
+- [Q3. 向量库为什么设计 `Milvus / Qdrant / FAISS` 三后端工厂？各自解决什么场景？](#q3-向量库为什么设计-milvus--qdrant--faiss-三后端工厂各自解决什么场景)
 - [Q4. Rerank API 调用的是哪家？为什么选 `BAAI/bge-reranker-v2-m3`？挂了怎么办？](#q4-rerank-api-调用的是哪家为什么选-baaibge-reranker-v2-m3挂了怎么办)
 - [Q5. SDD（规范驱动）和 TDD（测试驱动）在 AI 研发中到底怎么做？不是告诉 AI 一声就行吗？](#q5-sdd规范驱动和-tdd测试驱动在-ai-研发中到底怎么做不是告诉-ai-一声就行吗)
 - [Q6. 除了用 LangGraph，有没有想过自己从零手写 Agent？应该怎么设计？](#q6-除了用-langgraph有没有想过自己从零手写-agent应该怎么设计)
@@ -55,14 +55,13 @@
 
 ---
 
-## Q3. 向量库为什么选 `FAISS + Qdrant` 双后端，而不用 `Milvus`？
+## Q3. 向量库为什么设计 `Milvus / Qdrant / FAISS` 三后端工厂？各自解决什么场景？
 
-> 代码实况：[enterprise.py](file:///f:/chain/argus-agent/app/core/memory/storage/enterprise.py) 早期预留过 `pymilvus` 骨架类，但实际落地运行的是 [vector_adapter_factory.py](file:///f:/chain/argus-agent/app/core/memory/vector_adapter_factory.py) 的 **`FAISS`（默认）+ `Qdrant`（可选，带自动容灾回退）**。
+> 代码实况：[vector_adapter_factory.py](file:///f:/chain/argus-agent/app/core/memory/vector_adapter_factory.py) 通过环境变量 `VECTOR_STORE_BACKEND` 统一路由 **`Milvus`（分布式稠密+稀疏混合检索）**、**`Qdrant`（轻量云原生/单二进制过滤）** 与 **`FAISS`（进程内零依赖兜底）**，并在远端握手异常时自动容灾回退至本地 `FAISS`。
 
-1. **数据体量与瓶颈匹配**：Milvus 擅长十亿级分布式向量与高并发写入；而医保审计向量库主要存**历史 Golden SQL 经验、政策法规切片、医学疾病字典**（千级～十万级），瓶颈在 LLM 推理和 ClickHouse 大表扫描，单机 `FAISS` 或单节点 `Qdrant` 已是毫秒级。
-2. **运维复杂度**：本项目已包含 ClickHouse、Neo4j、Redis；分布式 Milvus 需额外维护 etcd + MinIO + 消息队列，运维过重。Qdrant 为 Rust 单二进制零外部依赖，FAISS 为纯进程内库开箱即用。
-3. **动态 Payload 过滤更灵活**：医保场景强依赖按 `tenant_id`、规则分类、时间做标量+向量联合过滤，Qdrant 的 Filterable HNSW 对动态 JSON Payload 支持极佳，无需严格受限于固定 Schema。
-4. **平滑离线降级**：`get_vector_adapter()` 在 Qdrant 握手失败时可毫秒级无缝降级至本地 FAISS，保障内网离线测试与高可用。
+1. **生产级混合检索主力（`Milvus`）**：在 [milvus_vector_adapter.py](file:///f:/chain/argus-agent/app/core/memory/milvus_vector_adapter.py) 中落地双向量 Schema——`dense_vector`（`HNSW/COSINE`）+ `sparse_vector`（`SPARSE_INVERTED_INDEX/IP`，由本地确定性哈希 BM25 [sparse_embedding.py](file:///f:/chain/argus-agent/app/core/memory/sparse_embedding.py) 生成，零外部模型下载依赖）；服务端通过 `AnnSearchRequest` + `RRFRanker`（或 `WeightedRanker`）做稠密+稀疏原生融合，应用层支持 `k×3` 超采后交由 `Cross-Encoder` 精排。
+2. **中等规模与轻量私有化选型（`Qdrant`）**：[qdrant_vector_adapter.py](file:///f:/chain/argus-agent/app/core/memory/qdrant_vector_adapter.py) 基于 Rust 单二进制部署，无需维护 etcd + MinIO，适合十万级以内法规/经验切片且强依赖动态 JSON Payload 标量过滤的轻量交付环境。
+3. **开发单测与断网容灾底线（`FAISS`）**：[faiss_vector_adapter.py](file:///f:/chain/argus-agent/app/core/memory/faiss_vector_adapter.py) 纯进程内运行；当 `Milvus` 或 `Qdrant` 集群抖动、未就绪或跑离线 CI 单测时，`get_vector_adapter()` 自动无缝降级至本地 `FAISS`，保障系统高可用与离线测试零外部依赖。
 
 [↑ 返回目录](#目录)
 

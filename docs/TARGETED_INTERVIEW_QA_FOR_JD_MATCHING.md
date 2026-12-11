@@ -121,7 +121,7 @@
    - **认知解耦**：`Planner` 只锁定 `AuditSubject` / `ViolationFeature` / `Archetype`，不写 SQL；`Coder` 只负责语法合成；
    - **有界重试（Bounded Retry）**：`Critic` 诊断空集或语法错误后携带诊断记忆驱动 `Coder` 纠错，但严格设定重试上限与诊断降级策略（`ReflectionDiagnosticPolicy`），超限即输出受限核查报告，绝不死循环；
    - **状态隔离**：子图执行通过隔离状态边界（`execution_subgraph`）防止中间脏消息污染主会话状态。
-3. **Checkpointer 断点续跑**：利用 LangGraph Checkpointer 持久化图状态快照，结合幂等键与会话恢复机制，长链路中断后可从断点恢复而无需重头消耗 Token。
+3. **Checkpointer 三态持久化与断点续跑**（[app/core/checkpointer.py](../app/core/checkpointer.py)）：通过配置工厂支持 `POSTGRES`（生产多实例集群 `AsyncPostgresSaver` + `AsyncConnectionPool`）、`SQLITE`（单机私有化 `AsyncSqliteSaver`）与 `MEMORY`（离线单测 `MemorySaver`）无缝切换，内置 `assert_state_serializable()` 防不可序列化对象入态，长链路中断后可按会话断点恢复。
 
 ---
 
@@ -155,7 +155,7 @@
 **高分作答要点**：
 1. **解决“召回不准”**：
    - **结构化切分**：按红头文件/法规的章节标题层级语义切分（保留上下文归属），避免硬切截断法条前提条件；
-   - **混合检索 + 精排**：`BM25 + 向量检索`（RRF 融合）粗排，接 `Cross-Encoder`（`bge-reranker-v2-m3`）精排，同时设置 **0.5s 超时自动降级**保障 SLA；
+   - **混合检索 + 精排 + 三级向量容灾**：通过 [vector_adapter_factory.py](../app/core/memory/vector_adapter_factory.py) 统一封装 `Milvus / Qdrant / FAISS`——生产态在 [milvus_vector_adapter.py](../app/core/memory/milvus_vector_adapter.py) 采用 `dense_vector (HNSW)` + `sparse_vector (SPARSE_INVERTED_INDEX)` 双路 `AnnSearchRequest` + `RRFRanker` 混合召回（应用侧亦支持 [rag_fusion_ranker.py](../app/core/rag/rag_fusion_ranker.py) 的 `BM25 + RRF`），超采候选后接 `Cross-Encoder`（`BAAI/bge-reranker-v2-m3`）精排并设 **0.5s 硬超时降级**；远端向量库不可用时自动回退本地 `FAISS`；
    - **模糊查询增强 + 多级缓存**：高频规则走 Redis 多级缓存与经验库（响应从 `800ms` 降至 `<200ms`），未命中缓存的口语化模糊查询引入 **HyDE**（假设文档检索）提升召回（+25%）。
 2. **解决“上下文溢出”**：
    - **GSSC 上下文工程**：按预算装配必要上下文（Gather / Select / Structure / Compress）；
@@ -184,10 +184,10 @@
    - **Function Calling**：单个模型会话内的局部工具调用协议（绑定在某次 Prompt/API 请求里）；
    - **MCP（Model Context Protocol）**：标准化的“USB-C 接口”，把数据源/工具能力独立成 Server，实现跨客户端、跨框架（Cursor、Claude、自研 Agent）即插即用；
    - **Skill（如 `SKILL.md` + 工具脚本）**：**“知识规程 + 工具组合”的可复用能力包**，不仅提供工具，还告诉 Agent *什么时候用、按什么步骤用、有哪些红线*。
-2. **权限与复用设计**：
-   - 工具端坚持**最小权限与只读优先**（如 `dev_toolkit.py` 默认只读、输出截断）；
-   - 通过租户/用户上下文隔离数据访问范围，高危操作加确认门禁；
-   - 用标准化输入输出 Schema + 独立单元测试保证 Skill 可跨项目、跨团队安全复用。
+2. **本项目的真实代码落地边界（实事求是，防追问踩坑）**：
+   - **协议适配层（已落地）**：在 [app/core/tool_engine/adapters.py](../app/core/tool_engine/adapters.py) 与 [engine.py](../app/core/tool_engine/engine.py) 中实现了 `OpenAIToolAdapter` + `MCPToolAdapter` 双协议方言转换（`ToolEngine.export_tools(dialect="openai" | "mcp")` 与 `parse_mcp_call()`），将 Pydantic 工具模型统一导出为 MCP 标准 `inputSchema` 并解析为 `ToolCallRequest`（注：当前为进程内协议适配接缝，若需暴露为独立进程外 stdio/Streamable-HTTP MCP Server，在此接缝外包一层 JSON-RPC 传输壳即可）；
+   - **项目级 Skill（已落地）**：在 `.agents/skills/` 下封装 `argus-dev-tools` 与 `argus-runbook`，绑定只读优先、内置输出截断的 [tools/dev_toolkit.py](../tools/dev_toolkit.py)；
+   - **权限隔离**：通过租户/用户上下文隔离数据访问范围，高危操作加确定性门禁与独立单测回归。
 
 ---
 
