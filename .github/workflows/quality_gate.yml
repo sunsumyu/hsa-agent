@@ -27,6 +27,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-ci.txt
 
+      - name: Run Static AST Code Quality Audit
+        run: |
+          python scripts/code_quality_audit.py
+
+      - name: Run Egress Gate Architecture & Policy Guards
+        run: |
+          pytest tests/unit/egress -v
+
       - name: Run Matt Pocock Deep Module Contract Tests
         run: |
           pytest tests/unit/core/test_observability_service_deep_red.py \

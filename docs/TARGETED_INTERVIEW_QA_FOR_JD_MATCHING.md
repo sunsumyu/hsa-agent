@@ -67,16 +67,16 @@
 
 **考察意图**：考察能否从“个人用 Cursor 写代码”升级到“团队级 Git/CI 自动化流水线”。
 
-**高分作答要点**：
-1. **流水线闭环设计（5 个关键环节）**：
-   - **触发与拆解**：Issue / 需求单按 SDD 模板先生成 Design Spec 与任务清单（人审 Spec 后再让 Agent 动手，避免一上来就写歪）；
-   - **分支隔离改码与补测**：Agent 在独立特性分支上按 TDD（先写失败单测再改实现）完成跨文件修改；
-   - **本地/CI 确定性预检**：自动运行零 Token 单元测试、AST 静态质量审计（防长函数/静默异常/高复杂度）与架构守卫测试（如 `tests/unit/egress`）；
-   - **自动提 PR + AI 初审**：CI 触发 AI Code Reviewer 对照 `AGENTS.md` 与 Spec 做第一轮 Diff 审查（检查接口一致性、边界遗漏、安全风险）并生成 PR 摘要；
-   - **人工终审合入**：研发负责人只做最终业务逻辑与架构拍板，大幅压缩机械审查时间。
+**高分作答要点（100% 对齐本仓库真实落地架构）**：
+1. **五步工程闭环（开发侧智能辅助 + 云端 CI 纯确定性守门）**：
+   - **① 规范先行拆解（SDD）**：新需求严禁直接让 Agent 改码，先输出设计规格书（`docs/superpowers/specs/`）与实施计划（`docs/superpowers/plans/`），人审确认架构接缝后再按子任务拆解执行；
+   - **② 特性分支隔离 + TDD 红绿循环**：在独立 `feat/*` 或 `fix/*` 分支上遵循 Red-Green-Refactor（先写 `*_red.py` 失败契约单测，再改实现至绿灯）；
+   - **③ 开发侧双轴 Sub-Agent 初审**：提 PR 前，派发独立评审子智能体按 **Spec 合规度（Spec Compliance）** 与 **工程规范（Code Quality，对照 `AGENTS.md`）** 双维度做 Diff 审查并留存审查报告（如 `.superpowers/sdd/.../task-*-review.md`），通过后提交 PR；
+   - **④ 云端 GitHub Actions 确定性硬门禁**：PR 触发 [`.github/workflows/quality_gate.yml`](../.github/workflows/quality_gate.yml)，自动执行 AST 静态代码质量审计（`scripts/code_quality_audit.py`）、出口门禁守卫（`tests/unit/egress`）、深模块契约单测及双域离线基准门禁（`run_ci_eval.py --mode local --threshold 0.90` 与 `--mode legal --threshold 1.0`）。**刻意不在云端 CI 烧大模型 Token**，既防账单失控，又保证 CI 结果 100% 确定可复现（若团队需要 PR 自动刷评论，挂接 Webhook 复用同一套 `AGENTS.md` 审查提示词即可）；
+   - **⑤ 人工终审合入**：研发负责人聚焦核心业务逻辑与高风险门禁变更（如 `egress/policy.py`、SQL AST 规则）做最终拍板合入。
 2. **防止“越改越乱”的 3 个工程抓手**：
-   - **统一只读工具箱收口**：禁止 AI 随手在目录里新建一次性探测脚本，统一走封装好的 CLI（如 `tools/dev_toolkit.py`）；
-   - **文档与索引同步门禁**：及时整理归档过期方案（如 `docs/README.md` 与 `docs/archive/`），防止 AI 读到过时文档产生错误设计；
+   - **统一只读工具箱收口**：禁止 AI 随手在目录里新建一次性探测脚本，统一走封装好的 CLI（[tools/dev_toolkit.py](../tools/dev_toolkit.py)）；
+   - **文档与索引同步门禁**：及时整理归档过期方案（[docs/README.md](README.md) 与 [docs/archive/](archive/README.md)），防止 AI 读到过时文档产生错误设计；
    - **离线回归基线**：每次策略或 Prompt 改动必须跑离线回归集，绝不允许凭“感觉变好了”合入代码。
 
 ---
