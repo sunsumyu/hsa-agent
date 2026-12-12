@@ -125,7 +125,9 @@
 
 ---
 
-### Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？（深挖：`json-repair` 修完内容还是残缺的怎么办？修不了怎么办？）
+### Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？
+
+> **高频连环追问**：`json-repair` 修完括号后内容不还是残缺的吗？修不了怎么办？语法/AST 状态机受控解码能防截断吗，是不是只针对开源模型？
 
 **考察意图**：高手面试官一定会追问——“`json-repair` 只能把没闭合的引号和大括号补上，被腰斩的 SQL 或缺失字段不还是错的吗？”只答 `json-repair` 会被认为没踩过真实生产坑。
 
@@ -146,6 +148,18 @@
 4. **第四层：重试耗尽依然失败怎么办？—— 确定性规则降级（`source="fallback"`，绝不裸抛 500）**
    - 达到重试上限仍未通过校验时，触发注入的确定性兜底函数 `fallback_fn`：例如动态调度器（[dynamic_supervisor.py](../domains/hsa/multi_agent/dynamic_supervisor.py)）自动回退到规则默认执行计划；SQL 反思环（`ReflectionDiagnosticPolicy`）触发逃生舱熔断，输出带诊断说明的受限核查报告；最终涉案金额统一由 Python 剥离 `UNION ALL` 尾行确定性核算。
 
+5. **高频追问深挖：语法/AST 状态机（受控解码 Constrained Decoding）能防截断吗？是不是只针对开源模型？**
+   - **能 100% 防“格式写歪”，但防不了 `max_tokens` 物理硬截断**：`XGrammar` / `Outlines` / `llguidance` 等有限状态机（FSM）或下推自动机（PDA）在每步采样前将非法 Token 的 Logits 屏蔽为 $-\infty$，可杜绝 JSON 外吐废话与括号语法错误；但一旦生成撞上长度上限（响应返回 **`finish_reason == "length"`**），推理引擎强制停机时自动机括号栈尚未弹空到终结态，输出照样停在半截。工程上判定真截断的第一信号就是检查 `finish_reason == "length"`。
+   - **开源自建 vs 闭源商业 API 的控制粒度边界**：
+
+     | 对比维度 | 开源自部署（vLLM / SGLang / llama.cpp） | 闭源商业 API（OpenAI / Claude / Gemini / DeepSeek / 豆包 / Qwen） |
+     | :--- | :--- | :--- |
+     | **底层状态机** | 完全开放挂载 `XGrammar` / `Outlines` 直接操作 Logits | 服务端已内置（如 `response_format: json_schema` + `strict: true` 底层运行 `llguidance`） |
+     | **约束粒度** | 支持**任意自定义 EBNF/CFG 文法**（甚至可在解码层直接锁死 ClickHouse SQL 子集语法） | 通常**只开放 JSON Schema**（能锁住外层 `{"sql": "..."}` 结构，**锁不住字符串内部 SQL 的语法树与业务逻辑矛盾**） |
+     | **工程局限** | 复杂 Grammar 首次编译有开销；需自运维 GPU | 多模型路由下各家对复杂嵌套 Schema 支持不一（易报 `400`）；部分模型开启 Thinking 后与强制 Schema 冲突 |
+
+   - **闭环总结**：这正是 `StructuredOutputGuard` 设计 `prefer_native_schema`（优先借力原生受控解码）的同时，仍必须保留 **`Pydantic` + `sqlglot` AST 后置校验 + 有界诊断重试 + 确定性降级** 的根本原因。
+
 ---
 
 ### Q8. FastAPI + SSE 流式输出时，如何防止内部思维链、表名或 SQL 泄露给普通用户？
@@ -155,7 +169,7 @@
 2. **正确方案——出口单一通道（`app/api/egress`）**：
    - **按来源定级**：所有出站内容封装为 `OutboundItem`，由 `policy.py` 唯一策略表按“事件类型 + 节点角色”定级（`ANSWER` / `PROGRESS` 对普通用户可见；`REASONING` 思维链、`TOOL_IO` 工具 SQL、`TELEMETRY` 遥测、`DIAGNOSTIC` 仅管理员可见）。
    - **服务端受众确认**：管理员身份仅由服务端 `ARGUS_ADMIN_TOKEN` 或本机直连确认，绝不信任客户端请求头自报角色。
-   - **整文门禁与落盘一致**：交付正文在安全切点或整文缓冲上过滤掩码，历史落盘只保存 `gate.delivered_answer`，彻底堵死历史接口旁路泄露。
+   - **整文门禁、安全切点流式守卫与落盘一致**：交付正文默认整文缓冲过滤；确需边生成边流式下发时，由有状态的 `StreamTextGuard` 在**安全切点（空白/标点边界）**上跨片窗口扫描（彻底杜绝敏感表名被切成 `fqz_` + `fymx_test` 两片逐片脱敏漏网）；历史落盘只认 `gate.delivered_answer`，堵死历史接口旁路泄露。
 
 ---
 
@@ -182,6 +196,7 @@
 2. **分层离线评测矩阵（控制成本 + 防止回归）**：
    - **零 LLM 成本快速门禁**（每次提交必跑）：`fuzzy`（意图路由）、`rules`（SQL 模板激活）、`refusal`（注入与越权拦截）、`egress`（出站隔离守卫）、`redteam`（红队预拦截）以及 `code_quality_audit.py`；
    - **LLM-as-Judge 端到端基准**（发版/策略迭代跑）：基于 DeepEval + ClickHouse 物理直查真值（`verify_comprehensive_ground_truth.py`），从忠实度、数值精度、证据链完整度、SQL 正确性、政策合规性等维度量化评分；
+   - **零 LLM 的 DAG 工具轨迹评分与三态裁判校准**（[app/core/evaluation/](../app/core/evaluation/)）：工具调用轨迹不按死板线性列表比对，而是按有向无环图（DAG）校验前置数据依赖边、允许独立分支并行乱序并拦截禁用工具；自动裁判支持 `PASS / FAIL / ABSTAIN`（证据不足时拒识转人工而非强行盲猜），并在 `good / bad / boundary` 校准切片上持续核算人机一致率与 Cohen's $\kappa$；
    - **基线诚信铁律**：对比前后指标严格基于同源测试集真值，并在 `artifacts/eval_runs/` 记录 prompt hash 与快照，指标下降可直接 `diff` 定位是哪段 Prompt 或规则改坏的。
 
 ---
@@ -204,9 +219,47 @@
 
 ### Q12. Python AI Agent 如何无缝集成到企业现有的 Java 微服务架构中？
 
-**高分作答要点（结合个人 Java 高并发 + Python AI 双栈优势）**：
-1. **架构解耦，各司其职**：Java（Spring Cloud Alibaba / Nacos）继续承载高并发核心交易、RBAC 鉴权、分布式锁、事务一致性与主业务网关；Python（FastAPI + LangGraph）作为独立的智能推理微服务部署。
-2. **跨语言异步通信与流式体验**：
-   - 主链路通过异步 HTTP / SSE 流式打通，解决大模型长耗时推理阻塞 Java Tomcat 线程池的问题；
-   - 鉴权、租户 ID、会话 ID 由 Java 网关校验后透传，Python 侧 `EgressGate` 与 SQL AST 强制注入租户隔离条件，确保跨栈不越权；
-   - 借助 Redis 共享会话/缓存状态与熔断降级策略，即使 AI 服务超时或模型算力池抖动，也不拖垮原有 Java 主链路。
+> **高频连环追问**：到底是 Java 调 Python 还是 Python 调 Java？用的 HTTP 还是 RPC？如果要通过 `@tool` 反向调 Java 能力怎么落地？
+
+**高分作答要点（分清“本仓库真实单向现状”与“Tool 反向调 Java 标准设计”，发挥双栈优势）**：
+
+1. **本项目的真实跨栈现状（面试必先讲准方向，防踩坑）**：
+   - **调用方向与协议**：是**上游 Java 网关（鉴权后）通过 `HTTP + SSE` 单向调用 Python**（[app/api/routes/chat.py](../app/api/routes/chat.py) 的 `POST /agent/chat`，内置 `X-Stream-Id` 断线续传缓冲 `stream_replay_buffer`），**没有任何业务 Dubbo / gRPC**，Python 源码中也无反向调 Java 接口的代码。
+   - **为什么选 `HTTP + SSE` 而不用 Dubbo / gRPC**：① Agent 推理耗时十余秒，核心诉求是流式推送阶段状态与报告，`text/event-stream` 可经 Nginx / Spring Cloud Gateway 原生流式透传直达浏览器，而 Dubbo 对 Python 生态弱、gRPC 到浏览器需网关做协议转换；② **读写物理分离 + OLAP 直查**——Java 网关通过 Header 透传 `X-User-Id` 与 `X-Tenant-Id`，Python 拿到后由 `sqlglot` AST 强制向每条 SQL 注入统筹区 `admdvs` 隔离条件，直连 ClickHouse / Milvus / Neo4j / Redis 做纯只读取证（避免绕回 Java 拉取几万行结算明细打爆 JVM 与网络序列化），真正的立案审批写库事务仍留在 Java 主系统。
+
+2. **高频延伸追问：若业务演进需要 Python Agent 通过 `@tool` 主动调 Java 能力，怎么落地？**
+   - **通信协议与微服务寻址（90% 直接走内网 HTTP，绝非硬编码单机 IP）**：
+     1. **常规业务接口（首选）**：Python 用全局复用的 `httpx.AsyncClient` 直接发 HTTP 给 **Spring Cloud Gateway 内网网关**（继续由网关接 Nacos 完成服务发现、负载均衡、RBAC 与限流）或 **K8s 内部 Service DNS**（传统虚机无网关时才用 `nacos-sdk-python` 订阅实例列表本地轮询发 HTTP）；
+     2. **超高频低延迟内部算子**：单次推理需调数十次时，用 `.proto` 生成双端桩代码走异步 **`gRPC (grpc.aio)`**；
+     3. **长耗时 / 削峰写操作**：投递 **RabbitMQ / Kafka** 异步消费，或调 Java 异步提交接口立刻拿回 `jobId`（`<100ms`），绝不在 Tool 里同步 `await` 卡死数分钟；
+     4. **AI 原生演进**：Java 侧用 **Spring AI MCP Server** 暴露工具，Python 端动态挂载 Schema。
+   - **Python `@tool` 调 Java 必须配齐的 4 道工程硬护栏**：
+     1. **全异步连接池**：全局复用 `httpx.AsyncClient`（严禁在 FastAPI `async` 链路用同步 `requests` 阻塞事件循环）；
+     2. **业务参数与安全身份物理隔离（防越权）**：Pydantic `args_schema` **只暴露业务参数给 LLM**；`tenant_id / user_id / trace_id` 绝不让大模型填，统一在工具函数内从 [context.py](../app/core/context/context.py) 的 `ContextVar` 旁路强注入 HTTP Header，确保用当前真实用户权限调 Java（防 Prompt 注入越权）；
+     3. **确定性幂等键 + 写操作 HITL**：自动注入 `X-Idempotency-Key: sha256(tenant:user:tool:args)` 防止 LLM 重试导致 Java 重复建单；写操作结合 LangGraph `Checkpointer + interrupt` 先挂起由人工点确认后再发请求；
+     4. **软容错与响应瘦身**：Java 业务校验拒绝或超时统一 `return "⚠️ ..."` 可读文本进 `ToolMessage`（不裸 `raise` 炸断整条 SSE 流），并剥离 Java `Result<VO>` 冗余字段防撑爆 Context 窗口。
+
+   ```python
+   # 标准落地骨架（业务参数归 Pydantic Schema，安全头与幂等键归 ContextVar 旁路强注入）
+   class CreateAuditCaseArgs(BaseModel):
+       hosp_code: str = Field(..., description="涉案定点机构编码")
+       suspect_amount: float = Field(..., gt=0, description="确定性核算涉案金额")
+       summary: str = Field(..., max_length=500, description="违规事实摘要")
+
+   @tool("submit_audit_case_to_java", args_schema=CreateAuditCaseArgs)
+   async def submit_audit_case_to_java(hosp_code: str, suspect_amount: float, summary: str) -> str:
+       tenant_id, user_id = tenant_context.get() or "", user_context.get() or ""
+       idem_key = hashlib.sha256(f"{tenant_id}:{user_id}:{hosp_code}:{suspect_amount:.2f}".encode()).hexdigest()[:32]
+       headers = {"X-Tenant-Id": tenant_id, "X-User-Id": user_id, "X-Idempotency-Key": idem_key}
+       try:
+           resp = await _java_client().post("/internal/api/v1/audit-cases", json={
+               "hospCode": hosp_code, "suspectAmount": suspect_amount, "summary": summary,
+           }, headers=headers)
+           body = resp.raise_for_status().json()
+       except httpx.HTTPError as exc:
+           return f"⚠️ [立案服务暂不可用] {exc}（请勿盲目重试）"
+       if body.get("code") != 200:
+           return f"⚠️ [立案被拒绝] {body.get('msg', '业务校验未通过')}"
+       data = body.get("data") or {}
+       return f"✅ 已创建稽核工单：{data.get('caseNo')}（状态：{data.get('status')}）"
+   ```

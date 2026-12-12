@@ -42,6 +42,9 @@
 | 出口单一通道 `EgressGate` 如何隔离普通用户与管理员的思维链/遥测/中间态？ | [AGENTS.md §一.6](../AGENTS.md) / [guardrails_and_antipatterns.md §2.13](guardrails_and_antipatterns.md#213-出口门禁-egress-gate--single-outbound-boundary) |
 | 什么是“主客体颠倒”、“单行伪排除”、“恒假互斥谓词”、“剥离 `UNION ALL` 确定性对账”？ | [CONTEXT.md](../CONTEXT.md) / [guardrails_and_antipatterns.md](guardrails_and_antipatterns.md) |
 | 6 个消息清洗/压缩模块干什么？豆包 Thinking 为何丢 `reasoning_content` 报 400？ | [端到端演练指南 4.7](END_TO_END_DATA_FLOW_WALKTHROUGH.md) / [近期面经 Q7](RECENT_INTERVIEW_QA_DEEP_DIVE.md) |
+| 模型 JSON 截断怎么防？`json-repair`、受控解码状态机（开源 vs 闭源）与四层降级怎么配合？ | [针对性面经 Q7](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md#q7-模型-json-截断工具调用失败或生成错误-sql-怎么办) |
+| Python Agent 与 Java 微服务怎么跨栈通信（HTTP+SSE vs RPC）？`@tool` 怎么反向调 Java？ | [针对性面经 Q12](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md#q12-python-ai-agent-如何无缝集成到企业现有的-java-微服务架构中) |
+| 怎么用 `AGENTS.md` + `CONTEXT.md` + SDD/TDD + GitHub Actions CI 管住 AI 团队协作？ | [针对性面经 Q2 & Q3](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md#q2-为什么写-agentsmd怎么划定ai-能自己干什么什么必须人审的边界) |
 | 本地怎么启动服务、怎么探测 ClickHouse / Neo4j / 模型池、怎么跑零成本单测？ | [argus-runbook](../.agents/skills/argus-runbook/SKILL.md) / [argus-dev-tools](../.agents/skills/argus-dev-tools/SKILL.md) / [scripts/README.md](../scripts/README.md) |
 
 ---
