@@ -246,6 +246,7 @@ class MultiAgentHubOrchestrator:
         config: Any,
         graph_clue: Optional[GraphClueArtifact],
         trace: List[str],
+        scope: Optional[CompensationScope] = None,
     ) -> Tuple[List[SQLAuditArtifact], ReviewVerdictArtifact, List[str]]:
         """执行「政策盲审 -> 打回重算 -> 终审锁定」有界反馈闭环，记录重算前后笔数与金额变化。"""
         rev_round = 0
@@ -290,6 +291,13 @@ class MultiAgentHubOrchestrator:
             )
 
         if rev_round >= plan.max_review_rounds and verdict.verdict == "REVISE":
+            if scope is not None:
+                scope.record_degradation(
+                    "policy_reviewer",
+                    f"复核打回重算已达轮次上限 ({plan.max_review_rounds}) 仍未收敛",
+                    disclosure="临床豁免自动剔除未在限定轮次内收敛，以下结果可能包含待人工复核的合规样本",
+                )
+            trace.append(f"POLICY_REVIEW_UNCONVERGED:rounds={rev_round}")
             verdict = verdict.model_copy(update={"verdict": "PASS", "revision_directive": None})
         trace.append(f"POLICY_REVIEWER:risk={verdict.risk_level},verdict={verdict.verdict}")
         return sql_artifacts, verdict, revision_notes
@@ -346,7 +354,16 @@ class MultiAgentHubOrchestrator:
                     config=config,
                     graph_clue=graph_clue,
                     trace=trace,
+                    scope=scope,
                 )
+            for art in sql_artifacts:
+                if not art.validated:
+                    scope.record_degradation(
+                        f"sql_auditor:{art.subtask_id}",
+                        art.error or "专项 SQL 核算未通过校验",
+                        disclosure=f"专项「{art.focus_title}」未完成有效核算，汇总结果不含该维度",
+                    )
+                    trace.append(f"SQL_AUDITOR_UNVALIDATED:{art.subtask_id}")
         await emit_progress_status("MULTI_AGENT_HUB", "正在汇总多维明细与引文台账...", config)
 
         merged = _merge_sql_artifacts(sql_artifacts)

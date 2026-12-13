@@ -80,3 +80,31 @@ async def test_orchestrate_reporter_node_full_report_generation():
         mock_resolve.assert_awaited_once()
         mock_render.assert_called_once()
         mock_booster.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_orchestrate_standard_report_appends_reconcile_and_alignment_notices():
+    """验证证据丢行告警与语义失配告警均会显式追加到报告正文，不再仅打日志。"""
+    state = {
+        "raw_data": '[{"psn_no": "P001", "medfee_sumamt": 100.0}]',
+        "evidence_row_count": 5,
+        "sql_query": "SELECT psn_no, medfee_sumamt FROM fqz_fymx_test",
+        "sql_history": ["SELECT psn_no, medfee_sumamt FROM fqz_fymx_test"],
+        "methodology": "抽样对碰",
+        "metadata": {"user_question": "排查异常"},
+        "messages": [AIMessage(content="SQL已执行")],
+    }
+    with patch("domains.hsa.reporting.reporter_node_orchestrator.resolve_conclusion", new_callable=AsyncMock) as mock_resolve, \
+         patch("domains.hsa.reporting.report_renderer.AuditReportRenderer.render") as mock_render, \
+         patch("app.core.booster.PrecisionBooster.verify_semantic_alignment") as mock_booster:
+        mock_resolve.return_value = ("发现单价一致违规", False)
+        mock_report = MagicMock()
+        mock_report.markdown = "## 审计报告"
+        mock_render.return_value = mock_report
+        mock_booster.return_value = (False, "SQL 无单价字段")
+
+        res = await orchestrate_reporter_node(state, config={}, max_retries=1)
+        md = res["messages"][0].content
+        assert "数据核对提示" in md
+        assert "丢失 4 行" in md
+        assert "SQL 无单价字段" in md

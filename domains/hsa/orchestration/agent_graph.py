@@ -261,18 +261,30 @@ async def consolidator_node(state: AuditState, config: RunnableConfig):
 async def human_approval_node(state: AuditState, config: RunnableConfig):
     """[V173.1] 人机协作挂起节点（HITL）：触发高风险门控时将任务提交至 TaskPool 并暂停图执行。
 
-    写入 `is_awaiting_human=True` 与 `next_step="AWAITING_REVISION"`，前端据此渲染人工复核卡片。
+    写入 `is_awaiting_human=True` 与 `next_step="AWAITING_REVISION"`，输出三段式交接摘要供前端渲染人工复核卡片。
     """
     thread_id = config.get("configurable", {}).get("thread_id", "unknown")
     reason = state.get("error_log") or "触发高风险审计门控，需要人工复核"
-    
-    # 提交至任务池
-    task_pool.submit_task(thread_id, state, reason)
-    
+    meta = state.get("metadata") or {}
+    goal = meta.get("user_question") or "当前医保专项核查"
+    row_count = int(state.get("evidence_row_count") or 0)
+    completed = f"已锁定证据 {row_count} 行" if state.get("raw_data") else "尚未形成有效取证数据"
+    handoff_summary = (
+        f"【核查目标】{goal}\n"
+        f"【已完成】{completed}\n"
+        f"【待办指引】{reason}，请审核后决定放行、补充条件或终止任务。"
+    )
+
+    task_pool.submit_task(thread_id, state, handoff_summary)
+
     return {
         "is_awaiting_human": True,
         "next_step": "AWAITING_REVISION",
-        "error_log": f"已挂起：{reason}"
+        "metadata": {
+            **(state.get("metadata") or {}),
+            "hitl_handoff": handoff_summary,
+        },
+        "error_log": f"已挂起：\n{handoff_summary}",
     }
 
 # ============================================================

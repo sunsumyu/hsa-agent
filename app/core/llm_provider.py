@@ -113,8 +113,10 @@ class LLMProvider:
                     logger.error("💥 [LLMProvider] 算力池彻底枯竭或网络瘫痪，放弃重试。")
                     raise exc
                 logger.warning(f"🔄 [LLMProvider] 正在尝试重新寻址并重试 (Attempt {attempt + 1}/{max_attempts})...")
-                llm, actual_model_id = await model_manager.get_llm_by_role(role, retry_count=retry_count, config=config)
-                llm = self._bind_llm_options(llm, tools, None)
+                llm, actual_model_id = await model_manager.get_llm_by_role(
+                    role, retry_count=retry_count + attempt + 1, config=config
+                )
+                llm = self._bind_llm_options(llm, tools, kwargs.get("max_tokens"))
 
     async def _enrich_context_if_needed(
         self, 
@@ -219,6 +221,14 @@ class LLMProvider:
         
         in_t = usage.get("input_tokens", usage.get("prompt_tokens", 0))
         out_t = usage.get("output_tokens", usage.get("completion_tokens", 0))
+        cached_t = (
+            usage.get("cache_read_input_tokens")
+            or (usage.get("input_token_details") or {}).get("cache_read")
+            or (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+            or 0
+        )
+        if cached_t and in_t:
+            logger.info(f"⚡ [PromptCache] {model_id} ({role}) 命中缓存 {cached_t}/{in_t} ({cached_t / in_t:.1%})")
         
         # 防御性提取 Prompt 文本
         prompt_text = ""

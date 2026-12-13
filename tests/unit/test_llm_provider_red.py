@@ -71,3 +71,45 @@ async def test_execute_model_call_streaming():
     
     response = await provider._execute_model_call(mock_llm, messages, obs_config)
     assert response.content == "第一段第二段"
+
+
+@pytest.mark.asyncio
+async def test_chat_retry_advances_retry_count_and_preserves_max_tokens():
+    """验证 LLMProvider.chat 异常重试时递增 retry_count 寻址且保留 max_tokens 预算"""
+    provider = LLMProvider()
+    bound_calls = []
+
+    def make_fake_llm(name):
+        llm = MagicMock()
+        llm.streaming = False
+
+        def _bind(**kwargs):
+            bound_calls.append((name, kwargs))
+            return llm
+
+        llm.bind = _bind
+        return llm
+
+    llm_first = make_fake_llm("ep-primary")
+    llm_second = make_fake_llm("ep-fallback")
+
+    get_llm_mock = AsyncMock(side_effect=[(llm_first, "ep-primary"), (llm_second, "ep-fallback")])
+    exec_mock = AsyncMock(side_effect=[RuntimeError("transient failure"), AIMessage(content="ok")])
+
+    with patch("app.core.llm_provider.model_manager.get_llm_by_role", get_llm_mock), \
+         patch.object(provider, "_execute_model_call", exec_mock), \
+         patch("app.core.llm_provider.build_obs_config", return_value={}), \
+         patch("app.core.llm_provider.usage_tracker.record_usage"), \
+         patch("app.core.llm_provider.memory_hub.store_working"):
+        resp = await provider.chat(
+            role="coder",
+            messages=[HumanMessage(content="test")],
+            state={"retry_count": 0, "session_id": "s1"},
+            max_tokens=4096,
+        )
+
+    assert resp.content == "ok"
+    assert get_llm_mock.await_args_list[0].kwargs["retry_count"] == 0
+    assert get_llm_mock.await_args_list[1].kwargs["retry_count"] == 1
+    assert ("ep-primary", {"max_tokens": 4096}) in bound_calls
+    assert ("ep-fallback", {"max_tokens": 4096}) in bound_calls

@@ -57,3 +57,20 @@ def test_judge_llm_crash_fallback_pass():
         passed, msg = judge_semantic_alignment(sql, report)
         assert passed is True
         assert msg == ""
+
+
+def test_judge_llm_cot_first_xml_verdict_fail():
+    """验证语义裁判优先解析 CoT-First 有序 XML 标签"""
+    from app.core.guardrails.semantic_alignment_judge import judge_semantic_alignment
+
+    sql = "SELECT fixmedins_name FROM fqz_all_yy_yd"
+    report = "调查发现该科室存在严重多记费用行为。"
+    fake_resp = MagicMock()
+    fake_resp.content = (
+        "<analysis>报告主张已发现该科室违规事实，但 SQL 未包含科室字段。</analysis>\n"
+        "<verdict>FAIL</verdict>"
+    )
+    with patch("app.core.llm_provider.LLMProvider.chat", return_value=fake_resp):
+        passed, msg = judge_semantic_alignment(sql, report)
+        assert passed is False
+        assert "SQL 未包含科室字段" in msg

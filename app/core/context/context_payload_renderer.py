@@ -23,6 +23,7 @@ class ContextPayloadRenderer:
     def build_xml_payload(self, selected_packets: List[Any]) -> str:
         """构建干净的事实载荷 XML (按静态程度升序排列以最大化模型 KV 前缀缓存命中率)"""
         schemas, memories, notes, alignments, enforcements = [], [], [], [], []
+        working_memories, golden_examples = [], []
 
         for p in selected_packets:
             t = p.metadata.get("type")
@@ -36,6 +37,10 @@ class ContextPayloadRenderer:
                 notes.append(p.content)
             elif t == "semantic_alignment":
                 alignments.append(p.content)
+            elif t == "working_memory":
+                working_memories.append(p.content)
+            elif t == "golden_sql_experience":
+                golden_examples.append(p.content)
 
         xml_payload = "<context_engineering_payload>\n"
 
@@ -57,6 +62,18 @@ class ContextPayloadRenderer:
         if alignments:
             for align in alignments:
                 xml_payload += f"  {align}\n"
+
+        if working_memories:
+            xml_payload += "  <working_memory_context>\n"
+            for wm in working_memories:
+                xml_payload += f"    {wm}\n"
+            xml_payload += "  </working_memory_context>\n"
+
+        if golden_examples:
+            xml_payload += "  <golden_examples>\n"
+            for ex in golden_examples:
+                xml_payload += f"    {ex}\n"
+            xml_payload += "  </golden_examples>\n"
 
         if memories:
             xml_payload += "  <experiential_context>\n"

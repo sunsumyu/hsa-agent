@@ -96,3 +96,42 @@ def test_assemble_coder_prompt_full_payload():
     assert payload.primary_table != ""
     # 验证返回的 Prompt 消息包含 System/Human 等 BaseMessage
     assert any(getattr(m, "content", None) for m in payload.prompt_messages)
+
+
+def test_compact_coder_messages_preserves_long_critic_feedback():
+    """验证 CRITIC 反馈消息超过 300 字时不被误截断为 150 字归档"""
+    long_critic = "[CRITIC 反馈] 请改用 fqz_fymx_test 表的 setl_time 字段并按 psn_no 分组。" + ("补充校验细节 " * 40)
+    assert len(long_critic) > 300
+
+    messages = [
+        HumanMessage(content="查询违规结算"),
+        AIMessage(content=long_critic, additional_kwargs={"is_critic_feedback": True}),
+    ]
+    compacted = compact_coder_messages(messages, fallback_query="查询违规结算")
+    assert compacted[1].content == long_critic
+
+
+def test_assemble_coder_prompt_injects_error_log_without_duplication():
+    """验证 assemble_coder_prompt 在缺失时注入 error_log，已存在时不重复注入"""
+    err = "[CRITIC 反馈] 列名不存在，请改用 med_list_codg"
+    state_missing = {
+        "user_query": "查询异常用药",
+        "tasks": ["核查药品目录"],
+        "methodology": "目录对碰",
+        "error_log": err,
+        "messages": [HumanMessage(content="查询异常用药")],
+    }
+    payload = assemble_coder_prompt(state_missing)
+    joined = "\n".join(str(m.content) for m in payload.prompt_messages)
+    assert err in joined
+
+    state_present = {
+        **state_missing,
+        "messages": [
+            HumanMessage(content="查询异常用药"),
+            AIMessage(content=err, additional_kwargs={"is_critic_feedback": True}),
+        ],
+    }
+    payload_dup = assemble_coder_prompt(state_present)
+    occurrences = sum(1 for m in payload_dup.prompt_messages if err in str(getattr(m, "content", "")))
+    assert occurrences == 1

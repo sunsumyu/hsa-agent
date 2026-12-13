@@ -249,7 +249,10 @@ async def execution_engine_node(
     3. 输出收敛接缝：严格过滤子图内部私有字段 (sql_history, internal_critic_log 等)，
        仅向父图合并核心交付物 (sql_query, raw_data, sql_validated, execution_trace)。
     """
-    # 1. 投影构建子图输入状态
+    # 1. 投影构建子图输入状态（重试上限与全局配置对齐，最多允许 1 轮 CODER->CRITIC->CODER 自愈）
+    from app.core.config import settings
+
+    effective_max_retries = min(max(int(getattr(settings, "max_agent_retries", 2)), 1), 2)
     sub_input: ExecutionSubState = {
         "tasks": state.get("tasks") or [],
         "methodology": state.get("methodology") or "",
@@ -257,7 +260,7 @@ async def execution_engine_node(
         "session_id": state.get("session_id") or "",
         "messages": state.get("messages") or [],
         "retry_count": 0,
-        "max_retries": 2,
+        "max_retries": effective_max_retries,
         "sql_history": [],
         "execution_trace": list(state.get("execution_trace") or []),
         "evidence_row_count": int(state.get("evidence_row_count") or 0),

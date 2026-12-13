@@ -58,3 +58,23 @@ async def test_evaluate_finding_malformed_json_returns_safe_fallback():
     assert result["confidence_score"] == 10
     assert result["action"] == "RE_AUDIT"
     assert "parsing error" in result["refutation_reason"]
+
+
+@pytest.mark.asyncio
+async def test_evaluate_finding_cot_first_xml_response():
+    """验证终审裁判优先解析 CoT-First 有序 XML 标签"""
+    mock_resp = SimpleNamespace(
+        content=(
+            "<analysis>病历显示确系急诊抢救豁免情形，不构成违规。</analysis>\n"
+            "<confidence_score>92</confidence_score>\n"
+            "<is_valid>false</is_valid>\n"
+            "<action>RE_AUDIT</action>"
+        )
+    )
+    with patch("app.core.llm_provider.llm_provider.chat", new_callable=AsyncMock, return_value=mock_resp):
+        result = await AuditJudge.evaluate_finding({"violation_type": "分解住院"}, '[{"cnt": 1}]')
+
+    assert result["is_valid"] is False
+    assert result["confidence_score"] == 92
+    assert result["action"] == "RE_AUDIT"
+    assert "急诊抢救豁免" in result["refutation_reason"]

@@ -103,3 +103,30 @@ async def test_invoke_tools_statistical_baseline_exempted():
     tc, res = results[0]
     assert res.get("status") == "SUCCESS"
     mock_tool.ainvoke.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_invoke_tools_timeout_returns_structured_error():
+    """工具执行超过硬超时阈值时必须强制中断并返回结构化 ERROR"""
+    import asyncio
+
+    async def _slow_tool(_args):
+        await asyncio.sleep(5.0)
+        return {"status": "SUCCESS"}
+
+    mock_tool = MagicMock()
+    mock_tool.name = "slow_query"
+    mock_tool.func = None
+    mock_tool.coroutine = None
+    mock_tool.ainvoke = _slow_tool
+
+    results = await invoke_tools_safely(
+        [{"name": "slow_query", "args": {}, "id": "call_slow"}],
+        [mock_tool],
+        {},
+        timeout_s=0.05,
+    )
+    assert len(results) == 1
+    _, res = results[0]
+    assert res["status"] == "ERROR"
+    assert "超时" in res["error_message"]

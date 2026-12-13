@@ -11,6 +11,7 @@ app/agents/audit_tool_executor.py
 """
 
 from __future__ import annotations
+import asyncio
 import inspect
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -29,6 +30,7 @@ async def invoke_tools_safely(
     tools: Sequence[Any],
     state: Mapping[str, Any],
     is_probe_fn: Optional[Callable[[str], bool]] = None,
+    timeout_s: float = 60.0,
 ) -> List[Tuple[Dict[str, Any], Any]]:
     """
     安全执行给定的工具调用列表。
@@ -84,9 +86,15 @@ async def invoke_tools_safely(
                         "sql_logic": sql_arg,
                     }
 
-            res = await t_instance.ainvoke(args)
+            res = await asyncio.wait_for(t_instance.ainvoke(args), timeout=timeout_s)
             return tc, res
 
+        except asyncio.TimeoutError:
+            logger.warning(f"⏱️ [TOOL_TIMEOUT] 工具 `{tool_name}` 执行超过 {timeout_s:.0f}s 已强制中断")
+            return tc, {
+                "status": "ERROR",
+                "error_message": f"工具 `{tool_name}` 执行超时（>{timeout_s:.0f}s），请缩小查询范围或增加过滤条件后重试。",
+            }
         except Exception as e:
             return tc, {"status": "ERROR", "error_message": str(e)}
 

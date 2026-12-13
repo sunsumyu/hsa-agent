@@ -132,3 +132,22 @@ def test_context_budget_scheduler_preserves_explicit_score_and_falls_back_on_non
     assert explicit_half.relevance_score == pytest.approx(0.5)
     assert explicit_low not in selected
 
+
+def test_context_payload_renderer_includes_working_memory_and_golden_examples():
+    """验证 GSSC 渲染器完整输出 working_memory 与 golden_sql_experience 且保持在 Schema 之后"""
+    renderer = ContextPayloadRenderer()
+    packets = [
+        ContextPacket(content="<table name='fqz_fymx'/>", metadata={"type": "clickhouse_schema"}),
+        ContextPacket(content="<working_slots><hospital>中心医院</hospital></working_slots>", metadata={"type": "working_memory"}),
+        ContextPacket(content="<golden_sql_example>SELECT 1</golden_sql_example>", metadata={"type": "golden_sql_experience"}),
+    ]
+    messages = renderer.render(packets, [HumanMessage(content="查一下中心医院")])
+    gssc_msg = next(m for m in messages if "【当前审计黄金上下文载荷" in str(m.content))
+    content = str(gssc_msg.content)
+
+    assert "<working_memory_context>" in content
+    assert "中心医院" in content
+    assert "<golden_examples>" in content
+    assert "SELECT 1" in content
+    assert content.find("<database_schema_context>") < content.find("<working_memory_context>") < content.find("<golden_examples>")
+

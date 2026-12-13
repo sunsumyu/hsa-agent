@@ -22,13 +22,11 @@ class AuditJudge:
     ### 原始数据上下文：
     {raw_data}
 
-    ### 输出要求 (JSON格式)：
-    {{
-        "is_valid": bool,
-        "confidence_score": int (0-100),
-        "refutation_reason": "如果是误报，请给出反驳理由",
-        "action": "PASS" 或 "RE_AUDIT"
-    }}
+    ### 输出要求（严格按先分析后裁决顺序使用 XML 标签）：
+    <analysis>如果是误报，请先给出反驳理由与豁免依据；若证据充分则简述核验链条</analysis>
+    <confidence_score>0到100的整数</confidence_score>
+    <is_valid>true 或 false</is_valid>
+    <action>PASS 或 RE_AUDIT</action>
     """
 
     @staticmethod
@@ -46,14 +44,27 @@ class AuditJudge:
 
     @staticmethod
     def _parse_judge_response(content: str) -> Dict[str, Any]:
-        """解析并校验终审模型返回的 JSON 结构。"""
-        json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', content or "", re.DOTALL)
-        raw_json = json_match.group(0) if json_match else content
-        result = json.loads(raw_json)
+        """解析并校验终审模型返回结果（优先有序 XML 沙盒，兼容旧版 JSON）。"""
+        text = content or ""
+        xml_action = re.search(r"<action>\s*(PASS|RE_AUDIT)\s*</action>", text, re.IGNORECASE)
+        xml_valid = re.search(r"<is_valid>\s*(true|false)\s*</is_valid>", text, re.IGNORECASE)
+        xml_score = re.search(r"<confidence_score>\s*(\d+)\s*</confidence_score>", text, re.IGNORECASE)
+        if xml_action and xml_valid and xml_score:
+            xml_analysis = re.search(r"<analysis>\s*(.*?)\s*</analysis>", text, re.DOTALL | re.IGNORECASE)
+            result: Dict[str, Any] = {
+                "is_valid": xml_valid.group(1).lower() == "true",
+                "confidence_score": int(xml_score.group(1)),
+                "refutation_reason": xml_analysis.group(1).strip() if xml_analysis else "",
+                "action": xml_action.group(1).upper(),
+            }
+        else:
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL)
+            raw_json = json_match.group(0) if json_match else text
+            result = json.loads(raw_json)
 
-        required_keys = {"is_valid", "confidence_score", "action"}
-        if not required_keys.issubset(result.keys()):
-            raise ValueError(f"Judged result missing required keys: {required_keys}")
+            required_keys = {"is_valid", "confidence_score", "action"}
+            if not required_keys.issubset(result.keys()):
+                raise ValueError(f"Judged result missing required keys: {required_keys}")
 
         if result.get("is_valid", True) and result.get("confidence_score", 50) < 70:
             logger.warning(

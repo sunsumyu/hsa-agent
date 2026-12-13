@@ -127,13 +127,24 @@ def _build_report_audit_metadata(state: Dict[str, Any]) -> Dict[str, Any]:
 
 def _verify_semantic_alignment(
     state: Dict[str, Any], effective_conclusion: str, is_restricted: bool
-) -> None:
-    """在非受限结论下校验报告语义与 SQL 逻辑是否一致。"""
+) -> Optional[str]:
+    """在非受限结论下校验报告语义与 SQL 逻辑是否一致，失配时返回告警文本。"""
     if is_restricted:
-        return
-    is_aligned, _ = booster.verify_semantic_alignment(state.get("sql_query"), effective_conclusion)
+        return None
+    is_aligned, reason = booster.verify_semantic_alignment(state.get("sql_query"), effective_conclusion)
     if not is_aligned:
         logger.warning("🚨 [SEMANTIC_MISMATCH] 报告语义偏离")
+        return f"报告语义与底层查询口径存在差异，请人工复核：{reason or '部分结论缺少对应查询字段支撑'}"
+    return None
+
+
+def _append_report_notices(rendered: Any, notices: list[str]) -> None:
+    """将确定性对账与语义校验告警显式追加到报告末尾，避免仅停留在日志中。"""
+    clean_notices = [n.strip() for n in notices if n and n.strip()]
+    if not clean_notices or not hasattr(rendered, "markdown"):
+        return
+    block = "\n\n> ⚠️ **数据核对提示**：" + "；".join(clean_notices)
+    rendered.markdown = f"{rendered.markdown}{block}"
 
 
 async def orchestrate_standard_report(
@@ -187,7 +198,8 @@ async def orchestrate_standard_report(
     )
 
     effective_conclusion = _resolve_effective_conclusion(rendered, llm_conclusion)
-    _verify_semantic_alignment(state, effective_conclusion, is_restricted)
+    alignment_msg = _verify_semantic_alignment(state, effective_conclusion, is_restricted)
+    _append_report_notices(rendered, [reconcile_msg or "", alignment_msg or ""])
     commit_patch = create_turn_commit_patch(
         state=state,
         user_query=user_question,

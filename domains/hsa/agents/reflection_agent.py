@@ -130,6 +130,8 @@ class AuditReflectionAgent:
                 state=state,
             )
             feedback = str(response.content)
+        if hasattr(response, "additional_kwargs") and isinstance(response.additional_kwargs, dict):
+            response.additional_kwargs["is_critic_feedback"] = True
 
         logger.info(f"💡 [ReflectionAgent] 诊断建议: {feedback[:100]}...")
 

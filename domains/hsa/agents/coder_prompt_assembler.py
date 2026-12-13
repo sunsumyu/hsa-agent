@@ -69,7 +69,8 @@ def compact_coder_messages(
             coder_msgs.append(m)
         elif m_type in ("ai", "assistant"):
             c = str(getattr(m, "content", "") or "")
-            if getattr(m, "tool_calls", None):
+            is_critic_fb = bool((getattr(m, "additional_kwargs", None) or {}).get("is_critic_feedback")) or c.startswith("[CRITIC 反馈]")
+            if getattr(m, "tool_calls", None) or is_critic_fb:
                 coder_msgs.append(m)
             elif len(c) > 300:
                 coder_msgs.append(AIMessage(content=c[:150] + "... [前序审计结论已归档]"))
@@ -227,6 +228,17 @@ def assemble_coder_prompt(
     deferral_hint = resolve_deferral_hint(meta)
     if deferral_hint:
         coder_msgs = coder_msgs + [HumanMessage(content=deferral_hint)]
+
+    error_log = str(state.get("error_log") or "").strip()
+    if error_log:
+        core_feedback = error_log.removeprefix("[CRITIC 反馈]").strip()
+        recent_texts = [str(getattr(m, "content", "") or "") for m in coder_msgs[-3:]]
+        already_present = any(
+            error_log in txt or (core_feedback and core_feedback in txt)
+            for txt in recent_texts
+        )
+        if not already_present:
+            coder_msgs = coder_msgs + [HumanMessage(content=f"【上轮执行报错 / 纠偏指令】\n{error_log}")]
 
     # 6. Prompt 渲染
     prompt_messages = CODER_PROMPT.format_messages(

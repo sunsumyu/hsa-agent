@@ -239,7 +239,8 @@ def _try_connect_wsl_http(user: str, password: str, database: str, readonly_val:
                     password=password,
                     database=database,
                     connect_timeout=3,
-                    settings={"readonly": readonly_val},
+                    send_receive_timeout=60,
+                    settings={"readonly": readonly_val, "max_execution_time": 45},
                     pool_mgr=_make_http_pool(),
                 )
                 logger.success(f"✅ [DB_CONN] 路径 2 ({wsl_ip}) 连接成功！")
@@ -263,7 +264,8 @@ def _connect_localhost_http(user: str, password: str, database: str, readonly_va
             password=password,
             database=database,
             connect_timeout=3,
-            settings={"readonly": readonly_val},
+            send_receive_timeout=60,
+            settings={"readonly": readonly_val, "max_execution_time": 45},
             pool_mgr=_make_http_pool(),
         )
         client.query("SELECT 1")

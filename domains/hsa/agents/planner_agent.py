@@ -62,9 +62,10 @@ class AuditPlannerAgent:
                 span.set_result("未命中缓存")
 
         if cached_plan:
-            from app.core.state_governance import NODE_WRITE_ALLOWLIST
-            allowed_keys = NODE_WRITE_ALLOWLIST["PLANNER"]
-            return {k: v for k, v in cached_plan.items() if k in allowed_keys}
+            return {
+                **cached_plan,
+                "execution_trace": tracer.to_legacy_list(),
+            }
 
         # 2. Fast Route 快速路由
         route = fast_router.classify(user_input)

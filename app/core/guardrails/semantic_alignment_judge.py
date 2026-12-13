@@ -2,7 +2,7 @@ import re
 import json
 import asyncio
 import concurrent.futures
-from typing import Tuple
+from typing import Optional, Tuple
 from loguru import logger
 from langchain_core.messages import HumanMessage
 from app.core.llm_provider import llm_provider
@@ -23,6 +23,19 @@ CANDIDATE_KEYWORDS = {
     "性别":    ["GEND"],
     "年龄":    ["AGE", "BRDY"],
 }
+
+
+def _parse_alignment_verdict(raw_response_str: str) -> Tuple[Optional[str], str]:
+    """解析语义裁判输出，优先提取 CoT-First 有序 XML，兼容旧版 JSON。"""
+    xml_verdict = re.search(r"<verdict>\s*(PASS|FAIL)\s*</verdict>", raw_response_str, re.IGNORECASE)
+    if xml_verdict:
+        xml_analysis = re.search(r"<analysis>\s*(.*?)\s*</analysis>", raw_response_str, re.DOTALL | re.IGNORECASE)
+        return xml_verdict.group(1).upper(), (xml_analysis.group(1).strip() if xml_analysis else "")
+    json_match = re.search(r'\{.*\}', raw_response_str, re.DOTALL)
+    if json_match:
+        result = json.loads(json_match.group())
+        return str(result.get("verdict") or "PASS").upper(), str(result.get("reason", ""))
+    return None, ""
 
 
 def judge_semantic_alignment(sql: str, report_text: str) -> Tuple[bool, str]:
@@ -64,8 +77,9 @@ def judge_semantic_alignment(sql: str, report_text: str) -> Tuple[bool, str]:
             "- 证据声明：主张已查询分析了该维度数据（需SQL支撑），如：发现科室X违规\n"
             "- 整改建议：基于发现提出后续行动（无需SQL支撑），如：建议对科室X整改\n\n"
             f"以下关键词出现在报告中但SQL无对应字段：{suspect_keywords}\n\n"
-            'ONLY output JSON: {"verdict": "PASS"|"FAIL", "reason": "简短说明"}\n'
-            "PASS=均属整改建议，FAIL=至少一个属证据声明\n\n"
+            "请严格按先分析后裁决的顺序使用 XML 标签作答：\n"
+            "<analysis>逐词判断其语境属证据声明还是整改建议（简短说明）</analysis>\n"
+            "<verdict>PASS 或 FAIL（均属整改建议填 PASS，至少一个属证据声明填 FAIL）</verdict>\n\n"
             f"报告摘要(前600字):\n{report_snippet}"
         )
 
@@ -84,13 +98,8 @@ def judge_semantic_alignment(sql: str, report_text: str) -> Tuple[bool, str]:
         except RuntimeError:
             raw_response = asyncio.run(_call_judge())
 
-        raw_response_str = str(raw_response)
-        json_match = re.search(r'\{.*\}', raw_response_str, re.DOTALL)
-
-        if json_match:
-            result = json.loads(json_match.group())
-            verdict = str(result.get("verdict") or "PASS").upper()
-            reason = result.get("reason", "")
+        verdict, reason = _parse_alignment_verdict(str(raw_response))
+        if verdict is not None:
             if verdict == "FAIL":
                 msg = (f"❌ [LLM语义裁判·拦截] 关键词 {suspect_keywords} "
                        f"被判定为证据声明但缺 SQL 支撑。理由：{reason}")
