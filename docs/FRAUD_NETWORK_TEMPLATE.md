@@ -36,7 +36,7 @@ class FraudNetworkAnalyzer:
 ```
 
 ## 3. 推荐演进路线
-1. **第一步：特征对撞**。利用 `app/tools.py` 增加“共用设备/手机号”的 SQL 查询。
+1. **第一步：特征对撞**。利用 `domains/hsa/skills/sql/sql_tools.py` 增加“共用设备/手机号”的 SQL 查询。
 2. **第二步：图谱建模**。将 `RichReportGenerator` 中的图谱逻辑从“证据链”升级为“利益网”。
 3. **第三步：对抗演练**。利用 `scripts/evaluate_agent.py` 的 Win Rate 评估，训练模型识别隐蔽的洗钱逻辑。
 

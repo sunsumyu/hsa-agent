@@ -1,0 +1,135 @@
+# RAG 扩写检索（MQE / HyDE / RRF / Rerank）排障与面试复盘笔记
+
+> 沉淀自 2026-12-13 ~ 12-14 Argus-Agent 真实排障、消融实验与深模块重构过程。所有参数、日志与实验数据均来自真实源码与实跑记录，可直接用于后端 / AI Agent 面试复习。
+
+---
+
+## 一、Argus-Agent 真实 RAG 检索流水线全景
+
+对应核心代码：
+- 编排层：[app/core/rag/tool.py](../app/core/rag/tool.py)（`RAGTool.search_knowledge_expanded`）
+- 扩写工具：[app/core/memory/rag_utils.py](../app/core/memory/rag_utils.py)（`generate_mqe_queries` / `generate_hyde_document`）
+- 底层记忆检索器：[app/core/memory/types/semantic.py](../app/core/memory/types/semantic.py)（`SemanticMemory.recall`）
+- 融合与精排：[app/core/rag/rag_fusion_ranker.py](../app/core/rag/rag_fusion_ranker.py)
+
+默认参数：`limit=5`，`candidate_pool_multiplier=3`，每路传参 `pool_limit=15`。
+
+| 阶段 / 通道 | 查询数 | 单路传参 / 底层实际取回 | 合计最多 | 是否调 LLM |
+| :--- | :--- | :--- | :--- | :---: |
+| **原问题 Dense** | 1 条 | 传参 `15` → 向量库查 `10` 条 + 图谱最多补 `5` 条 | 10~15 条 | 否 |
+| **MQE 多查询扩展 Dense** | 3 条（`n=3`） | 每条传参 `15` → 向量库各查 `10` 条 + 图谱各最多补 `5` 条 | 30~45 条 | 仅扩写阶段调 1 次 |
+| **HyDE 假设段落 Dense** | 1 段 | 传参 `15` → 向量库查 `10` 条 + 图谱最多补 `5` 条 | 10~15 条 | 仅扩写阶段调 1 次 |
+| **BM25 稀疏重排** | 1 条（原始 `query`） | **不额外查库**，对汇总池 `all_hits` 去重重排 | 最多 50~75 条（第 6 路榜单） | 否 |
+| **RRF 融合截断（`k=60`）** | 5 路 Dense + 1 路 BM25 | 截取 `max(limit * 2, 20)` | **Top-20** | 否 |
+| **线上 Rerank 精排** | 原始 `query` | `bge-reranker-v2-m3`（`0.5s` 超时降级回 RRF 顺序） | **Top-5** | 仅线上 Rerank API（未配 Key 时降级回 RRF） |
+
+> 注：底层 `SemanticMemory.recall()` 的坑位切分公式：`effective_limit = max(int(limit), 1)`；当 `effective_limit >= 3` 时，`kg_reserve = min(5, max(effective_limit // 3, 1))`，`vec_limit = effective_limit - kg_reserve`；当 `effective_limit < 3` 时，`kg_reserve = 0`。
+
+---
+
+## 二、高频概念与面试追问（讲人话版）
+
+### 1. RRF 倒数秩融合公式中为什么 `k=60`？
+
+$$
+\text{RRF\_Score}(d) = \sum_{m \in M} \frac{1}{k + \text{rank}_m(d)} \quad (k = 60)
+$$
+
+- **不直接把向量分和 BM25 分相加**：两路分数尺度完全不同（余弦相似度 0~1，BM25 可能是 0~30），硬加容易被极值带偏。
+- **为什么取 `k=60`**：这是信息检索经典论文（Cormack et al., SIGIR 2009）的经验甜点值。`k` 起到平滑作用——既让多路都命中的文档稳定靠前，又避免某一路侥幸排第 1 就彻底压倒其他路。
+- **Top-20 还是 Top-30**：没有绝对标准，取决于精排 API 预算和延迟上限。Argus 取 `max(limit * 2, 20)`（默认 Top-20），是把精排耗时压在 `0.5s` 兜底线内的工程取舍。
+
+### 2. MQE / HyDE 和精排（Rerank）有什么区别？
+
+- **MQE（多查询扩展）与 HyDE（假设文档嵌入）都在“粗排之前”**：负责把用户的口语提问翻译成专业术语或像法规原文一样的段落，目的是**把相关文档找全（提 Recall）**。
+- **Rerank（精排）在“融合之后”**：拿着**用户的原始 `query`** 去和融合后的 Top-20 候选逐对打分（Cross-Encoder 深度交互），目的是**把最相关的排到最前面（提 Precision / MRR）**。
+
+### 3. 为什么查“历史对话记忆”不走线上 Rerank API？
+
+- 历史对话记忆走的是纯内存 **4 因子 `HybridReranker`**：
+  - 向量基础相似度 `× 0.3`
+  - 业务重要性权重 `importance × 0.4`
+  - 时间衰减 `1 / (1 + 0.05 × 天数) × 0.1`
+  - 中英文关键词硬匹配奖励（最高 `+0.3`）
+- **三个原因**：
+  1. **零延迟**：记忆召回是高频热路径，不能每轮多一次公网 API 往返；
+  2. **隐私安全**：用户历史对话不必再发给第三方 Rerank 服务；
+  3. **业务感知**：线上通用 Rerank 只看语义相关性，不知道“昨天刚存的法规条文”和“半年前的闲聊”哪个更重要、哪个更新。
+
+### 4. 什么是“消融实验（Ablation）”？看今天真实数据
+
+**消融（Ablation）** 就是“控制变量做减法对比”：多个模块叠在一起时，逐个关掉或只开其中一个，用实测数据看**到底是谁起了作用、谁在拖慢速度**。
+
+真实留存数据：[scratch/mqe_hyde_ablation.json](../scratch/mqe_hyde_ablation.json)（2026-12-13 21:56，`BAAI/bge-small-zh-v1.5`，4 条口语化医保审计查询，脚本中手动传 `MQE n=2`）：
+
+| 模式 | Hit@1 | Hit@3 | Hit@5 | MRR | 平均 LLM 耗时 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 1. 基线（不带扩展） | 50% | 75% | 100% | 0.6750 | `0 ms` |
+| 2. 只带 MQE（`n=2`） | 75% | 75% | 100% | 0.8125 | `6,118 ms` |
+| 3. 只带 HyDE | 75% | 100% | 100% | 0.8333 | `7,268 ms` |
+| 4. MQE + HyDE 全开 | 75% | 100% | 100% | 0.8333 | `13,386 ms` |
+
+**真实扩写示例**（原问题：`拿别人的医保卡去医院看病买药，或者把药倒卖赚钱违规吗？`，目标法条：`第十四条`）：
+- **MQE**：改写为“冒用他人医保凭证就医购药”“将医保药品转售牟利”等同义专业问句；排名从 **第 5 → 第 4**。
+- **HyDE**：先编一段类似《医疗保障基金使用监督管理条例》的条文段落，拉近和法条库向量的距离；排名从 **第 5 → 第 3**。
+- **工程结论**：只开 HyDE 就达到了与“全开”相同的 MRR（`0.8333`）和 Hit@3（`100%`），却少了一半 LLM 耗时；而且案例 1 的 MQE 曾抖动到 `18.4s`，暴露了没有超时熔断的风险。
+
+### 5. 为什么成熟的主流 Agent 不会有“双重 HyDE”？
+
+- **主流原则**：Query Transformation（MQE / HyDE / Step-Back）**只放在编排层（检索前）做一次**；底层的向量库 / 记忆存储必须是**纯粹检索器**（给什么文本就查什么向量，默认绝不偷偷调大模型）。
+- **双重 HyDE 的 3 个硬伤**：
+  1. 延迟和 Token 成本暴增（本项目中从 2 次 LLM 膨胀成 `1+1+5 = 7` 次）；
+  2. 语义漂移（把已经扩写好的问句甚至 HyDE 假设段落“再假设一遍”）；
+  3. 排查失真（上层以为只开了 1 次 HyDE，底层还在暗中调用）。
+
+---
+
+## 三、本次真实排障与重构全记录（5 个硬核 Bug）
+
+| # | 发现的问题 | 根因 | 修复方案 | 状态 |
+| :---: | :--- | :--- | :--- | :---: |
+| 1 | `SemanticMemory.recall` 忽略 `limit` | 硬编码 `search(..., limit=10)`、`extra[:5]`、`return results[:15]` | 按 `effective_limit` 动态切分 `vec_limit` 和 `kg_reserve` | 已提交 `213b099` |
+| 2 | 缺省 `importance` 压过法规与经验 | `MemoryItem.importance` 默认 `1.0`（高于法规 `0.9`、案例 `0.8`） | 默认值改为 `0.5`，图谱补齐项显式设 `importance=1.0` | 已提交 `213b099` |
+| 3 | 图谱补齐构造 `MemoryItem` 缺必填字段 | 漏传 `memory_type="semantic"`，命中关键词（性别/妇科等）会触发 Pydantic `ValidationError` | 补上 `memory_type="semantic"` 并加回归单测 | 已提交 `213b099` |
+| 4 | `HyDE` 误走思考模型端点 + 链路全串行 + 无超时 | `role="coder_light"` 未在 `role_configs.json` 登记，默认回落到开着 `thinking_budget_tokens: 1024` 的 `ppio-premium`；`tool.py` 串行 `await`；MQE 未剥离 `查询1：` 前缀 | 统一改为 `role="planner_light"`（`disable_thinking: true`）；`MQE/HyDE` 与多路 `recall` 改 `asyncio.gather(..., return_exceptions=True)`；增加 `asyncio.wait_for` 超时降级；正则剥离 `查询1：` / `Query 1:` / `3、` 等前缀 | 已提交 `213b099` |
+| 5 | **隐藏的双重 HyDE + 超时偏紧 + 缺耗时日志** | `SemanticMemory.recall` 默认 `use_hyde=None` 自动偷调 LLM，且内置了重复 `_generate_hyde_context`；实测热态 `ppio-lightweight` 单次耗时 `3.6s~4.17s`，`5.0s` 易误杀；缺少分步耗时日志 | `recall()` 默认 `use_hyde: bool = False`（默认纯检索器）；`_generate_hyde_context` 委托 `rag_utils.generate_hyde_document`（单一事实源）；默认 `timeout` 放宽至 `8.0s`；为 `MQE` / `HyDE` 的成功/超时/失败补齐精确毫秒耗时日志 | 已改完验证，待提交 |
+
+---
+
+## 四、真实实跑日志对照（Before vs After）
+
+均使用同一真实查询：`拿别人的医保卡去医院看病买药，或者把药倒卖赚钱违规吗？`
+
+- **改造前（存在双重 HyDE）**：
+  - Step 1：`MQE` / `HyDE` 因冷启动 + `5.0s` 偏紧超时降级，但验证了 `planner_light → ppio-lightweight` 绑定生效。
+  - Step 2：仅查 `ORIG` 1 路却花了 **`3,668 ms`**——日志实锤 `semantic.py:139` 内部偷偷又打了一次 HyDE 大模型（`Input: 74 / Output: 42 tokens`）。
+- **改造后（默认 `use_hyde=False` + `timeout=8.0s`）**：
+  - Step 1：`MQE (n=3)` 成功生成 3 条干净的专业问句（无前缀污染），API 实际耗时 **`4.17s`**（`Input: 65 / Output: 76 tokens`，成本 `$0.0001`）：
+    1. `借用他人医保卡就医购药，或将医保药品转卖牟利，是否违反医保规定？`
+    2. `冒用他人医保卡就诊开药，以及倒卖医保药品获利，是否属于违规行为？`
+    3. `使用非本人医保卡看病买药，或转售医保药品赚取差价，是否触犯医保监管规定？`
+  - Step 2：4 路并发查本地空向量库 **`0 ms`**，**彻底消除隐式 LLM 调用**。
+
+---
+
+## 五、面试 60 秒 STAR 回答模板
+
+> **S（背景）**：我在优化 Argus-Agent 的医保法规 RAG 链路时，发现一次知识检索经常要 **6~13 秒**（长尾甚至 **18 秒**），而且底层召回条数和传参对不上。
+>
+> **T（目标）**：定位真实延迟瓶颈，把检索链路改造成符合主流工程规范的低延迟、可降级架构，并保证效果不退化。
+>
+> **A（行动）**：
+> 1. 先做 **4 组消融实验** 量化收益与成本，发现 HyDE 贡献了主要增益（MRR `0.675 → 0.833`），而耗时失控源于配置与编排缺陷。
+> 2. 查配置抓出 **`HyDE` 漏配角色 `coder_light`**，导致回退到开了 `thinking_budget_tokens: 1024` 的端点；将其统一收口到 `planner_light`（`disable_thinking: true`）。
+> 3. 把 `MQE + HyDE` 扩写和多路向量 `recall` 从串行改为 **`asyncio.gather` 并发**，补上单路超时降级（`8.0s`）、异常隔离与毫秒级分步耗时日志，同时修复了 `SemanticMemory.recall` 硬编码 `limit`、`MemoryItem.importance` 默认 `1.0` 和漏传 `memory_type` 三个隐患。
+> 4. 线上实跑抓包进一步揪出 **双重 HyDE**（底层 `SemanticMemory.recall` 默认自动偷调 LLM），按“编排层扩写一次、底层纯检索器”原则将 `use_hyde` 默认改为 `False`，并把 HyDE 收敛到单一事实源。
+>
+> **R（结果）**：底层 `recall` 阶段从暗耗 **`3,668 ms`（1 路）降到 `0 ms`（4 路并发纯检索）**，单次请求 LLM 调用数从最差 **7 次降到最多 2 次**，所有边界与降级路径均由离线单测锁定（相关套件全绿）。
+
+---
+
+## 六、易混淆点自查清单（面试防踩坑）
+
+1. **为什么 Step 2 日志显示 `0 ms`？** → Step 2 是纯查向量库（`use_hyde=False`），本地 FAISS 库为空所以 `<1 ms`；LLM 生成耗时看 Step 1（已单独补上 `🔎 [MQE]` / `🧠 [HyDE]` 毫秒日志）。
+2. **“单例只初始化一次”指什么？** → 是指 **算力池 / 本地端口探测（Ollama/vLLM）的冷启动** 只在启动时做一次，**不是**指 HyDE 只生成一次（HyDE 必须跟着每次不同问题现生成，但在**单次请求内**只调 1 次）。
+3. **线上没配 Rerank API Key 怎么办？** → 自动降级回 RRF（`k=60`）排序顺序；有 Key 且超过 `0.5s` 超时同样降级回 RRF，保证检索不阻塞。

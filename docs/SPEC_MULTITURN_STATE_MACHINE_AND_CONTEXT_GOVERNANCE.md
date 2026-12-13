@@ -1,7 +1,8 @@
 # SPEC-227: 工业级多轮会话状态机解耦、指代消解与长链上下文治理规约
 ## (Industrial Multi-Turn State Machine Decoupling, Contextual Query Resolution, and Lifecycle Governance)
 
-- **状态**: ready-for-agent
+- **状态**: 已落地（核心机制已实现）
+- **现行代码映射**: 状态字段定义于 `domains/hsa/state/case_state.py`（`AuditState`）与 `app/core/state.py`（`WorkflowState`），轮次重置补丁与提交钩子位于 `app/core/state_governance.py`（`create_turn_reset_patch`）与 `domains/hsa/reporting/turn_lifecycle.py`（`create_turn_commit_patch`）；回归测试见 `tests/unit/test_coreference_and_state_machine.py`、`tests/unit/reporting/test_turn_lifecycle_red.py` 与 `scripts/run_adversarial_multiturn_benchmark.py`。
 - **参考架构**: DeepAgents, Nous Hermes Coreference Engine, WorkBuddy Context Governor & Matt Pocock Deep Modules Philosophy
 - **相关领域术语**: [CONTEXT.md](file:///f:/chain/argus-agent/CONTEXT.md)
 

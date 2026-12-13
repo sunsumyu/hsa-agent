@@ -1,3 +1,8 @@
+# 企业级动态阈值策略规范文档
+
+> [!NOTE]
+> **历史设计规格与现行边界说明**：核心意图解析与决策引擎已落地于 `app/core/threshold/`（`threshold_intent_parser.py`、`business_context_detector.py`、`threshold_decision_engine.py`、`threshold_config_provider.py`），但文档中规划的 `BaselineCalculator`（`baseline_calculator.py`）未独立建文件，且部分旧引用路径现已迁至 `domains/hsa/`（`domains/hsa/infra/db_conn.py`、`domains/hsa/context/funnel.py`、`domains/hsa/agents/coder_agent.py`、`domains/hsa/configs/prompts/*.yaml`）；现行测试见 `tests/unit/test_threshold_integration.py` 与 `tests/unit/threshold/test_threshold_config_provider_red.py`。
+
 # ============================================================
 # Enterprise Dynamic Threshold Strategy
 # ============================================================

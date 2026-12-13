@@ -56,7 +56,7 @@
 │ 1. 性能与采样 │ 2. 安全与脱敏   │ 3. 维度与标签体系│ 4. 持续评测与飞轮 │
 │ • 智能尾部采样│ • PII敏感词脱敏 │ • 多租户/Cost分摊│ • 线上Feedback闭环 │
 │ • 错误100%保留│ • 客户端前置打码│ • 预算超标预警   │ • Golden Dataset   │
-│ • 正常按5%抽样│ • 密钥自动屏蔽  │ • Session全穿透 │ • CI/CD 自动化门禁 │
+│ • 正常按采样率抽样（`AdaptiveSampler` 默认 `0.05`，`ObservabilityService` 可配 `LANGSMITH_SAMPLE_RATE`）│ • 密钥自动屏蔽  │ • Session全穿透 │ • CI/CD 自动化门禁 │
 └───────────────┴─────────────────┴─────────────────┴────────────────────┘
 ```
 
@@ -71,7 +71,7 @@
 │   • Windows 4517 保留端口规避                          │
 │   • Socket 网络连通性预检与代理探活                    │ ← 内部处理所有异常和脏逻辑
 │   • 医保 PII (身份证/手机/卡号) 正则自动掩码           │   调用方零心智负担
-│   • 智能尾部采样 (错误100% / 正常5%)                   │
+│   • 智能尾部采样 (`AdaptiveSampler` 默认 5%，`LANGSMITH_SAMPLE_RATE` 可配)                   │
 │   • 双向环境变量自动对齐 (LANGSMITH_* / LANGCHAIN_*)   │
 └────────────────────────────────────────────────────────┘
 ```
@@ -87,8 +87,8 @@
 3. **`PromptRegistryService`** ([app/core/prompt_service.py](file:///F:/chain/argus-agent/app/core/prompt_service.py)):
    - 三级防护：60s 本地内存 TTL 缓存 $\to$ LangSmith Hub 动态拉取 $\to$ 异常时 0 毫秒本地 `fallback_template` 兜底。
 4. **前端协议透传与薄控制器**：
-   - [app/api/chat_stream_coordinator.py](file:///F:/chain/argus-agent/app/api/chat_stream_coordinator.py) 在首帧下发 `:::meta {"run_id": "...", "session_id": "..."}:::\n`。
-   - [app/routes/chat.py](file:///f:/chain/argus-agent/app/api/routes/chat.py) 提供 `POST /agent/feedback`，将用户评分回写至云端 Run。
+   - [app/api/stream_protocol_renderer.py](file:///f:/chain/argus-agent/app/api/stream_protocol_renderer.py) 支持渲染 `:::meta {"run_id": "...", "session_id": "..."}:::\n` 元数据帧（经 `EgressGate` 按路由与受众控制放行）。
+   - [app/api/routes/chat.py](file:///f:/chain/argus-agent/app/api/routes/chat.py) 提供 `POST /agent/feedback`，将用户评分回写至云端 Run。
 
 ### 2.4 两个适配器法则（Two-Adapter Rule）与单测提速
 Matt Pocock 强调：*“One adapter means a hypothetical seam. Two adapters means a real one.”（一个适配器意味着假想接缝，两个适配器才证明接缝成立。）*
@@ -102,11 +102,11 @@ Matt Pocock 强调：*“One adapter means a hypothetical seam. Two adapters mea
 
 ### 3.1 单体扁平大图（Flat Graph）的 4 大病灶深度诊断
 
-当前 `argus-agent` 的 [app/core/agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py) 采用单体大图，节点编排为：
+当前 `argus-agent` 的 [domains/hsa/orchestration/agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py) 包含 8 个主图节点（`ALIGNER`、`PLANNER`、`MULTI_AGENT_HUB`、`SQLEXEC`、`CRITIC`、`REPORTER`、`CONSOLIDATOR`、`HUMAN_APPROVAL`），并通过特性开关 `use_execution_subgraph`（默认 `False`）控制是否启用 `execution_subgraph` 子图：
 `ALIGNER -> PLANNER -> (SQLEXEC <-> CRITIC) -> CONSOLIDATOR -> REPORTER`。
 
 #### 病灶 1：状态污染与 Reducer 杂耍
-在 [app/core/state.py](file:///F:/chain/argus-agent/app/core/state.py) 中，`AuditState` 聚合了 25+ 个混合字段。为了防止循环重试时字段丢失，写了极其别扭的 Reducer：
+在 [app/core/state.py](file:///F:/chain/argus-agent/app/core/state.py) 与 [domains/hsa/state/case_state.py](file:///F:/chain/argus-agent/domains/hsa/state/case_state.py) 中，`AuditState` 聚合了 25+ 个混合字段。为了防止循环重试时字段丢失，写了极其别扭的 Reducer：
 ```python
 def _overwrite_list(left: List, right: List) -> List:
     if right is not None and len(right) > 0: return right
@@ -135,9 +135,9 @@ def _overwrite_list(left: List, right: List) -> List:
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        顶层主图 (Parent Audit Graph)                   │
 │                                                                        │
-│   ┌─────────┐      ┌─────────┐      ┌─────────────────┐      ┌───────┐ │
-│   │ ALIGNER │ ───► │ PLANNER │ ───► │ EXECUTION_ENGINE│ ───► │REPORT │ │
-│   └─────────┘      └─────────┘      │    (子图节点)   │      └───────┘ │
+│   ┌─────────┐      ┌─────────┐      ┌─────────────────┐      ┌──────────┐ │
+│   │ ALIGNER │ ───► │ PLANNER │ ───► │     SQLEXEC     │ ───► │ REPORTER │ │
+│   └─────────┘      └─────────┘      │ (可选子图委托)  │      └──────────┘ │
 │                                     └────────┬────────┘                │
 └──────────────────────────────────────────────┼─────────────────────────┘
                                                │
@@ -150,12 +150,12 @@ def _overwrite_list(left: List, right: List) -> List:
                       │ │     └──────────┘    │                 │
                       │ │       (生成/执行)   ▼                 │
                       │ │                  ┌──────────────┐     │
-                      │ │                  │ QUALITY_GATE │     │
+                      │ │                  │     GATE     │     │
                       │ │                  └──────┬───────┘     │
                       │ │                         │             │
                       │ │ (局部重试)              ▼             │
                       │ │ ┌──────────┐       [执行成功?]        │
-                      │ └─┤  CRITIC  │ ◄─── (No, max=2)         │
+                      │ └─┤  CRITIC  │ ◄─── (No)                │
                       │   └──────────┘            │             │
                       │     (自愈诊断)            ▼ (Yes)       │
                       │                         [END]           │
@@ -163,19 +163,23 @@ def _overwrite_list(left: List, right: List) -> List:
 ```
 
 #### 设计契约：
-1. **子图私有状态（`ExecutionSubState`）**：
+1. **子图私有状态（`ExecutionSubState`）**（`domains/hsa/orchestration/subgraphs/execution_subgraph.py`）：
    ```python
-   class ExecutionSubState(TypedDict):
+   class ExecutionSubState(TypedDict, total=False):
        # 内部局部变量，父图完全看不见
        sql_history: List[str]
-       internal_error_log: Optional[str]
-       critic_advice: Optional[str]
-       retry_counter: int
+       internal_critic_log: Optional[str]
+       retry_count: int
+       max_retries: int
        # 与父图接口输入输出
-       task_description: str
-       schema_hint: str
+       tasks: List[str]
+       methodology: str
+       sql_query: str
        final_sql: str
-       query_result: Dict[str, Any]
+       raw_data: str
+       evidence_row_count: int
+       sql_validated: bool
+       is_awaiting_human: bool
    ```
 2. **状态映射与隔离**：
    - 父图仅输入：任务规划与表元数据；
@@ -196,7 +200,7 @@ def _overwrite_list(left: List, right: List) -> List:
 
 | 核心维度 | 重构前（单体扁平大图） | 重构后（主图 + 自愈子图） | 核心收益 |
 | :--- | :--- | :--- | :---: |
-| **主状态复杂度** | `AuditState` 拥有 25+ 混合字段 | 精简至 12 个核心业务字段 | **状态字段减少 50%**，杜绝踩踏 |
+| **主状态边界** | `AuditState` 直接暴露 30+ 混合字段 | 局部重试过程收口到 `ExecutionSubState` | **子图内部消化局部重试脏状态**，防止污染主图 |
 | **死循环风险** | 跨节点的条件边可能反向跳回 Planner | 重试死锁限制在子图内部（max=2 必退出） | **彻底根除顶层乒乓死循环** |
 | **持久化开销** | 每次微观写 SQL 都触发全量 Checkpoint | 仅子图完成后的里程碑写入父图 Checkpoint | **减少 60% 冗余数据库 IO** |
 | **可观测性可读性** | 扁平散落几十个平铺 span，层级混乱 | 父 Trace 干净折叠一个 `execution_subgraph` | **排错时间从 10 分钟降至 1 分钟** |
@@ -238,7 +242,7 @@ def _overwrite_list(left: List, right: List) -> List:
 > 
 > 针对这个痛点，我精准做了一次**外科手术式切缝**：仅将 `SQLEXEC`、`CRITIC` 和质量守卫节点提炼为**数据执行自愈子图（Execution Subgraph）**。子图拥有独立的 `ExecutionSubState`，中间的重试过程和报错建议完全在子图内消化；子图对外只向父图交付清洗好的 `final_sql` 和结构化数据。
 > 
-> 改造后，父图主状态直接**瘦身 50%**，去掉了复杂的覆盖 Reducer，消除了死循环隐患，并且在 LangSmith 上的调用树也形成了清晰的折叠层级。”
+> 改造后，局部重试与反思诊断状态收口到子图内部，消除了跨节点乒乓死循环隐患，并且在 LangSmith 上的调用树也形成了清晰的折叠层级。”
 
 ---
 
@@ -281,4 +285,4 @@ def _overwrite_list(left: List, right: List) -> List:
 
 #### Q5: “除了云端 Trace，本地排错生成的 JSONL/管线日志，如何杜绝参保人敏感数据（PII）泄露？”
 > **回答策略**：**展现端到端纵深防御（Defense in Depth）数据治理能力**。  
-> **话术**：“合规不能留死角。很多团队只防了云端上传，却在本地调试日志里把身份证号裸露写盘。我们把 `ObservabilityService` 的 `sanitize_pii_payload` 下沉为通用基础设施，不仅在 LangSmith Trace 导出前做前置脱敏，更将其嵌入到 `PipelineTracker._write_event` 中。无论是应用内存缓冲还是落盘的 `logs/pipeline/*.jsonl`，所有包含患者姓名、身份证、医保卡号的字段都会在序列化前置换为 `[ID_CARD_HIDDEN]` 等合规掩码，真正实现从内存、存储到云端的端到端隐私零泄露。”
+> **话术**：“合规不能留死角。很多团队只防了云端上传，却在本地调试日志里把身份证号裸露写盘。我们把 `ObservabilityService` 的 `sanitize_pii_payload` 下沉为通用基础设施，不仅在 LangSmith Trace 导出前做前置脱敏，更将其嵌入到 `PipelineTracker._write_event` 中。无论是应用内存缓冲还是落盘的 `logs/pipeline/*.jsonl`，所有包含患者姓名、身份证、医保卡号的字段都会在序列化前置换为掩码（如保留前后缀的 `**********` / `****` 与 `"[REDACTED]"`），真正实现从内存、存储到云端的端到端隐私零泄露。”

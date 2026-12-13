@@ -46,6 +46,7 @@ class CaseEvalMetrics(BaseModel):
     """Complete 5-dimensional evaluation record for a single test case."""
 
     case_id: str
+    trial_index: int = 0
     suite: str = "default"
     question: str = ""
     passed: bool
@@ -80,6 +81,11 @@ class EvalAggregateMetrics(BaseModel):
     total_cases: int = 0
     passed_cases: int = 0
     task_completion_rate: float = 0.0
+
+    trial_k: Optional[int] = None
+    pass_at_k: Optional[float] = None
+    pass_pow_k: Optional[float] = None
+    instability_gap_pp: Optional[float] = None
 
     tool_calls_total: int = 0
     tool_first_pass_rate: Optional[float] = None

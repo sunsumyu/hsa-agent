@@ -1,6 +1,9 @@
 # HSA 智能审计系统重构设计规约 (DDD & TDD 架构驱动)
 ## —— 融合 Matt Pocock 深模块设计哲学与 Hello-Agents (v0.2.8) 上下文工程规范
 
+> [!NOTE]
+> **历史演进规格说明（核心已落地）**：本规约中涉及的组件现行位置与签名已演进为：`domains/hsa/configs/prompts/coder.yaml`、`SchemaRegistry`（`app/core/schemas.py`）、`SceneTableSelector`（`app/core/scene_table_selector.py`）、`SchemaGrounder`（`app/core/tool_engine/grounder.py`）、`SchemaManager`（`domains/hsa/skills/schema/schema_manager.py`）以及 `SQLGuardian.validate_sql(sql, tenant_id=None, expected_table=None)`（抛出 `SecurityViolationError`）；对应单元测试见 `tests/unit/test_refactoring_deep_modules_and_tdd.py`。
+
 - **版本**: V220.0-PROD-SPEC-EXTENDED
 - **编写日期**: 2026-10-08
 - **责任主体**: Argus Agent 核心架构组

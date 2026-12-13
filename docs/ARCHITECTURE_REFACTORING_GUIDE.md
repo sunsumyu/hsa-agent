@@ -1,5 +1,8 @@
 # Argus 架构重构与工程设计指南 (Architecture & Refactoring Guide)
 
+> [!NOTE]
+> **历史重构设计归档说明**：本文档撰写于领域解耦（`domains/hsa/` 独立）与 Phase 1~4 深模块重构之前。文中“既有代码坏味道”的旧路径（如 `app/agents/`、`app/skills/fast_router.py`、`app/reporting/`、`app/skills/sql_validator.py`）已重构并迁入 `domains/hsa/`；目标架构已分别落地为 `ResilientChatModel`（`app/infra/enriched_llm.py`）、`CoderInferenceCoordinator` 系列（`domains/hsa/agents/`）及 `SQLGuardian` + `domains/hsa/skills/sql/`。
+
 > **基于 Martin Fowler《重构：改善既有代码的设计》与《演进式架构》体系**  
 > **面向国家医保局 (HSA) 多智能体复杂审计场景设计**
 

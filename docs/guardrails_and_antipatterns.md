@@ -14,7 +14,7 @@
 
 ### 2.1 认知解耦 (Cognitive Decoupling / Plan-and-Solve)
 - **定义**：将大模型的推理链路在时间与角色上明确切分为两个独立阶段：
-  - **意图规划阶段 (Intent Planning)**：只做业务逻辑分析，明确锁定 `AuditSubject`（谁是违规主体）、`ViolationFeature`（什么是违规行为）、`Archetype`（属于哪种逻辑类型），绝不编写具体 SQL 代码。
+  - **意图规划阶段 (Intent Planning)**：只做业务逻辑分析，明确锁定 `AuditIntent`（`audit_subject` 谁是违规主体、`violation_feature` 什么是违规行为、`AuditArchetype` 属于哪种逻辑类型），绝不编写具体 SQL 代码。
   - **语法合成阶段 (SQL Synthesizing / Coding)**：将已锁定的结构化意图结合数据库 Schema Registry 翻译为具体 ClickHouse 查询。
 
 ### 2.2 恒假互斥逻辑 (Contradiction Predicate)
@@ -45,7 +45,7 @@
 ### 2.5 神经符号门禁 (Neuro-Symbolic Gate)
 - **定义**：将大语言模型的概率生成（Neuro / System 1）与确定性抽象语法树解析、布尔代数推导、类型系统（Symbolic / System 2）深度耦合的防御机制。
 - **定位**：杜绝单纯依赖 Prompt 堆叠或 LLM-as-a-Judge 导致的不稳定性和同频幻觉，确保业务关键约束具备数学可证明的 100% 拦截率。
-- **详见工程指南**：[docs/neuro_symbolic_guardrails_and_agent_engineering_guide.md](file:///f:/chain/argus-agent/docs/neuro_symbolic_guardrails_and_agent_engineering_guide.md)
+- **详见工程指南**：[neuro_symbolic_guardrails_and_agent_engineering_guide.md](neuro_symbolic_guardrails_and_agent_engineering_guide.md)
 
 ### 2.6 客观度量与报告对账 (Objective Metric Evaluation & Reporter Alignment)
 - **定义**：在智能体输出最终审计报告前，通过纯代码与正则/数据解析（如 `AuditMetricEvaluator.extract_totals`）直接对底层数据库返回的结构化行记录进行精确汇总（总违规条数、总涉案金额）。
@@ -58,12 +58,12 @@
 ### 2.8 单行伪排除反模式 (Single-Row Pseudo-Exclusion Anti-pattern)
 - **定义**：在伴随依赖缺失核查（如无手术收取麻醉费）中，模型错误地在单条明细记录的 WHERE 子句中直接施加否定过滤（如 `WHERE hilist_name LIKE '%麻醉%' AND hilist_name NOT LIKE '%手术%'`）。
 - **危害**：由于费用明细表中每行记录仅代表单一项目，任何麻醉记录本身都不会包含“手术”字符，导致所有正常的麻醉明细都被误判为违规，造成 100% 假阳性雪崩。
-- **治理铁律**：由 `QualityGate` 规则 4 进行语法结构拦截，强制要求在就诊结算粒度使用跨行关联（`NOT IN (SELECT ...)`、`LEFT JOIN ... IS NULL`）或窗口聚合进行对撞。
+- **治理铁律**：由 `ContradictionDetector._check_archetype_antipatterns()`（经 Gate 2 `QualityGate.validate_sql_semantics` 调用）进行语法结构拦截，强制要求在就诊结算粒度使用跨行关联（`NOT IN (SELECT ...)`、`LEFT JOIN ... IS NULL`）或窗口聚合进行对撞。
 
 ### 2.9 手术分解与套收计费联合核验铁律 (Split Billing Joint Verification)
 - **定义**：在手术分解收费、套收与拆单计费（如主干手术与子步骤拆分计费）中，违规行为发生在同一就诊/结算流水（`setl_id` 或 `mdtrt_id`）内同时计收了主干项目与其包含的附带项目。
 - **反模式**：模型错误地在单行明细记录的 WHERE 子句中同时施加不同项目的匹配（如 `WHERE hilist_name LIKE '%切除%' AND hilist_name LIKE '%引流%'`），因单条记录不可能同时为两项手术而导致恒假 0 行。
-- **治理铁律**：由 `QualityGate` 规则 5 进行结构拦截，强制要求在同一就诊粒度通过自连接 JOIN、子查询或 `GROUP BY setl_id` 统计项目种类（`HAVING count(DISTINCT hilist_name) > 1`）进行联合比对。
+- **治理铁律**：由 `ContradictionDetector._check_archetype_antipatterns()`（经 Gate 2 `QualityGate.validate_sql_semantics` 调用）进行结构拦截，强制要求在同一就诊粒度通过自连接 JOIN、子查询或 `GROUP BY setl_id` 统计项目种类（`HAVING count(DISTINCT hilist_name) > 1`）进行联合比对。
 
 ### 2.10 药贩子跨机构网络与异常购药聚合铁律 (Drug Resale Network Aggregation)
 - **定义**：针对倒药闭环、套现与门诊慢特病高频超量购药，违规特征在于参保人在短时间内高频次跨机构购药，其单次开药剂量通常处于正常范围。
@@ -77,7 +77,7 @@
 ### 2.12 领域原型深度收敛与场景外围深模块化 (Archetype Locality & Deep Module Consolidation)
 - **定义**：遵循 Matt Pocock 深模块原则（Codebase Design），消除霰弹式修改（Shotgun Surgery）。所有审计任务原型（`AuditArchetype`）、目标表映射、强约束提示统一由 `ArchetypeRegistry` 作为单一事实源收敛。
 - **架构接缝与高杠杆**：
-  - `SceneTableSelector` 内部深度融合 `ArchetypeRegistry`，其接缝方法 `get_enforcement_hint(query)` 在提供底层物理表 schema 指引的同时，自动注入任务原型的结构不变式（如伴随缺失子查询要求、手术分解自连接要求、药贩子参保人聚合要求），调用端（`CoderAgent`, `ContextBuilder`）一次调用即可获得极高杠杆保护。
+  - `SceneTableSelector` 内部深度融合 `ArchetypeRegistry`，其接缝方法 `get_enforcement_hint(query)` 在提供底层物理表 schema 指引的同时，自动注入任务原型的结构不变式（如伴随缺失子查询要求、手术分解自连接要求、药贩子参保人聚合要求），调用端（`AuditCoderAgent`, `ContextBuilder`）一次调用即可获得极高杠杆保护。
   - `QueryClassifier` 与 `QualityGate` 统一通过 `ArchetypeRegistry` 获取领域原型范畴，彻底摒弃调用端散落的浅层硬编码关键词列表。
 
 ### 2.13 出口门禁 (Egress Gate / Single Outbound Boundary)

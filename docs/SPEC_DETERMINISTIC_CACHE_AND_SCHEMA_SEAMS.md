@@ -1,7 +1,8 @@
 # SPEC-221: 确定性缓存自愈、查询端窄投影与实体 Schema 映射规约
 ## (Deterministic Cache Invalidation, Query-Time Projection, and Entity Schema Grounding)
 
-- **状态**: ready-for-agent
+- **状态**: 已落地（核心机制已实现）
+- **现行代码映射**: `ActionCacheManager.get_or_compute(question, fingerprint=None, validator=None, computer=None)`（`app/core/memory/action_cache.py`）、`SceneTableSelector` + `SchemaRegistry`（`app/core/scene_table_selector.py`、`app/core/schemas.py`）、`ToolEvidenceExtractor`（`app/core/tool_engine/tool_evidence_extractor.py`）、`SchemaGrounder`（`app/core/tool_engine/grounder.py`）与 `SQLSecurityGatewayProtocol`（`domains/hsa/skills/sql/sql_security_gateway.py`）。
 - **参考架构**: Matt Pocock Deep Modules Philosophy & Hello-Agents Context Governance
 - **相关领域术语**: [CONTEXT.md](file:///f:/chain/argus-agent/CONTEXT.md)
 

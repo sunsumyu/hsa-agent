@@ -1,6 +1,6 @@
 # HSA Agent 评测 Suite
 
-## 4 个分组, 每组 5 个用例, 显式分批运行以控制 token 消耗
+## 5 个分组（共 32 个用例）, 显式分批运行以控制 token 消耗
 
 | Suite | 用例数 | 断言方式 | Token 成本 | 用途 |
 |-------|--------|----------|------------|------|
@@ -63,7 +63,7 @@ pytest tests/eval/test_agent.py -m "basic or fuzzy or refusal or rules or user_p
   "expected_keywords": ["...", "..."],           // assertion_type = keyword_any / refusal_expected
   "expected_template_ids": ["GENDER_CONFLICT"],  // assertion_type = sql_template_used
   "context": "用例目的说明",
-  "suite": "basic | fuzzy | refusal | rules"
+  "suite": "basic | fuzzy | refusal | rules | user_perspective"
 }
 ```
 

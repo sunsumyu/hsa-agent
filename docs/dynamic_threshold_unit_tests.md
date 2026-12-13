@@ -1,5 +1,8 @@
 # 企业级动态阈值策略 - 集成测试
 
+> [!NOTE]
+> **历史测试草案说明**：现行动态阈值测试文件位于 `tests/unit/test_threshold_integration.py` 与 `tests/unit/threshold/test_threshold_config_provider_red.py`。下文中引用的 `BaselineCalculator` 未独立成模块，`app/core/context/funnel.py` 与 `app/agents/coder_agent.py` 已迁至 `domains/hsa/context/funnel.py` 与 `domains/hsa/agents/coder_agent.py`。
+
 ## 单元测试 (tests/test_threshold_unit.py)
 
 ```python

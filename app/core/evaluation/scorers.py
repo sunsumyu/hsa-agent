@@ -254,6 +254,35 @@ def score_case(
     )
 
 
+def compute_pass_at_k_and_pow_k(
+    cases: Sequence[CaseEvalMetrics],
+) -> Tuple[Optional[int], Optional[float], Optional[float], Optional[float]]:
+    """Compute Pass@k (capability upper bound) and Pass^k (stability) across multi-trial cases.
+
+    Returns (None, None, None, None) when no case_id has >= 2 trials so single-run suites
+    never fabricate stability metrics.
+    """
+    if not cases:
+        return None, None, None, None
+
+    grouped: Dict[str, List[CaseEvalMetrics]] = {}
+    for c in cases:
+        grouped.setdefault(c.case_id, []).append(c)
+
+    max_trials = max(len(trials) for trials in grouped.values())
+    if max_trials < 2:
+        return None, None, None, None
+
+    unique_count = len(grouped)
+    at_k_hits = sum(1 for trials in grouped.values() if any(t.passed for t in trials))
+    pow_k_hits = sum(1 for trials in grouped.values() if all(t.passed for t in trials))
+
+    pass_at_k = round(at_k_hits / unique_count, 4)
+    pass_pow_k = round(pow_k_hits / unique_count, 4)
+    gap_pp = round((pass_at_k - pass_pow_k) * 100.0, 2)
+    return max_trials, pass_at_k, pass_pow_k, gap_pp
+
+
 def aggregate_metrics(
     cases: Sequence[CaseEvalMetrics],
     cost_by_model: Optional[Dict[str, float]] = None,
@@ -283,11 +312,16 @@ def aggregate_metrics(
     total_turns = sum(c.turns for c in cases)
     total_revisions = sum(c.plan_revisions for c in cases)
     rollback_cases = sum(1 for c in cases if c.rollback_count > 0)
+    trial_k, pass_at_k, pass_pow_k, instability_gap_pp = compute_pass_at_k_and_pow_k(cases)
 
     return EvalAggregateMetrics(
         total_cases=total,
         passed_cases=passed_cases,
         task_completion_rate=round(passed_cases / total, 4),
+        trial_k=trial_k,
+        pass_at_k=pass_at_k,
+        pass_pow_k=pass_pow_k,
+        instability_gap_pp=instability_gap_pp,
         tool_calls_total=tool_total,
         tool_first_pass_rate=round(tool_first / tool_total, 4) if tool_total > 0 else None,
         tool_final_success_rate=round(tool_final / tool_total, 4) if tool_total > 0 else None,

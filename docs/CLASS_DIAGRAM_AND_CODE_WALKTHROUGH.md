@@ -107,6 +107,7 @@ classDiagram
         +AuditReport structured_report
         +AuditFeedback audit_feedback
         +str methodology
+        +str business_scope
         +str temp_table
         +str current_turn_query
         +list accumulated_findings
@@ -456,8 +457,8 @@ classDiagram
     }
 
     class SchemaGrounder {
-        +dict TABLE_ALIASES$
-        +dict COLUMN_ALIASES$
+        +get_table_aliases()$ dict
+        +get_column_aliases()$ dict
         +ground_sql(raw_sql)$ tuple
         +get_registered_tables_hint()$ str
     }
@@ -555,7 +556,7 @@ classDiagram
 
 ## 五、图 4：流式接入层与确定性对账渲染层类关系图
 
-- **流式接入层**：`ChatStreamCoordinator` 将 LangGraph v2 事件流实时翻译为强类型 `SSEEvent`（或兼容旧前端的 `[[[...]]]` 协议），通过 `ProtocolInterceptor` 屏蔽中间思维链与物理表名，并支持 `StreamReplayBuffer` 断线重连 (`Last-Event-ID`)。
+- **流式接入层**：`ChatStreamCoordinator` 借助 `_LangGraphEventTranslator` 将 LangGraph v2 事件流转换为强类型 `OutboundItem`，统一经 `app/api/egress/` 的 `EgressGate` 策略门禁渲染为 SSE（或兼容旧前端的 `[[[...]]]` 协议），按来源与受众隔离内部思维链与物理表名，并支持 `StreamReplayBuffer` 断线重连 (`Last-Event-ID`)。
 - **对账渲染层**：`AuditMetricEvaluator` 与 `row_totals_extractor` 负责从原始行中确定性核算出 `hard_count` 与 `hard_sum`（含剥离 `UNION ALL` 汇总尾行），`AuditReportRenderer` 确定性拼接 5 章节报告，仅将约 200 字结论摘要委托给大模型并做引文门禁校验。
 
 ```mermaid
@@ -566,7 +567,7 @@ classDiagram
 
     class _LangGraphEventTranslator {
         -str _session_id
-        -bool _is_sse
+        -bool _include_tool_io
         +translate(event, state) Iterator
         -_handle_chat_model_stream(...) Iterator
         -_handle_tool_event(...) Iterator
@@ -574,21 +575,23 @@ classDiagram
     }
 
     class _StreamRenderState {
-        +bool in_thought
+        +str ai_response_content
         +str active_node
-        +ProtocolInterceptor interceptor
-        +str reporter_stream_buffer
+        +list internal_thoughts
+        +str root_run_id
+        +str answer_raw_buffer
+        +bool answer_delivered
         +float first_token_ms
         +int total_tokens
     }
 
-    class ProtocolInterceptor {
-        +process_chunk(chunk) list
+    class EgressGate {
+        +emit(item) list
         +flush() list
     }
 
     class StreamReplayBuffer {
-        -dict _handles
+        -dict _sessions
         +start_stream(session_id, domain, ...) StreamSessionHandle
         +get_handle(stream_id, ...) StreamSessionHandle
         +subscribe(stream_id, last_event_id) AsyncGenerator
@@ -809,7 +812,7 @@ classDiagram
 
 ## 七、端到端请求流转图 & L2 多专家协同质证时序图
 
-### 7.1 LangGraph 主图状态机流转图 (`app/orchestration/agent_graph.py`)
+### 7.1 LangGraph 主图状态机流转图 (`domains/hsa/orchestration/agent_graph.py`)
 
 ```mermaid
 flowchart TD
@@ -839,7 +842,7 @@ flowchart TD
     HITL --> END_NODE
 ```
 
-### 7.2 L2 异构多专家协同与打回重算时序图 (`app/multi_agent/hub_orchestrator.py`)
+### 7.2 L2 异构多专家协同与打回重算时序图 (`domains/hsa/multi_agent/hub_orchestrator.py`)
 
 ```mermaid
 sequenceDiagram
@@ -882,7 +885,7 @@ sequenceDiagram
 | 阅读阶段 | 核心文件 | 重点关注的类 / 函数 | 你将搞懂什么 |
 | :--- | :--- | :--- | :--- |
 | **第 1 站：系统启动与接入口** | [main.py](file:///f:/chain/argus-agent/app/main.py)<br>[bootstrap.py](file:///f:/chain/argus-agent/app/core/bootstrap.py)<br>[container.py](file:///f:/chain/argus-agent/app/core/container.py)<br>[chat_stream_coordinator.py](file:///f:/chain/argus-agent/app/api/chat_stream_coordinator.py) | `lifespan()`<br>`register_services()`<br>`ServiceProvider` / `LazyProxy`<br>`ChatStreamCoordinator` | 服务是如何延迟注入的；一次 HTTP 请求是如何变成 SSE 事件流并对前端屏蔽内部思考链的 |
-| **第 2 站：LangGraph 主图与状态机** | [state.py](file:///f:/chain/argus-agent/app/core/state.py)<br>[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py)<br>[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py)<br>[execution_subgraph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/subgraphs/execution_subgraph.py) | `AuditState` (三层继承)<br>`_build_workflow_skeleton()`<br>`route_sqlexec_post()`<br>`execution_engine_node()` | 主图 8 个节点怎么连接；`MAX_RETRIES=1` 与 `MAX_TOOL_STEPS=5` 如何防止无限死循环 |
+| **第 2 站：LangGraph 主图与状态机** | [state.py](file:///f:/chain/argus-agent/app/core/state.py)<br>[case_state.py](file:///f:/chain/argus-agent/domains/hsa/state/case_state.py)<br>[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py)<br>[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py)<br>[execution_subgraph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/subgraphs/execution_subgraph.py) | `AuditState` (三层继承)<br>`_build_workflow_skeleton()`<br>`route_sqlexec_post()`<br>`execution_engine_node()` | 主图 8 个节点怎么连接；`MAX_RETRIES=1` 与 `MAX_TOOL_STEPS=5` 如何防止无限死循环 |
 | **第 3 站：前置对齐与 L1 智能体** | [aligner_node_orchestrator.py](file:///f:/chain/argus-agent/domains/hsa/agents/aligner_node_orchestrator.py)<br>[planner_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_agent.py)<br>[coder_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/coder_agent.py)<br>[reflection_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/reflection_agent.py)<br>[consolidator_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/consolidator_agent.py) | `orchestrate_aligner_node()`<br>`AuditPlannerAgent.plan()`<br>`AuditCoderAgent.execute()`<br>`AuditReflectionAgent.reflect()`<br>`AuditConsolidatorAgent.persist_payload()` | 指代消解和语义漏斗如何把口语变成 ICD-10 与临时表；Coder 如何绑定工具、执行、过 Gate 门禁并保全前序取证 |
 | **第 4 站：L2 异构多专家协同** | [tier_classifier.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/tier_classifier.py)<br>[dynamic_supervisor.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/dynamic_supervisor.py)<br>[hub_orchestrator.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/hub_orchestrator.py)<br>[graph_detective_agent.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/graph_detective_agent.py)<br>[sql_auditor_agent.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/sql_auditor_agent.py)<br>[policy_reviewer_agent.py](file:///f:/chain/argus-agent/domains/hsa/multi_agent/policy_reviewer_agent.py) | `classify_execution_plan()`<br>`DynamicSupervisor.plan()`<br>`MultiAgentHubOrchestrator.execute_hub()` | 复杂飞检/团伙欺诈如何升级为 L2；图谱如何侧载临时表；PolicyReviewer 为何“盲审”且能打回重算 |
 | **第 5 站：神经符号防线与工具执行** | [engine.py](file:///f:/chain/argus-agent/app/core/tool_engine/engine.py)<br>[security.py](file:///f:/chain/argus-agent/app/skills/security/security.py)<br>[sql_ast_security_auditor.py](file:///f:/chain/argus-agent/domains/hsa/skills/sql/sql_ast_security_auditor.py)<br>[gates.py](file:///f:/chain/argus-agent/app/core/context/gates.py) | `ToolEngine.execute()`<br>`SQLGuardian.validate_sql()`<br>`SQLASTSecurityAuditor`<br>`QualityGate` | 模型写的 SQL 如何经过地面化重写、11 步 AST 静态安检、租户隔离注入和 ClickHouse 方言自愈 |

@@ -114,3 +114,35 @@ async def test_semantic_memory_recall_respects_limit_and_kg_injection(monkeypatc
     assert storage.last_limit == 2
     assert len(results_small) == 2
     assert all(r.metadata.get("source") != "knowledge_graph" for r in results_small)
+
+
+@pytest.mark.asyncio
+async def test_semantic_memory_recall_is_pure_retriever_by_default(monkeypatch):
+    """验证 SemanticMemory.recall 默认不触发 HyDE (避免双重 HyDE 与记忆召回暗耗 LLM)，显式 use_hyde=True 才委托单一事实源"""
+    from unittest.mock import AsyncMock, patch
+    from app.core.memory.base import MemoryItem
+    from app.core.memory.types import semantic as semantic_mod
+
+    class _RecordingStorage:
+        def __init__(self):
+            self.queries = []
+
+        async def search(self, query, limit=10, tenant_id=None):
+            self.queries.append(query)
+            return [MemoryItem(content="命中切片", memory_type="semantic", score=0.9)]
+
+    long_query = "拿别人的医保卡去医院看病买药，或者把药倒卖赚钱违规吗？"
+    storage = _RecordingStorage()
+    mem = semantic_mod.SemanticMemory(storage=storage)
+
+    mock_hyde = AsyncMock(return_value="冒名就医违规事实段落")
+    with patch("app.core.memory.rag_utils.generate_hyde_document", mock_hyde):
+        # 1. 默认不传 use_hyde -> 零 LLM 调用，原始查询直接检索
+        await mem.recall(long_query, limit=5)
+        assert mock_hyde.await_count == 0
+        assert storage.queries[-1] == long_query
+
+        # 2. 显式 use_hyde=True -> 委托 rag_utils.generate_hyde_document 并拼接检索载荷
+        await mem.recall(long_query, limit=5, use_hyde=True)
+        assert mock_hyde.await_count == 1
+        assert "冒名就医违规事实段落" in storage.queries[-1]

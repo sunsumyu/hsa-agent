@@ -1,5 +1,8 @@
-<!-- ready-for-agent -->
+<!-- implemented / superseded in topology -->
 # 规范文档：认知流水线轻量化重构与 Token 消耗治理 (Cognitive Pipeline Slimming & Fast-Path Spec)
+
+> [!NOTE]
+> **现行实现说明**：直通与模板快路已落地于 `ALIGNER`（`SYNTHESIS/RECALL/NOTE/CHITCHAT` 直接分流至 `REPORTER`）与 `domains/hsa/agents/fast_route_executor.py`（未单独新增 `FAST_CODER` 图节点）；报告渲染与零 LLM 结论直出见 `domains/hsa/reporting/report_renderer.py` 与 `fast_route_conclusion.py`；现行基准脚本为 `scripts/run_v6_user_perspective_benchmark.py`。
 
 ## Problem Statement
 

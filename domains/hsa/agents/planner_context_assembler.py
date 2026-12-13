@@ -142,13 +142,38 @@ def build_planner_prompt(
     return PLANNER_PROMPT.format_messages(messages=effective_messages)
 
 
+def _truncate_at_boundary(text: str, max_chars: int = 300) -> str:
+    """超长时优先在句界（。；;换行）处截断并记录告警，避免从半句话劈断。"""
+    clean = str(text or "").strip()
+    if len(clean) <= max_chars:
+        return clean
+
+    head = clean[:max_chars]
+    cut_pos = max(head.rfind("。"), head.rfind("；"), head.rfind(";"), head.rfind("\n"))
+    # 若句界位置过于靠前（不足一半预算），仍保留完整预算并追加省略号
+    if cut_pos >= max_chars // 2:
+        truncated = head[: cut_pos + 1].rstrip()
+    else:
+        truncated = head.rstrip() + "…"
+
+    logger.warning(
+        f"⚠️ [PlannerContext] methodology 超出 {max_chars} 字符 (原长 {len(clean)})，已在边界处安全截断"
+    )
+    return truncated
+
+
 def format_compact_plan_message(methodology: str, tasks: List[str]) -> AIMessage:
     """
     [V220.0 Matt Pocock 局部性优化]
     向后序 Coder 仅传递精简紧凑的规划决策，彻底阻断上下文滚雪球。
     """
+    safe_methodology = _truncate_at_boundary(methodology, max_chars=300)
+    if len(tasks) > 3:
+        logger.warning(
+            f"⚠️ [PlannerContext] tasks 数量超出 3 条 (原 {len(tasks)} 条)，仅保留前 3 条关键步骤"
+        )
     compact_plan_text = (
-        f"【审计规划指引】\n核心方法论：{methodology[:300]}\n关键任务清单：\n"
+        f"【审计规划指引】\n核心方法论：{safe_methodology}\n关键任务清单：\n"
         + "\n".join(f"- {t}" for t in tasks[:3])
     )
     return AIMessage(content=compact_plan_text)

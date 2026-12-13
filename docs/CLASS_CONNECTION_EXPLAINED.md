@@ -84,11 +84,11 @@
      - `──[astream_events驱动]──> AgentGraph`：真正把请求喂给 LangGraph 主图执行。
    - **去掉它的问题**：API 路由层会塞满流锁、事件解析、历史保存和异常处理逻辑，变成一团乱麻。
 
-3. **`_LangGraphEventTranslator`**（[chat_stream_coordinator.py](file:///f:/chain/argus-agent/app/api/chat_stream_coordinator.py)）
+3. **`_LangGraphEventTranslator`**（[chat_event_translator.py](file:///f:/chain/argus-agent/app/api/chat_event_translator.py)）
    - **大白话职责**：内部事件到前端协议的“同声传译官”。
    - **核心方法**：`translate()`、`_handle_chat_model_stream()`、`_handle_tool_event()`、`_handle_chain_end()`。
-   - **连线去向**：被 `ChatStreamCoordinator` 调用，内部过滤掉敏感表名和英文草稿。
-   - **设计核心**：**只把 `REPORTER` 节点输出当成正式回复气泡**，其余所有节点的思考过程全部折叠进 `:::thought` 日志帧，保证前端界面干净。
+   - **连线去向**：被 `ChatStreamCoordinator` 调用，产出带来源级别的 `OutboundItem`，统一交由 `app/api/egress/` 的 `EgressGate` 过滤与渲染。
+   - **设计核心**：**只把可交付节点（如 `REPORTER`）输出当成正式回复气泡**，其余内部节点思考过程（`REASONING` / `NODE_INTERMEDIATE`）由 `EgressGate` 按受众隔离并折叠为内部思考帧，保证前端界面干净。
 
 4. **`StreamCircuitBreaker`**（[stream_circuit_breaker.py](file:///f:/chain/argus-agent/app/api/stream_circuit_breaker.py)）
    - **大白话职责**：流式链路“保险丝”，识别 403 配额耗尽、Token 溢出或模型不存在等报错。
@@ -108,7 +108,7 @@
      - `──[L1节点委托]──> AuditPlannerAgent / AuditCoderAgent / AuditReflectionAgent / AuditConsolidatorAgent / AuditReportRenderer`
      - `──[L2中枢委托]──> MultiAgentHubOrchestrator`
 
-6. **`AuditState`**（[state.py](file:///f:/chain/argus-agent/app/core/state.py)）
+6. **`AuditState`**（[state.py](file:///f:/chain/argus-agent/app/core/state.py) + [case_state.py](file:///f:/chain/argus-agent/domains/hsa/state/case_state.py)）
    - **大白话职责**：主图各节点之间传递信息的“公文包”（由 `WorkflowState`、`TaskArtifacts`、`AuditDomainContext` 三层 `TypedDict` 组合）。
    - **核心设计**：不同字段带不同的合并策略（`reducer`）：消息列表会自动裁剪去重，`sql_history` 采用非空覆写防止丢历史，`metadata` 采用字典浅合并。
    - **连线关系**：被 `AgentGraph` 全程读写。

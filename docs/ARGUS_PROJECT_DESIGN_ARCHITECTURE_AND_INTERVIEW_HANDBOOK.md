@@ -68,17 +68,21 @@
 ```mermaid
 flowchart TD
     START([用户提问 / 审计任务]) --> ALIGNER[Aligner: 白盒意图对齐与指代消解]
-    ALIGNER --> PLANNER[Planner: 业务逻辑规划与主体锁定]
+    ALIGNER -- 闲聊/底稿直通 --> REPORTER
+    ALIGNER -- L2 复杂协同 --> HUB[MULTI_AGENT_HUB: 图谱+并发SQL+盲审]
+    ALIGNER -- 常规 L0/L1 --> PLANNER[Planner: 业务逻辑规划与主体锁定]
     
+    HUB --> CONSOLIDATOR
     PLANNER -- Gate 1 校验通过 --> SQLEXEC[SQLEXEC: Coder 代码编写与工具执行]
-    PLANNER -- Gate 1 拦截 / 意图偏差 --> PLANNER
+    PLANNER -- Gate 1 拦截 / 意图偏差 --> CRITIC
     
-    SQLEXEC -- 规则直通或执行完成 --> CRITIC[Critic: 反思与独立审判 Evaluator]
+    SQLEXEC -- 规则直通或执行完成 --> CONSOLIDATOR[Consolidator: 优质经验防投毒沉淀]
+    SQLEXEC -- Gate 2/3 或执行异常 --> CRITIC[Critic: 反思与独立审判 Evaluator]
     SQLEXEC -- 触发高危门禁 / 置信度低 --> HUMAN[HUMAN_APPROVAL: 异步挂起任务池]
     
     CRITIC -- 逻辑缺陷 / 伪合规0行 --> PLANNER
     CRITIC -- 语法小错 / 方言自愈 --> SQLEXEC
-    CRITIC -- 校验通过 --> CONSOLIDATOR[Consolidator: 优质经验防投毒沉淀]
+    CRITIC -- 熔断上限到达 --> CONSOLIDATOR
     
     CONSOLIDATOR --> REPORTER[Reporter: 客观度量对账与结构化底稿渲染]
     REPORTER --> END_NODE([END: 输出审计报告])
@@ -95,14 +99,18 @@ flowchart TD
 - **HUMAN_APPROVAL（人机协作挂起节点）**：持久化当前快照，释放线程，注册至分布式任务池，等待外部专家 Webhook 回调唤醒。
 
 ### 2.3 强类型状态契约（`AuditState` 三层架构）
-定义在 `app/core/state.py`，严格按关注点分层：
+按“核心通用状态 + 业务领域上下文”解耦分层：Layer 1 / Layer 2 定义在 `app/core/state.py`，Layer 3 医保领域上下文与最终组合 `AuditState`（别名 `HSAAuditState`）定义在 `domains/hsa/state/case_state.py`：
 
 ```python
+# app/core/state.py
 class WorkflowState(TypedDict, total=False):
     """Layer 1: 框架通用运行时状态"""
     messages: Annotated[Sequence[BaseMessage], _default_message_reducer] # 带滑窗净化的 Reducer
     session_id: str
     retry_count: int               # 刚性限制：MAX_RETRIES = 1
+    plan_retry_count: int
+    sql_retry_count: int
+    tool_step_count: int
     error_log: Optional[str]       # 携带客观诊断，驱动条件路由
     human_input: Optional[str]
     is_awaiting_human: bool        # 挂起标识
@@ -115,17 +123,21 @@ class TaskArtifacts(TypedDict, total=False):
     sql_query: str                 # 当前生成的 SQL
     sql_history: Annotated[List[str], _overwrite_list] # 历史执行轨迹
     raw_data: str                  # 数据库返回的原始数据
+    evidence_row_count: int        # 证据通道实际可解析行数
     sql_validated: bool
     execution_trace: List[str]
     schema_hint: Optional[str]
     metadata: Annotated[Dict[str, Any], _merge_dict]
+    retrieved_citations: Annotated[List[Dict[str, Any]], _merge_citations]
 
+# domains/hsa/state/case_state.py
 class AuditDomainContext(TypedDict, total=False):
     """Layer 3: 医保审计专属业务上下文"""
     audit_findings: List[AuditFinding]          # 违规事实证据列表
     structured_report: Optional[AuditReport]    # 结构化终审报告
     audit_feedback: Optional[AuditFeedback]    # Critic 判定反馈
     methodology: str                            # 规划的方法论
+    business_scope: Optional[str]
     temp_table: Optional[str]                   # 中间临时表
     current_turn_query: Optional[str]
     accumulated_findings: Annotated[List[Dict[str, Any]], _overwrite_list]
@@ -133,8 +145,7 @@ class AuditDomainContext(TypedDict, total=False):
     audit_notes: Annotated[List[str], _overwrite_list]
 
 class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
-    """组合成的全局状态容器"""
-    pass
+    """组合成的全局状态容器（HSAAuditState = AuditState）"""
 ```
 
 ---
@@ -142,28 +153,41 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ## 3. 混合检索与工具执行链路 (感知与行动层)
 
 ```
-用户提问 ───────► QueryClassifier (意图原型分类)
-                       │
-         ┌─────────────┴─────────────┐
-         ▼                           ▼
- Dense 向量检索 (Milvus/Qdrant/FAISS)  Sparse 稀疏检索 (BM25)
- [Top-30 语义粗排]                     [Top-30 专名/编码粗排]
-         │                                     │
-         └──────────────────┬──────────────────┘
-                            ▼
-                 RRF 倒数秩融合去重 (Top-20)
-                            ▼
-             bge-reranker-v2-m3 精排 (0.5s 降级)
-                 (Cross-Encoder, Top-3~5)
-                       ▼
-         注入 Coder / Planner 确定性上下文
+用户提问 (limit=5, candidate_pool_multiplier=3)
+   │
+   ├─► 原问题   (1 条查询) ──► recall(limit=15) ── 底层实际取 10 条 ─┐
+   ├─► MQE 扩展 (3 条查询) ──► 依次 recall(limit=15) ─ 3 × 10 = 30 条 ┼─► 汇总池 all_hits (去重前最多 50 条)
+   └─► HyDE 段落 (1 段文本) ──► recall(limit=15) ── 底层实际取 10 条 ─┘             │
+                                                                                   ▼
+                                                            BM25 稀疏重排序 (不额外查库，产出第 6 路榜单)
+                                                                                   │
+                                                   ┌───────────────────────────────┘
+                                                   ▼
+                            RRF 倒数秩融合 (5 路 Dense + 1 路 BM25, k=60)
+                                    截取 max(limit×2, 20) = Top-20
+                                                   ▼
+                        以「原始 query」调 bge-reranker-v2-m3 精排 (0.5s 超时降级回 RRF)
+                                      最终保留 limit = Top-5
 ```
 
 ### 3.1 层次化切片与 RRF 融合
-- **切片策略（Chunking）**：基于 Markdown 结构与 AST，父级目录（章、节、条、款）作为面包屑元数据（Breadcrumbs）强制拼入正文；药品/耗材收费价目表整体作为“原子表格 Chunk”，禁止字符硬截断；保留 15%~20% 语义重叠滑动窗口。
+- **切片策略（Chunking）**：由 `app/core/memory/markdown_chunker.py`（`split_paragraphs_with_headings` / `chunk_paragraphs`）按 Markdown 标题层级维护 `heading_path` 面包屑（法规语料在 `scripts/chunk_and_ingest_corpus.py` 按 `## / ### / ####` 拼入 `【part > chapter > title】`）；PDF/结构化文档由 `app/core/documents/`（`pdf_structure_extractor.py` + `document_store.py`）抽取 `DocumentTable` 整体作为标准 Markdown 表格按表号读取；通用语义分块按 CJK 加权（汉字 1.5 / 英文 0.4）以 `chunk_tokens=500`、`overlap_tokens=50`（**10% 重叠窗口**）切分。
+- **各路召回数量明细（默认 `limit=5`、`candidate_pool_multiplier=3`）**：
+
+| 阶段 / 通道 | 查询数 | 单路传参 / 实际召回 | 合计最多 | 源码位置 |
+| :--- | :---: | :--- | :---: | :--- |
+| **原问题 Dense** | 1 条 | 传参 `15`，底层固定查 `10` 条 | **10 条** | `tool.py:99-108`、`semantic.py:147` |
+| **MQE 多查询扩展 Dense** | **3 条**（`n=3`） | 每条传参 `15`，底层各查 `10` 条 | **30 条** | `rag_utils.py:21-40`、`tool.py:87-89` |
+| **HyDE 假设段落 Dense** | **1 段** | 传参 `15`，底层固定查 `10` 条 | **10 条** | `rag_utils.py:46-65`、`tool.py:90-92` |
+| **BM25 稀疏重排** | 1 条（原始 `query`） | **不查库**，只重排上方 `all_hits` 去重池 | 最多 50 条（1 路榜单） | `tool.py:114`、`rag_fusion_ranker.py:46-96` |
+| **RRF 融合截断**（`k=60`） | 5 路 Dense + 1 路 BM25 | 截取 `max(limit * 2, 20)` | **Top-20** | `tool.py:115-120`、`rag_fusion_ranker.py:99-135` |
+| **线上 Rerank 精排** | 原始 `query` | `bge-reranker-v2-m3`（`0.5s` 超时降级回 RRF） | **Top-5** | `tool.py:123-127`、`rag_fusion_ranker.py:204-240` |
+
 - **RRF 融合算法**：不采用极值敏感的线性加权打分，采用倒数秩融合公式：
-  $$\text{RRF\_Score} = \sum_{m \in \{\text{Dense}, \text{BM25}\}} \frac{1}{k + \text{rank}_m(d)} \quad (k=60)$$
-- **精排漏斗**：粗排多路扩展（Dense + MQE/HyDE + BM25）$\to$ RRF (`k=60`) 融合截取 Top-20 $\to$ 精排阶段优先调用线上 `Rerank API`（默认 `BAAI/bge-reranker-v2-m3`，0.5s 超时自动降级回 RRF 顺序；记忆检索侧采用纯内存 4 因子 `HybridReranker`）$\to$ 最终保留 Top-3~5 核心证据。
+
+$$
+\text{RRF\_Score} = \sum_{m \in \{\text{Dense}, \text{BM25}\}} \frac{1}{k + \text{rank}_m(d)} \quad (k=60)
+$$
 
 ### 3.2 动态 Few-Shot 与防投毒门禁（Anti-Poisoning Gate）
 - 样本向量化时，将“问题描述 + 审计原型标签 + 目标物理表名”拼接向量化，保证召回的示范不仅字面相似，而且 SQL 拓扑同构（如均包含跨行子查询）。
@@ -177,7 +201,7 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ### 3.4 SQL 安全哨兵与语法预检（`SQLGuardian`）
 - **AST 节点类型检查**：使用 `sqlglot` 将 SQL 解析为抽象语法树，遍历所有语法节点，严禁出现 `DROP`, `DELETE`, `UPDATE`, `ALTER`, `TRUNCATE`, `INSERT` 等非只读节点。
 - **形式化逻辑矛盾拦截**：拦截二元枚举全排除、区间倒置、标量冲突等 9 类恒假矛盾。
-- **分区与成本限制**：强制校验是否命中时间分区字段（`setl_time`）；若无分区，AST 自动注入时间窗口与强制 `LIMIT 1000` 采样；数据库物理配置 `readonly=1` 与 10 秒硬超时熔断。
+- **复杂度与成本限制**：强制校验大表是否包含索引键（`psn_no`/`setl_id`）或时间过滤字段（`setl_time`/`start_date`/`end_date`），否则直接抛出 `SQLComplexityError` 阻断全表扫描；数据库物理配置 `readonly=1` 与 10 秒硬超时熔断。
 
 ---
 
@@ -226,7 +250,7 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 - **深度原理解释**：审计业务必须步步留痕。SOP 保证了无论模型表现如何波动，系统的工程下限受状态机死死锁住。
 
 #### Q2 意图识别设计：前置意图如何实现？模糊/复合意图如何处理？
-- **面试标准回答**：采用分层漏斗架构：① 规则层（FastAuditRouter）毫秒级短路高频场景；② 语义层由高性价比小模型结合 `ArchetypeRegistry` 七大原型结构化提取。模糊提问触发澄清追问（Clarification Prompts）；复合意图由 Planner 拆解为多个带独立 Task ID 的子任务并行调度。
+- **面试标准回答**：采用分层漏斗架构：① 规则层（FastAuditRouter）毫秒级短路高频场景；② 语义层由高性价比小模型结合 `ArchetypeRegistry`（`ArchetypeCategory` 定义 11 类范畴，`audit_archetypes.yaml` 注册 10 个原型）结构化提取。模糊提问触发澄清追问（Clarification Prompts）；复合意图由 Planner 拆解为多个带独立 Task ID 的子任务调度。
 - **深度原理解释**：避免无脑调用旗舰模型 Function Calling，把 80% 的确定性请求拦截在规则层，降低系统首字延迟并节约成本。
 
 #### Q3 上下文通信协议：Context Schema 包含哪些字段？传递全量历史还是结构化状态？
@@ -266,7 +290,7 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ### 模块二：混合检索与工具执行链路（感知与行动层）
 
 #### Q11 切片策略：复杂的政策与内嵌表格如何避免语义截断？
-- **面试标准回答**：采用层次化结构感知切片（Hierarchical & Markdown-Aware Chunking）。将章、节、条各级标题作为“面包屑”元数据前置拼入每个切片；内嵌表格序列化为标准 Markdown 表格，作为不可分割的“原子 Chunk”整体存储；正文段落保留 15%~20% 语义重叠滑动窗口。
+- **面试标准回答**：采用层次化结构感知切片（`markdown_chunker.py`）。按 Markdown 标题层级维护 `heading_path` 面包屑（法规入库拼入 `【part > chapter > title】`）；内嵌表格由 `pdf_structure_extractor.py` 抽取为结构化 `DocumentTable`，通过 `document_store.get_table` / `get_document_table` 整体以 Markdown 表格读取；正文段落按 CJK 加权 Token 估算（汉字 1.5 / 英文 0.4）以 `chunk_tokens=500`、`overlap_tokens=50`（**10% 滑动重叠窗口**）切分。
 - **深度原理解释**：孤立条款离开父级范围（如适用人群、前提条件）会导致判据完全颠倒，面包屑上下文是专业 RAG 的基石。
 
 #### Q12 混合检索权重融合：Dense 与 BM25 各自优劣？如何融合？
@@ -292,7 +316,7 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 - **深度原理解释**：Prompt 叮嘱“不要猜”防不住模型的幻觉，必须在工程层维护权威数据字典并在上下文中以硬性事实喂给模型。
 
 #### Q17 SQL 语法预检与安全拦截：SQLGuardian 查什么？如何防止慢查询？
-- **面试标准回答**：基于 `sqlglot` 构建抽象语法树做静态审计：① 遍历所有 AST 节点，严禁出现非只读操作（DROP、DELETE 等）；② 形式化检验 9 类布尔恒假矛盾；③ 强制校验时间分区字段，未指定分区则重写注入时间窗口与 `LIMIT 1000`；④ 数据库账号物理配置 `readonly=1` 及 10 秒硬超时熔断。
+- **面试标准回答**：基于 `sqlglot` 构建抽象语法树做静态审计：① 遍历所有 AST 节点，严禁出现非只读操作（DROP、DELETE 等）；② 形式化检验 9 类布尔恒假矛盾；③ 强制校验大表索引与时间过滤条件（缺失时抛出 `SQLComplexityError` 拦截全表扫）；④ 数据库账号物理配置 `readonly=1` 及 10 秒硬超时熔断。
 - **深度原理解释**：单纯依靠文本关键词过滤容易被注释和嵌套绕过，基于 AST 的解析是唯一可靠的语法防御手段。
 
 #### Q18 自适应修正边界：SQL 语法正确但业务逻辑错（查出 0 行）怎么发现？
@@ -355,8 +379,8 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 
 ## 6. 核心领域模型与真实代码反模式案例
 
-### 6.1 医保审计经典 7 大业务原型（`AuditArchetype`）
-定义在 `domains/hsa/planning/audit_intent_planner.py`：
+### 6.1 医保审计核心业务原型（`AuditArchetype`）
+定义在 `domains/hsa/planning/audit_intent_planner.py`（10 个枚举项，含 `SPLIT_BILLING`、`DRUG_RESALE`、`GENERAL`；对应 `ArchetypeRegistry` 11 类范畴），其中最具代表性的 7 个核心原型如下：
 1. **EXCLUSION_MUTEX（互斥排他型）**：主体生理属性与诊疗项目适应症冲突（如男性做宫内节育、男性开具妇科专属性中成药）。
 2. **TEMPORAL_OVERLAP（时序重叠型）**：同一参保人在同一时间区间在两家异地医院并发住院。
 3. **FREQUENCY_OUTLIER（频次与统计离群型）**：超量开药、单笔高额离群、远超同级医院 P95/P99 分位数。
@@ -391,17 +415,18 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ### 6.3 真实代码反模式案例 2：Top-N 排名查询被强塞全表分位数基线
 - **用户问题**：“查询住院总费用最高的前 10 名患者。”
 - **大模型错误**：方法论中规划“先全表计算分位数 P95 基线阈值，然后筛选大于基线的记录，再排序取前 10”。对数亿行 ClickHouse 大宽表做全表分位数计算会导致严重的性能瓶颈甚至超时崩溃。
-- **真实代码解法（`intent_validator.py`）**：
+- **真实代码解法（`app/core/intent_validator.py`）**：
   ```python
   if query_type in (QueryType.RANKING, QueryType.TOP_N):
-      forbidden_words = ["基线", "分位数", "quantile", "先计算", "计算阈值", "计算基线"]
-      for word in forbidden_words:
-          if word in methodology_lower:
-              passed = False
-              errors.append(
-                  f"排名类/Top-N查询（{query_type.value}）方法论中包含了不必要的前置基线计算特征: '{word}'。"
-                  f"此类查询应该直接对主表记录执行 ORDER BY ... DESC LIMIT N，不应包含计算分位数或基线的前置步骤。"
-              )
+      # 若问题包含基线对比语义（如"高于平均"），允许保留基线计算
+      if not needs_baseline_filter:
+          forbidden_words = ["基线", "分位数", "quantile", "先计算", "计算阈值", "计算基线"]
+          for word in forbidden_words:
+              if word in methodology_lower:
+                  passed = False
+                  errors.append(
+                      f"排名类/Top-N查询（{query_type.value}）方法论中包含了不必要的前置基线计算特征: '{word}'。"
+                  )
   ```
 
 ### 6.4 真实代码反模式案例 3：药店小额购药硬编码 5000 元大额阈值
@@ -525,7 +550,8 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 | 文件路径 | 核心类 / 函数 / 模块 | 核心职责说明 |
 | :--- | :--- | :--- |
 | `domains/hsa/orchestration/agent_graph.py` | `build_graph()`, `workflow` | 基于 LangGraph 的多 Agent 状态图构建器，包含各节点与条件边连接 |
-| `app/core/state.py` | `AuditState`, Reducers | 分层状态定义（WorkflowState, TaskArtifacts, AuditDomainContext） |
+| `app/core/state.py` | `WorkflowState`, `TaskArtifacts`, Reducers | 框架通用状态与任务中间态（Layer 1 & Layer 2） |
+| `domains/hsa/state/case_state.py` | `AuditDomainContext`, `AuditState` | 医保领域上下文与三层组合主图状态（Layer 3） |
 | `app/core/state_governance.py` | `create_turn_reset_patch` | 多轮对话轮末/轮首无副作用清洗补丁生成器 |
 | `domains/hsa/planning/audit_intent_planner.py` | `AuditIntentPlanner` | 意图抽象规划器，锁定主体客体与 7 大审计任务原型 |
 | `app/core/context/gates.py` | `QualityGate` | 自适应质量门控门面（Gate 1 意图门控、Gate 2 语义门控、Gate 3 结果门控） |

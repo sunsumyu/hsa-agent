@@ -7,6 +7,7 @@ app/core/memory/rag_utils.py
 
 import asyncio
 import re
+import time
 from typing import Any, Dict, List, Optional
 from loguru import logger
 
@@ -29,7 +30,7 @@ async def generate_mqe_queries(
     query: str,
     n: int = 3,
     *,
-    timeout: float = 5.0,
+    timeout: float = 8.0,
     config: Optional[Any] = None,
     state: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
@@ -37,6 +38,7 @@ async def generate_mqe_queries(
     [V4.6] MQE：生成多样化的审计查询扩展
     """
     from app.core.llm_provider import llm_provider
+    t0 = time.perf_counter()
     try:
         prompt = [
             ("system", f"你是一位医保审计专家。请针对用户的原始查询，生成 {n} 个语义等价但表述不同的专业审计查询。要求：使用中文，简短专业，涵盖可能的业务别名。"),
@@ -48,19 +50,21 @@ async def generate_mqe_queries(
         )
         text = str(response.content)
         lines = [_clean_mqe_line(ln) for ln in text.splitlines()]
-        return [ln for ln in lines if ln][:n]
+        result = [ln for ln in lines if ln][:n]
+        logger.info(f"🔎 [MQE] LLM 扩展完成 | 耗时={(time.perf_counter() - t0) * 1000:.0f}ms | 生成={len(result)}/{n} 条")
+        return result
     except asyncio.TimeoutError:
-        logger.warning(f"MQE 扩展超时 ({timeout}s)，降级跳过")
+        logger.warning(f"MQE 扩展超时 ({timeout}s, 实际耗时={(time.perf_counter() - t0) * 1000:.0f}ms)，降级跳过")
         return []
     except Exception as e:
-        logger.warning(f"MQE 扩展失败: {e}")
+        logger.warning(f"MQE 扩展失败 (耗时={(time.perf_counter() - t0) * 1000:.0f}ms): {e}")
         return []
 
 
 async def generate_hyde_document(
     query: str,
     *,
-    timeout: float = 5.0,
+    timeout: float = 8.0,
     config: Optional[Any] = None,
     state: Optional[Dict[str, Any]] = None,
 ) -> Optional[str]:
@@ -68,6 +72,7 @@ async def generate_hyde_document(
     [V4.6] HyDE：生成假设性审计证据段落
     """
     from app.core.llm_provider import llm_provider
+    t0 = time.perf_counter()
     try:
         prompt = [
             ("system", "根据用户提出的审计问题，先写一段可能的违规事实描述或政策条文原文（不要包含分析过程），用于向量检索。"),
@@ -77,10 +82,12 @@ async def generate_hyde_document(
             llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state),
             timeout=timeout,
         )
-        return str(response.content)
+        content = str(response.content)
+        logger.info(f"🧠 [HyDE] LLM 生成完成 | 耗时={(time.perf_counter() - t0) * 1000:.0f}ms | 长度={len(content)} 字")
+        return content
     except asyncio.TimeoutError:
-        logger.warning(f"HyDE 生成超时 ({timeout}s)，降级跳过")
+        logger.warning(f"HyDE 生成超时 ({timeout}s, 实际耗时={(time.perf_counter() - t0) * 1000:.0f}ms)，降级跳过")
         return None
     except Exception as e:
-        logger.warning(f"HyDE 生成失败: {e}")
+        logger.warning(f"HyDE 生成失败 (耗时={(time.perf_counter() - t0) * 1000:.0f}ms): {e}")
         return None

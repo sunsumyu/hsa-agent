@@ -8,7 +8,7 @@
 
 ## 核心架构与能力
 
-1. **认知解耦与神经符号门禁**：将意图规划（`AuditSubject` / `ViolationFeature` / `Archetype`）与 SQL 语法合成解耦；在物理执行与经验入库前执行 `sqlglot` AST 安全与逻辑矛盾静态拦截（详见 [docs/guardrails_and_antipatterns.md](docs/guardrails_and_antipatterns.md)）。
+1. **认知解耦与神经符号门禁**：将意图规划（`AuditIntent` 中的 `audit_subject` / `violation_feature` / `AuditArchetype`）与 SQL 语法合成解耦；在物理执行与经验入库前执行 `sqlglot` AST 安全与逻辑矛盾静态拦截（详见 [docs/guardrails_and_antipatterns.md](docs/guardrails_and_antipatterns.md)）。
 2. **物理真实对齐与动态 Schema**：通过 `domains/hsa/configs/schema_registry.yaml` 与 `SchemaManager` 实时注入 ClickHouse 物理表结构与枚举契约，消除字段幻觉。
 3. **确定性对账与记忆防投毒**：违规笔数与涉案金额由确定性代码直接核算底层结果行（含剥离 `UNION ALL` 汇总尾行）；经验库沉淀前经 AST 静态校验防污染。
 4. **出口单一通道（Egress Gate）**：所有发往客户端的内容统一由 `app/api/egress` 的 `EgressGate` 依据 `policy.py` 按受众与内容级别放行渲染，严禁思维链或内部诊断信息外泄。
@@ -22,21 +22,24 @@
 argus-agent/
 ├── AGENTS.md           # 仓库唯一权威宪法与死门禁
 ├── CONTEXT.md          # 领域核心词汇表（14 条统一业务语言）
-├── app/                # 主应用与分层核心
+├── app/                # 领域无关核心应用与通用底座
 │   ├── api/            # FastAPI 路由与出口门禁（egress/）
-│   ├── core/           # 核心编排图、状态机、记忆与通用底座
-│   ├── infra/          # ClickHouse、Neo4j、向量库与模型路由基础设施
-│   ├── skills/         # SQL 工具、RAG 与领域技能
+│   ├── core/           # 通用状态与治理、记忆/向量适配、护栏、RAG、评测与工具引擎
+│   ├── infra/          # Neo4j、Redis、模型与算力池路由基础设施
+│   ├── skills/         # 通用安全技能（security/）
 │   ├── data/           # 数据访问与校验逻辑
 │   └── static/         # 静态资源
-├── domains/legal/      # 民商事法律智能体深模块
-├── configs/            # Schema 注册表与审计知识库配置
+├── cores/              # 多领域插件化抽象底座（base.py、capabilities/、domains/）
+├── domains/            # 垂直业务领域实现
+│   ├── hsa/            # 医保智能审计领域（agents、orchestration、reporting、skills、state、configs、infra）
+│   └── legal/          # 民商事法律智能体深模块
+├── configs/            # 全局模型提供商、端点池、角色档位与通用阈值矩阵配置
 ├── data/               # 法规语料、知识库索引与审计笔记
 ├── docs/               # 全域文档中心（总索引见 docs/README.md）
-├── html/               # 监控看板、法律工作台与交互式面试工具
+├── html/               # 监控看板与交互式面试工具
 ├── scripts/            # 标准化运维、造数、语料与评测 CLI（见 scripts/README.md）
 ├── tools/              # 统一只读诊断工具箱（dev_toolkit.py）
-└── tests/              # 单元测试（tests/unit/）与评测套件（tests/eval/）
+└── tests/              # 单元测试（tests/unit/）、集成测试（tests/integration/）与评测套件（tests/eval/）
 ```
 
 ---

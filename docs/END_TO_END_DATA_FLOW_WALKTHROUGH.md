@@ -53,7 +53,7 @@ flowchart TD
 | 组件 / 节点 | 定位与触发时机 | 深度细节章节 | 核心源码入口 |
 | :--- | :--- | :--- | :--- |
 | **Step 1: `ALIGNER`** | [主干视角](#step-1aligner前置语义对齐与状态清洗) | [4.1 深度解析 `ALIGNER`](#41-深度解析-step-1aligner指代消解--四层语义漏斗--状态清洗) | [aligner_node_orchestrator.py](file:///f:/chain/argus-agent/domains/hsa/agents/aligner_node_orchestrator.py) |
-| **Step 2: `PLANNER`** | [主干视角](#step-2planner模型分流--逻辑拆解--gate-1) | [4.2 深度解析 `PLANNER`](#42-深度解析-step-2plannerfastrouter-档位分流--拆解方法论--gate-1) | [agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L51-L102) |
+| **Step 2: `PLANNER`** | [主干视角](#step-2planner模型分流--逻辑拆解--gate-1) | [4.2 深度解析 `PLANNER`](#42-深度解析-step-2plannerfastrouter-档位分流--拆解方法论--gate-1) | [agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L69-L135) |
 | **Step 3: `SQLEXEC`** | [主干视角](#step-3sqlexec选表写-sql门禁拦截查-clickhouse) | [4.3 深度解析 `SQLEXEC`](#43-深度解析-step-3sqlexec选表---写-sql---gate-2---查-clickhouse) | [coder_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/coder_agent.py) |
 | **Memory 记忆中枢** | 贯穿 `LLMProvider` 与 `CONSOLIDATOR` | [4.4 深度解析 `Memory`](#44-深度解析-memory-记忆中枢3-倍粗排--4-因子混合精排--防投毒入库) | [manager.py](file:///f:/chain/argus-agent/app/core/memory/manager.py) |
 | **RAG 混合检索** | `Planner` / `Coder` 按需调用 | [4.5 深度解析 `RAG`](#45-深度解析-rag-政策检索链路mqehyde--bm25--rrf--rerank-api-降级) | [tool.py](file:///f:/chain/argus-agent/app/core/rag/tool.py) |
@@ -82,7 +82,7 @@ flowchart TD
 ## 3. 逐帧数据流转拆解（主干视角）
 
 ### Step 0：入口装配 `AuditState`
-- **代码位置**：[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py)、[state.py](file:///f:/chain/argus-agent/app/core/state.py)、[state_governance.py](file:///f:/chain/argus-agent/app/core/state_governance.py)
+- **代码位置**：[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py)、[state.py](file:///f:/chain/argus-agent/app/core/state.py)、[case_state.py](file:///f:/chain/argus-agent/domains/hsa/state/case_state.py)、[state_governance.py](file:///f:/chain/argus-agent/app/core/state_governance.py)
 - **数据结构**：
 ```python
 state = {
@@ -107,11 +107,11 @@ state = {
 - **核心动作**：检查 `FastRouter` 短路 $\to$ `SceneTableSelector` 锁定 `fqz_fymx_test` $\to$ 生成 SQL $\to$ Gate 2 (`sqlglot`) AST 审计 $\to$ ClickHouse 执行与结果脱敏截断。
 
 ### Step 4：条件路由（`route_sqlexec_post`）
-- **代码位置**：[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py#L33-L66)
+- **代码位置**：[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py#L102-L151)
 - **路由决策**：
   - 报错 / Gate 3 拦截且 `retry_count < MAX_RETRIES (1)` $\to$ 转入 `CRITIC`（[reflection_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/reflection_agent.py)）诊断后打回 `PLANNER` 或 `SQLEXEC`；
   - 触发高风险门控 $\to$ 转入 `HUMAN_APPROVAL` 提交至 `task_pool` 并挂起；
-  - 本例 `sql_validated=True` 且 `raw_data` 有效 $\to$ 直接锁死路由至 **`CONSOLIDATOR`**。
+  - 本例 `sql_validated=True` 且 `raw_data` 有效 $\to$ 直接锁死路由至 **`CONSOLIDATOR`**（注：若 `ALIGNER` 阶段判定为 `execution_tier == "L2_MULTI_AGENT"`，则直接走 `MULTI_AGENT_HUB` 协同子代理集群后再汇入 `CONSOLIDATOR`）。
 
 ### Step 5：`CONSOLIDATOR`（防投毒入库与经验固化）
 - **代码位置**：[consolidator_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/consolidator_agent.py)
@@ -158,7 +158,7 @@ flowchart LR
 
 #### ③ 单轮临时状态清洗
 - 在 `orchestrate_aligner_node` 返回字典时，显式覆盖上一轮残留：
-  `raw_data=""`、`sql_query=""`、`sql_validated=False`、`error_log=None`、`retry_count=0`。
+  `raw_data=""`、`sql_query=""`、`sql_validated=False`、`error_log=None`、`retry_count=0`、`plan_retry_count=0`、`sql_retry_count=0`、`tool_step_count=0`。
   这是多轮连续提问时**防止上一轮 SQL 和数据串台到本轮报告**的关键防线。
 
 [↑ 返回目录](#目录) | [↑ 回到流程图](#1-全链路流转总览与全组件导航表)
@@ -167,7 +167,7 @@ flowchart LR
 
 ### 4.2 深度解析 Step 2：`PLANNER`（FastRouter 档位分流 + 拆解方法论 + Gate 1）
 
-- **节点入口**：[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L51-L102)（`planner_node`）
+- **节点入口**：[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L69-L135)（`planner_node`）
 - **规划主体**：[planner_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_agent.py)
 
 #### ① `FastRouter` 任务分流决策
@@ -186,7 +186,7 @@ flowchart LR
 - **源码**：[gates.py](file:///f:/chain/argus-agent/app/core/context/gates.py)（`QualityGate.validate_intent`、`intent_alignment_guard`）
 - `planner_node` 执行完后立刻过 Gate 1：
   - 核查生成的 `methodology` 是否遗漏核心约束或出现逻辑自相矛盾；
-  - **若未通过**：写入 `error_log` 并使 `retry_count + 1`，由 `route_planner_post`（[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py#L12-L20)）直接拦截送入 `CRITIC` 自愈，**绝不让错误的方法论流进 `SQLEXEC`**。
+  - **若未通过**：写入 `error_log` 并使 `retry_count + 1`，由 `route_planner_post`（[graph_route_coordinator.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/graph_route_coordinator.py#L43-L62)）直接拦截送入 `CRITIC` 自愈，**绝不让错误的方法论流进 `SQLEXEC`**。
 
 [↑ 返回目录](#目录) | [↑ 回到流程图](#1-全链路流转总览与全组件导航表)
 
@@ -249,9 +249,9 @@ flowchart LR
    - **语义记忆（Semantic）**：存放在 FAISS / Qdrant 中的知识与规则向量；
    - **情景记忆（Episodic）**：`ExperienceManager` 沉淀的历史成功审计 SQL（Golden Examples）与诊断经验；
    - **感知记忆（Perceptual）**：多模态/结构化感知片段。
-2. **向量库双后端与自动容灾**：
-   - 通过 `VECTOR_STORE_BACKEND` 切换（默认本地进程内 `faiss`，可切单节点/云端 `qdrant`）；
-   - 当 `qdrant` 探测失败或不可达时，`get_vector_adapter()` 自动容灾降级回本地 `faiss_vector_adapter`。
+2. **向量库三后端与自动容灾**：
+   - 通过 `VECTOR_STORE_BACKEND` 切换（默认本地进程内 `faiss`，可切 `qdrant` 或 `milvus`；企业模式 `MemoryHub` 由 `memory_mode` 控制切换）；
+   - 当 `qdrant` / `milvus` 探测失败或不可达时，`get_vector_adapter()` 自动容灾降级回本地 `faiss_vector_adapter`。
 3. **两阶段检索重排**：
    - **粗排（3 倍召回）**：`MemoryHub.recall()` 以 `top_k = limit * 3` 并发拉取语义、感知与情景三路候选集；
    - **精排（4 因子混合打分 + 哈希去重）**：`HybridReranker.rerank()` 在内存毫秒级计算综合分（零 GPU 成本且白盒可控）：
@@ -285,7 +285,7 @@ flowchart LR
 
 ### 4.6 深度解析 `CRITIC` 自愈、`HUMAN_APPROVAL` 挂起与 `LLMProvider` 底座
 
-- **核心源码**：[reflection_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/reflection_agent.py)、[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L177-L189)、[checkpointer.py](file:///f:/chain/argus-agent/app/core/checkpointer.py)、[llm_provider.py](file:///f:/chain/argus-agent/app/core/llm_provider.py)
+- **核心源码**：[reflection_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/reflection_agent.py)、[agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L201-L213)（`critic_node`）/ [agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py#L261-L288)（`human_approval_node`）、[checkpointer.py](file:///f:/chain/argus-agent/app/core/checkpointer.py)、[llm_provider.py](file:///f:/chain/argus-agent/app/core/llm_provider.py)
 
 1. **`CRITIC` 反思闭环与防死循环熔断**：
    - 当 Gate 1/2/3 拦截、SQL 报错或查出可疑空集时进入 `CRITIC`；
@@ -364,7 +364,7 @@ flowchart LR
 - **核心源码**：[threshold_intent_parser.py](file:///f:/chain/argus-agent/app/core/threshold/threshold_intent_parser.py)、[business_context_detector.py](file:///f:/chain/argus-agent/app/core/threshold/business_context_detector.py)、[threshold_decision_engine.py](file:///f:/chain/argus-agent/app/core/threshold/threshold_decision_engine.py)
 - **职责**：针对“大额费用”“异常频次”等模糊表达，结合医院等级与科室场景（如三级医院住院 vs 村卫生室门诊、药店小额购药），动态选择分位数（P95/P99）或场景化基线阈值，杜绝硬编码“一刀切（如固定 5000 元）”导致的漏检与误报。
 
-#### ③ 规则引擎与异常检测算法算子库（`app/skills/rules/`）
+#### ③ 规则引擎与异常检测算法算子库（`domains/hsa/skills/rules/`）
 - **核心源码**：[audit_rules.py](file:///f:/chain/argus-agent/domains/hsa/skills/rules/audit_rules.py)、[rule_execution.py](file:///f:/chain/argus-agent/domains/hsa/skills/rules/rule_execution.py)、[anomaly_algorithms.py](file:///f:/chain/argus-agent/domains/hsa/skills/rules/anomaly_algorithms.py)
 - **职责**：存放经过业务验证的确定性 SQL 规则模板（如性别互斥、分解住院 `STRICT_STAY_SPLIT`）与统计离群检测算子（如 `DYNAMIC_VIX_SCAN`）。当 `FastRouter` 命中已知规则短路时，底层物理调用的就是这里的算子。
 
@@ -381,11 +381,11 @@ flowchart LR
 ## 5. 本地可观测实操命令
 
 ```powershell
-# 1. 底座探活与数据采样
-python tools/db_tool.py health
-python tools/db_tool.py sample fqz_fymx_test
-python tools/db_tool.py desc fqz_fymx_test
-python tools/graph_tool.py health
+# 1. 底座探活与数据采样（统一只读 CLI）
+python tools/dev_toolkit.py db health
+python tools/dev_toolkit.py db sample fqz_fymx_test
+python tools/dev_toolkit.py db desc fqz_fymx_test
+python tools/dev_toolkit.py graph health
 
 # 2. 离线单模块放大镜观察（零外部依赖）
 pytest tests/unit/core/test_coreference_rewriter_lockdown.py -v -s
@@ -394,10 +394,10 @@ pytest tests/unit/test_contradiction_self_healing_simulation.py -v -s
 
 # 3. 跑单条端到端问答并观察状态机日志
 python tests/test_single_qa.py
-python tools/log_tool.py recent
+python tools/dev_toolkit.py log recent
 
 # 4. 启动 Web 服务并在浏览器 F12 -> Network -> EventStream 观察 SSE 实时推流
-python start_server.py
+python -m app.main
 ```
 
 [↑ 返回目录](#目录)

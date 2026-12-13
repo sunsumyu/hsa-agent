@@ -9,7 +9,7 @@
 | 层级 | 模块路径 | 核心职责 |
 | :--- | :--- | :--- |
 | **推理编排图** | `domains/legal/graph.py` | 多焦点（上限 3 焦点）红蓝辩法推演、事实核验、诉辩质询挂起（HITL）、心证报告生成 |
-| **专业推理节点** | `domains/legal/agents/` | `fact_extractor`（量化事实抽提）、`syllogism_analyst`、`red_team_counsel`、`blue_team_counsel`、`contract_reviewer`、`llm_client`（PII 双向脱敏 + 显式降级标记） |
+| **专业推理节点** | `domains/legal/agents/` | `focus_planner`（焦点规划）、`fact_extractor`（量化事实抽提）、`dialectic_arguer`（红蓝辩法推演）、`evidence_examiner`（证据质证）、`judge_adjudicator`（心证裁决）、`consultation_advisor`（咨询顾问）、`contract_drafter` / `contract_reviewer`（合同起草与审查）、`execution_advisor`（执行顾问）、`llm_client`（PII 双向脱敏 + 显式降级标记） |
 | **神经符号硬门禁** | `domains/legal/gates/` | `LegalLogicGate`（综合准入/拦截）、`LimitationCalculator`（3年诉讼时效/20年最长权利/6个月转租异议期）、`UsuryEvaluator`（LPR 历史回溯查表 + 变相费用穿透）、`EstoppelDetector`（4类诉求冲突与禁反言）、`JurisdictionEvaluator`（仲裁排斥/或裁或诉无效/不动产专属管辖覆盖/劳动仲裁前置/级别管辖门槛）、`GuaranteeEvaluator`（民法典一般保证推定/6个月除斥期间/公司担保决议越权）、`procedural_advisory`（自动注入 LangGraph 心证与 SSE 遥测）、`legal_calculators`（诉讼费/保全费/分段LPR/迟延履行利息/劳动N/N+1/2N） |
 | **法源与规则注册表** | `domains/legal/registry/` | `StatuteRegistry`（8大民商事案由构成要件与有效状态）、`TemporalGuard`（废止旧法拦截与溯及力提示）、`PrecedentRegistry`（指导案例精确案由隔离匹配）、`PlaybookRegistry`（企业审校规则防投毒准入）、`law_grounding`（`[CITE:xxx]` 引文账本核验与合规边界提示） |
 | **文档/OCR/质证** | `domains/legal/documents/` | `document_parser`（PDF/DOCX/TXT/PNG 抽取与条款切片）、`ocr_engine`（离线 `rapidocr_onnxruntime` 扫描件识别）、`redline_exporter`（纯标准库 OOXML `<w:del>/<w:ins>` + `comments.xml` 修订导出，联动管辖仲裁与担保决议红线）、`pleading_exporter`（起诉状/答辩状/催告函/工作底稿/强制执行申请书/财产保全申请书六类 `.docx` 生成）、`dossier_exporter`（全案诉讼风险与证据工作册 `.docx` 统一导出）、`cross_doc_auditor`（跨文书金额/主体/日期矛盾排查、证据时间轴排序与多文件批量质证） |
@@ -32,13 +32,16 @@
 
 ---
 
-## 三、HTTP API 端点清单（`app/api/routes/legal_chat.py`）
+## 三、HTTP API 端点清单（`domains/legal/api/routes/legal_chat.py` & `legal_litigation.py`）
 
 | 方法与路径 | 功能说明 | 安全与审计 |
 | :--- | :--- | :--- |
-| `GET /legal/workbench` | 自包含法律实务工作台 UI (`html/legal_workbench.html`) | 支持 Bearer Token & 租户/用户请求头配置 |
+| `GET /legal/workbench` | 自包含法律实务工作台 UI (`domains/legal/html/legal_workbench.html`) | 支持 Bearer Token & 租户/用户请求头配置 |
 | `POST /legal/chat` | SSE 流式三段论辩法推演、门禁校验与可选 HITL 人工补证 | Token 401、伦理墙 403、PII 脱敏、审计链 |
 | `POST /legal/parse-file` | 上传 PDF/DOCX/图片/文本解析主体、日期、三性诊断并自动触发扫描件 OCR | Token 401、扩展名白名单、`PARSE_FILE` 审计 |
+| `POST /legal/parse-document` | 结构化文档解析与条款切分接口 | Token 401 |
+| `GET /legal/statutes` | 检索有效法条与构成要件注册表 | Token 401 |
+| `GET /legal/precedents` | 检索指导性案例注册表 | Token 401 |
 | `POST /legal/export-redline` | 导出含 Word 原生修订追踪与右侧批注的 `.docx` 修订稿 | Token 401、`EXPORT_REDLINE` 审计 |
 | `POST /legal/export-pleading` | 导出六类法院实务规范法律文书 `.docx`（起诉/答辩/催告/底稿/强制执行/财产保全） | Token 401、内置诉讼费/迟延利息与4倍LPR风险校验、`EXPORT_PLEADING` 审计 |
 | `POST /legal/calculate` | 确定性司法测算（诉讼费/保全费、分段LPR利息、迟延履行利息、劳动赔偿） | Token 401 |

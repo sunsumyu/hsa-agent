@@ -135,7 +135,7 @@ HAVING
 为了将优化方案彻底固化进 HSA-Agent 的思考轨迹中，需要完成以下两部分原子配置修改：
 
 ### 4.1 Coder 智能体提示词强化
-在 `prompts/coder.yaml` 的 `7. 审计级 SQL 逻辑` 章节中追加以下规范说明：
+在 `domains/hsa/configs/prompts/coder.yaml` 的 `7. 审计级 SQL 逻辑` 章节中追加以下规范说明：
 
 ```yaml
   - **复合任务的隔离判定约束 (Composite Check Isolation Rules)**:
@@ -144,7 +144,7 @@ HAVING
 ```
 
 ### 4.2 规则引擎 SQL 模板更新
-在 `rules/sql_templates.yaml` 中，将“有服务无耗材”这一项的推荐模板，直接更新为基于 `GROUP BY + HAVING (A AND B = 0) OR (C AND D = 0)` 的隔离结构，避免智能体自主生成时发生幻觉退化。
+在 `domains/hsa/configs/rules/sql_templates.yaml` 中，将“有服务无耗材”这一项的推荐模板，直接更新为基于 `GROUP BY + HAVING (A AND B = 0) OR (C AND D = 0)` 的隔离结构，避免智能体自主生成时发生幻觉退化。
 
 ---
 

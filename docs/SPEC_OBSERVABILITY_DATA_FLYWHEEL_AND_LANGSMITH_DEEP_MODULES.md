@@ -6,7 +6,7 @@
 - `app/core/observability_service.py` (`ObservabilityService`)
 - `app/core/evaluation_service.py` (`AuditEvaluationService`)
 - `app/core/prompt_service.py` (`PromptRegistryService`)
-- `app/routes/chat.py` (Thin Controller)
+- `app/api/routes/chat.py` (Thin Controller)
 - `app/api/stream_protocol_renderer.py` & `chat_stream_coordinator.py`
 - `scripts/run_ci_eval.py` (CI/CD Quality Gate CLI)
 
@@ -74,7 +74,7 @@
 * 前端解析此标签，将 `run_id` 绑定至该条 AI 回答卡片的 DOM 状态中。
 
 ### 3.2 人工反馈采集端点（Thin Controller）
-* **路径**: `POST /agent/feedback` 或 `POST /ins-fqz/agent/feedback`
+* **路径**: `POST /agent/feedback`
 * **请求体 (FeedbackDTO)**:
   ```json
   {

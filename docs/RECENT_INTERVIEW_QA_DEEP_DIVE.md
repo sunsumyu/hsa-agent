@@ -1,6 +1,6 @@
 # Argus-Agent 近期实战面试高频真题与架构权衡深度复盘
 
-> 本文档汇总近期真实技术面试中被高频追问的 **7 大核心架构与工程落地问题**，所有结论均严格对齐当前仓库真实源码实现，可直接作为面试深挖应对指南。
+> 本文档汇总近期真实技术面试中被高频追问的 **8 大核心架构与工程落地问题**，所有结论均严格对齐当前仓库真实源码实现，可直接作为面试深挖应对指南。
 >
 > 🔗 返回总索引：[docs/README.md](file:///f:/chain/argus-agent/docs/README.md)
 
@@ -15,6 +15,7 @@
 - [Q5. SDD（规范驱动）和 TDD（测试驱动）在 AI 研发中到底怎么做？不是告诉 AI 一声就行吗？](#q5-sdd规范驱动和-tdd测试驱动在-ai-研发中到底怎么做不是告诉-ai-一声就行吗)
 - [Q6. 除了用 LangGraph，有没有想过自己从零手写 Agent？应该怎么设计？](#q6-除了用-langgraph有没有想过自己从零手写-agent应该怎么设计)
 - [Q7. 为什么多轮对话会丢 `reasoning_content` 报 400？OpenAI / Claude / 豆包的推理协议有什么区别？](#q7-为什么多轮对话会丢-reasoning_content-报-400openai--claude--豆包的推理协议有什么区别)
+- [Q8. ⭐【重点标记｜待深挖】Planner 为什么要同时拆出 `methodology`、`business_scope` 和 `tasks`？和下游怎么流转？](#q8-重点标记待深挖planner-为什么要同时拆出-methodologybusiness_scope-和-tasks和下游怎么流转)
 
 ---
 
@@ -117,5 +118,47 @@
    - **Anthropic Claude**：在 `content` 数组内拆分为带 `signature` 签名的 `type: "thinking"` 块与 `type: "text"` 块。
    - **DeepSeek / 火山豆包**：在 `message` 上外挂同级非标字段 `reasoning_content`（DeepSeek 允许下一轮省略，火山豆包强制校验非空）。
 3. **本项目的绕过与净化方案**：[message_sanitizer.py](file:///f:/chain/argus-agent/app/core/memory/message_sanitizer.py) 中的 `sanitize_for_thinking_mode` 将历史中缺失思考链的 `AIMessage` 安全转写为带 `[Agent历史分析结果]` 标签的 `HumanMessage`，既彻底规避 400 报错，又省去了回传数千字旧思考链的 Token 开销。
+
+[↑ 返回目录](#目录)
+
+---
+
+## Q8. ⭐【重点标记｜待深挖】Planner 为什么要同时拆出 `methodology`、`business_scope` 和 `tasks`？和下游怎么流转？
+
+> [!IMPORTANT]
+> **【重点标注｜核心高频考点】** 本节涉及 **Planner 三级漏斗规划**、**双态输出（对内给 Coder / 对外给用户）** 与 **上下文防膨胀（`max_tokens=600` + `methodology[:300]` + `tasks[:3]`）**。面试官追问“复杂问题怎么防止大模型写 SQL 跑偏、又怎么避免把内部表名泄露给用户”时，直接用本节作答。
+
+### 1. 一句话分清三个产物
+
+| 字段 | 英文/代码名 | 面向谁 | 大白话作用 |
+| :--- | :--- | :--- | :--- |
+| **解题思路（技术口径）** | `methodology` | 写 SQL 的 **Coder** / 校验门禁 | 告诉下游“查哪张表、按什么字段筛选/分组、用什么统计口径” |
+| **口径说明（业务版）** | `business_scope` | **普通业务用户**（报告展示） | 由 `sanitize_methodology_for_business()` 自动把 `fqz_*` 表名、`SUM/COUNT` 等术语翻译成纯中文口径 |
+| **执行步骤清单** | `tasks` | **Coder** / **经验池检索键** | 把思路拆成 1~3 条具体可执行的动作步骤（最多保留 `tasks[:3]`） |
+
+### 2. 真实代码流转链路（4 步闭环）
+
+1. **三级漏斗决策**（[planner_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_agent.py#L42-L115)）：
+   - L1 查动作语义缓存（`evaluate_action_cache`）→ 命中直接复用历史 `(tasks, methodology, sql)`；
+   - L2 查快速路由规则（[routing_rules.yaml](file:///f:/chain/argus-agent/domains/hsa/configs/routing_rules.yaml) + [fast_route_matcher.py](file:///f:/chain/argus-agent/domains/hsa/skills/federated/fast_route_matcher.py#L84-L100)）→ 命中即用 `f"使用 audit_medical_rule 工具，规则ID: {route.target_id}"` 短路（零 LLM）；
+   - L3 动态 LLM 规划 → 前两关都未命中时，调用 `llm_provider.chat(..., max_tokens=600)` 生成结构化规划。
+2. **双态解析与技术词净化**（[planner_evaluator.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_evaluator.py#L99-L175)）：
+   - `parse_planner_dual_response()` 用正则切分 `### BUSINESS_SCOPE`、`### METHODOLOGY`、`### TASKS`；
+   - 若模型未显式输出 `BUSINESS_SCOPE`，则自动调用 `sanitize_methodology_for_business()` 把 `methodology` 中的 SQL 函数（`SUM`→`合计`、`COUNT`→`计数`）、`fqz_*` 表名和反引号列名映射为中文业务表述。
+3. **上下文瘦身交接**（[planner_context_assembler.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_context_assembler.py#L145-L154)）：
+   - `format_compact_plan_message(methodology, tasks)` 只把 **`methodology[:300]`** 和 **`tasks[:3]`** 打包成一条紧凑的 `AIMessage`，隔离掉 Planner 的长推理过程，防止下游 Coder 上下文滚雪球。
+4. **经验沉淀复用**（[consolidator_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/consolidator_agent.py#L56-L134)）：
+   - 审计闭环成功后，`tasks` 与 `sql` 配对写入黄金经验池（作为下次 Few-shot 的检索键），`(user_input, sql, tasks, methodology)` 一并写入动作缓存与情景记忆。
+
+### 3. 面试高频追问与标准答法
+
+- **追问 1：为什么不直接让大模型一步写出 SQL，非要先拆 `methodology` 和 `tasks`？**
+  - **答**：开放式复杂审计问题直接生成 SQL 容易出现**口径漂移、漏过滤条件、重复汇总**；先由 Planner 产出受限长度的 `methodology`（锁定统计口径）和 `tasks[:3]`（限定动作步骤），相当于把“思考规划”和“代码生成”解耦（Plan-and-Execute），同时把技术口径与面向用户的 `business_scope` 分离，兼顾准确率与可读性/防泄露。
+- **追问 2：为什么要截断成 `max_tokens=600`、`methodology[:300]` 和 `tasks[:3]`？**
+  - **答**：防止 Planner 输出数千字“小作文”污染下游 Coder 的 Prompt 窗口（降低幻觉与 Token 成本），倒逼规划只保留核心口径与关键步骤。
+- **追问 3：你觉得 `[:300]` / `[:3]` 直接砍会有什么风险？项目怎么优化的？**（加分项，已落地）
+  - **答**：按字符下标硬砍可能把关键过滤条件从半句话劈断，且悄悄截断不易察觉。本项目已在 [planner_context_assembler.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_context_assembler.py) 中升级为 `_truncate_at_boundary()`：未超长原样透传；超长时优先在句界（`。`、`；`、`;`、换行）处截断并记录 `logger.warning` 告警，同时在 [planner_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/planner_agent.py) 中接回 `parse_planner_dual_response()`，打通面向用户的 `business_scope` 状态流。
+
+[↑ 返回目录](#目录)
 
 [↑ 返回目录](#目录)

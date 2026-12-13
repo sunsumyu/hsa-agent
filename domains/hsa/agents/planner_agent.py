@@ -18,7 +18,10 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from domains.hsa.skills.federated.fast_router import fast_router, RouteType
 from app.core.structured_tracer import StructuredTracer
 from app.core.sql_evidence_resolver import resolve_user_query
-from domains.hsa.agents.planner_evaluator import evaluate_action_cache, parse_planner_response
+from domains.hsa.agents.planner_evaluator import (
+    evaluate_action_cache,
+    parse_planner_dual_response,
+)
 from domains.hsa.agents.planner_context_assembler import (
     assemble_planner_context,
     format_compact_plan_message,
@@ -99,8 +102,8 @@ class AuditPlannerAgent:
 
             content = str(response.content)
 
-            # 解析响应 [Matt Pocock Deep Module: planner_evaluator]
-            methodology, tasks = parse_planner_response(content)
+            # 双态解析响应：同时产出面向用户的 business_scope 与面向 Coder 的 methodology / tasks
+            business_scope, methodology, tasks = parse_planner_dual_response(content)
             span.set_result(f"完成路径规划，生成任务 {len(tasks)} 条")
 
         # [V220.0 Matt Pocock 局部性优化] 向后序 Coder 仅传递精简紧凑的规划决策，彻底阻断上下文滚雪球
@@ -109,7 +112,7 @@ class AuditPlannerAgent:
         return {
             "tasks": tasks[:3],
             "methodology": methodology,
-            "business_scope": "",
+            "business_scope": business_scope,
             "messages": [compact_msg],
             "execution_trace": tracer.to_legacy_list()
         }

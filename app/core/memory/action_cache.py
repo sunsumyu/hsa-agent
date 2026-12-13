@@ -25,8 +25,31 @@ from app.core.memory.consolidation_guard import validate_sql_for_consolidation
 from app.infra.redis_client import redis_manager
 
 
+_YEAR_RE = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
+_DATE_RE = re.compile(r"(?<!\d)(20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?)")
+
+
 class ActionCacheManager:
     """情节与动作缓存管理器 (Episodic Action Cache)。"""
+
+    @staticmethod
+    def _resolve_tenant_id(tenant_id: Optional[str] = None) -> str:
+        t = str(tenant_id or "").strip()
+        return t if t else "default"
+
+    @staticmethod
+    def _redis_key(q_strip: str, tenant_id: str) -> str:
+        return f"action_cache:{tenant_id}:{q_strip}"
+
+    @staticmethod
+    def _extract_time_constraints(text: str) -> set[str]:
+        """提取文本中的年份与具体日期集合，用于拦截 L2 语义缓存跨时间窗错配。"""
+        raw = str(text or "")
+        tokens: set[str] = set(_YEAR_RE.findall(raw))
+        for d in _DATE_RE.findall(raw):
+            norm = d.replace("/", "-").replace("年", "-").replace("月", "-").replace("日", "")
+            tokens.add(norm)
+        return tokens
 
     def __init__(self, cache_file: str = "data/action_cache.json", max_entries: int = 500):
         self.cache_file = cache_file
@@ -110,19 +133,23 @@ class ActionCacheManager:
         except Exception as e:
             logger.error(f"[ActionCacheManager] 持久化缓存失败: {e}")
 
-    def evict(self, question: str):
+    def evict(self, question: str, tenant_id: Optional[str] = None):
         """[V222.0] 物理淘汰指定脏缓存。"""
         q_strip = question.strip()
+        t_id = self._resolve_tenant_id(tenant_id)
         canon_q = self.normalize_question(q_strip)
-        if q_strip in self.lookup:
+        if q_strip in self.lookup and self.lookup[q_strip].get("tenant_id", "default") == t_id:
             del self.lookup[q_strip]
-        if canon_q in self.canonical_lookup:
+        if canon_q in self.canonical_lookup and self.canonical_lookup[canon_q].get("tenant_id", "default") == t_id:
             del self.canonical_lookup[canon_q]
-        self.cache = [item for item in self.cache if item.get("question", "").strip() != q_strip]
+        self.cache = [
+            item for item in self.cache
+            if not (item.get("question", "").strip() == q_strip and item.get("tenant_id", "default") == t_id)
+        ]
         self._stats["evictions"] += 1
         self._persist()
         try:
-            redis_manager.delete(f"action_cache:{q_strip}")
+            redis_manager.delete(self._redis_key(q_strip, t_id))
         except Exception as exc:
             logger.debug(f"[ActionCacheManager] Redis delete skipped for {q_strip[:20]}: {exc}")
         logger.warning(f"🧹 [Action Cache] 契约断言未通过，已物理淘汰脏缓存: {question[:20]}...")
@@ -196,6 +223,7 @@ class ActionCacheManager:
         tasks: Optional[List[str]] = None,
         methodology: str = "",
         fingerprint: Optional[Dict[str, str]] = None,
+        tenant_id: Optional[str] = None,
     ) -> bool:
         """保存审计动作并建立多级检索索引（入口强制经过 SQL AST 与防投毒校验）。"""
         ok, reason = validate_sql_for_consolidation(sql)
@@ -204,10 +232,13 @@ class ActionCacheManager:
             return False
 
         q_strip = question.strip()
+        t_id = self._resolve_tenant_id(tenant_id)
         emb = None
-        if self._engine is not None:
+        emb_model = None
+        if self.engine is not None:
             try:
-                emb = self.engine.embed_query(question) if self.engine else None
+                emb = self.engine.embed_query(question)
+                emb_model = getattr(self.engine, "model_name", None)
             except Exception:
                 emb = None
 
@@ -217,18 +248,24 @@ class ActionCacheManager:
             "sql": sql,
             "tasks": tasks or [],
             "methodology": methodology,
+            "tenant_id": t_id,
             "timestamp": datetime.now().isoformat(),
             "hit_count": int(prev_item.get("hit_count", 0)),
         }
         if isinstance(emb, (list, tuple)) and len(emb) > 0:
             item["embedding"] = emb
+            if emb_model:
+                item["embedding_model"] = str(emb_model)
         if prev_item.get("last_hit_at"):
             item["last_hit_at"] = prev_item["last_hit_at"]
         if fingerprint:
             item.update(fingerprint)
 
-        # 覆盖或追加
-        self.cache = [entry for entry in self.cache if entry.get("question", "").strip() != q_strip]
+        # 覆盖或追加（按 tenant_id + question 隔离）
+        self.cache = [
+            entry for entry in self.cache
+            if not (entry.get("question", "").strip() == q_strip and entry.get("tenant_id", "default") == t_id)
+        ]
         self.cache.append(item)
         self.lookup[q_strip] = item
         canon_q = self.normalize_question(q_strip)
@@ -239,7 +276,7 @@ class ActionCacheManager:
 
         # 分布式同步
         try:
-            redis_manager.set_cache(f"action_cache:{q_strip}", json.dumps(item), expire_hours=48)
+            redis_manager.set_cache(self._redis_key(q_strip, t_id), json.dumps(item), expire_hours=48)
         except Exception as exc:
             logger.debug(f"[ActionCacheManager] Redis set_cache skipped for {q_strip[:20]}: {exc}")
         logger.success(f"💾 [Action Cache] 已固化审计动作链至缓存 (含指纹与规范化键): {question[:15]}...")
@@ -304,16 +341,22 @@ class ActionCacheManager:
 
         return ""
 
-    def search(self, question: str, threshold: float = 0.85) -> Optional[Dict[str, Any]]:
-        """[V159.0] 高性能语义搜索：返回完整的动作链载荷。"""
+    def search(
+        self,
+        question: str,
+        threshold: float = 0.85,
+        tenant_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """[V159.0] 高性能语义搜索：返回完整的动作链载荷（含租户隔离、时间槽位校验与模型一致性检查）。"""
         self._stats["queries"] += 1
         if not self.cache:
             self._stats["misses"] += 1
             return None
 
         q_strip = question.strip()
+        t_id = self._resolve_tenant_id(tenant_id)
         # A. 内存字典精确匹配 (L0)
-        if q_strip in self.lookup:
+        if q_strip in self.lookup and self.lookup[q_strip].get("tenant_id", "default") == t_id:
             logger.success(f"⚡ [Action Cache] 字典精确命中: {question[:15]}...")
             item = self.lookup[q_strip]
             self._record_hit(item, "L0")
@@ -321,14 +364,18 @@ class ActionCacheManager:
 
         # A.1 规范化意图匹配 (L0.5 极速语义命中，免除向量与网络计算)
         canon_q = self.normalize_question(q_strip)
-        if canon_q and canon_q in self.canonical_lookup:
+        if (
+            canon_q
+            and canon_q in self.canonical_lookup
+            and self.canonical_lookup[canon_q].get("tenant_id", "default") == t_id
+        ):
             logger.success(f"🎯 [Action Cache] 规范化意图直通命中 ({canon_q[:15]}...): {question[:15]}...")
             item = self.canonical_lookup[canon_q]
             self._record_hit(item, "L0.5")
             return item
 
         # B. Redis 分布式缓存匹配 (L1)
-        cached_json = redis_manager.get_cache(f"action_cache:{q_strip}")
+        cached_json = redis_manager.get_cache(self._redis_key(q_strip, t_id))
         if cached_json:
             logger.success(f"🚀 [REDIS] 动作链缓存命中: {question[:15]}...")
             item = json.loads(cached_json)
@@ -342,23 +389,50 @@ class ActionCacheManager:
 
         query_emb = np.array(self.engine.embed_query(question))
         query_norm = np.linalg.norm(query_emb)
+        current_model = str(getattr(self.engine, "model_name", "") or "")
+        query_times = self._extract_time_constraints(question)
 
-        best_score = 0
+        best_score = 0.0
         best_item = None
+        skipped_model_or_dim = 0
 
         for item in self.cache:
+            if item.get("tenant_id", "default") != t_id:
+                continue
+
+            cached_model = str(item.get("embedding_model") or "")
+            if cached_model and current_model and cached_model != current_model:
+                skipped_model_or_dim += 1
+                continue
+
             raw_emb = item.get("embedding")
             if not isinstance(raw_emb, (list, tuple)) or len(raw_emb) != len(query_emb):
+                skipped_model_or_dim += 1
                 continue
-            target_emb = np.array(raw_emb)
 
+            # 防止“问 2025 年却误命中写死 2024 年 SQL”的跨时间窗错配
+            item_q_times = self._extract_time_constraints(item.get("question", ""))
+            item_sql_years = set(_YEAR_RE.findall(str(item.get("sql", ""))))
+            if query_times and item_sql_years and not (query_times & item_sql_years):
+                continue
+            if item_q_times and query_times != item_q_times:
+                continue
+            if query_times and not item_q_times and not item_sql_years:
+                continue
+
+            target_emb = np.array(raw_emb)
             dot_product = np.dot(query_emb, target_emb)
             target_norm = np.linalg.norm(target_emb)
-            score = dot_product / (query_norm * target_norm) if (query_norm * target_norm) != 0 else 0
+            score = dot_product / (query_norm * target_norm) if (query_norm * target_norm) != 0 else 0.0
 
             if score > best_score:
                 best_score = score
                 best_item = item
+
+        if skipped_model_or_dim > 0:
+            logger.warning(
+                f"⚠️ [Action Cache] 跳过 {skipped_model_or_dim} 条嵌入模型或维度不匹配的旧缓存 (当前模型: {current_model or 'unknown'})"
+            )
 
         if best_score >= threshold and best_item is not None:
             logger.success(f"🔍 [Action Cache] 语义命中 (Score: {best_score:.2f}): {question[:15]}...")

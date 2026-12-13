@@ -150,24 +150,24 @@ graph TD
     T3 --> T4["Ticket-4: Bench Test Surface 对齐<br>(对账契约指标修正)"]
 ```
 
-### Ticket 1：构建带自动降级能力的 `ResilientLLMClient`
+### Ticket 1：构建带自动降级能力的 `ResilientChatModel`
 - **状态**：基础设施装饰器已就绪 (`tests/unit/test_resilient_chat_model.py` 6/6 通过)，等待有效备用 Key 或 15:45 自动重置。
 - **接缝定义**：`complete(messages: list[dict], options: CallBudget) -> LLMResult`
 - **内部隐藏**：内置 Anthropic $\rightarrow$ DeepSeek $\rightarrow$ Bailian 三级适配器与熔断冷却状态机。
 - **TDD 红灯测试**：Mock 主节点返回 429，断言毫秒级自动切换至备用节点并成功返回。
 
-### Ticket 2：实现基于能力不变式的 `SchemaCapabilityRegistry` [✅ 已完成]
+### Ticket 2：基于 `SchemaRegistry` 与 `SceneTableSelector` 消除私有配置耦合 [✅ 已完成]
 - **状态**：**已完成并通过 18/18 单元测试验证** (`tests/unit/test_scene_table_selector.py` 18/18 通过)。
 - **接缝定义**：`get_scene_table_mapping() -> list[dict]`, `get_table_relation_graph() -> dict`。
 - **成果**：彻底根治 `SceneTableSelector` 偷读 `_config` 私有变量导致的静默降级暗病，QA-03 (退费)、QA-07 (机构)、QA-08 (区划)、QA-09 (药品) 全线 100% 精确命中目标物理表。
 
-### Ticket 3：建立 `TaskArchetypeGuard` 静态 AST 校验器 [✅ 已完成]
+### Ticket 3：建立 `QualityGate` SQL 语义静态 AST 校验器 [✅ 已完成]
 - **状态**：**已完成并通过 6/6 单元测试验证** (`tests/unit/test_quality_gate.py` 6/6 通过)。
 - **接缝定义**：`QualityGate.validate_sql_semantics(state, sql) -> dict`。
 - **成果**：在 SQL 执行前拦截对账 (`is_reconciliation`) 与盘点 (`is_inventory`) 任务中的无聚合 `LIMIT` 抽样 SQL，返回结构化自愈提示，强迫 Agent 生成 `GROUP BY` 全量汇总。
 
 ### Ticket 4：对齐评测脚本的测试表面 (Align Test Surface) [✅ 已就绪]
-- **状态**：**已对齐基准验证逻辑**。`scratch/run_7metrics_bench.py` 自动探测 `row_cnt`/`lv_count`/`cnt` 聚合列并求和，与 Ticket 3 的 `GROUP BY` 约束完美协同，彻底消除 QA-05 (0.12%) 和 QA-08 (1.16%) 的假阴性指标。
+- **状态**：**已对齐基准验证逻辑**。评测脚本（如现行 `scripts/run_5_turns_7metrics_audit.py`）自动探测 `row_cnt`/`lv_count`/`cnt` 聚合列并求和，与 Ticket 3 的 `GROUP BY` 约束完美协同，彻底消除 QA-05 (0.12%) 和 QA-08 (1.16%) 的假阴性指标。
 
 ---
 

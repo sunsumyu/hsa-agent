@@ -116,12 +116,12 @@
   * 使用 `sqlglot` 将 SQL 语法树深度解析为 AST；
   * 遍历提取所有 `WHERE` 谓词子树中的否定条件（`NOT LIKE`、`!=`、`NOT IN`）；
   * 对已知枚举字典（如 `gend` 的 `{'1', '2'}`）执行集合覆盖率推导；
-  * 一旦发现集合被 100% 排除，或存在同一字段标量冲突，立即抛出 `ContradictionViolation`，物理阻断查询下发。
+  * 一旦发现集合被 100% 排除，或存在同一字段标量冲突，立即返回 `ContradictionViolation` 诊断对象（由上层门禁抛出 `SecurityViolationError` 或拒绝），物理阻断查询下发。
 
 ### 4.2 深度模块二：意图规划与认知解耦器 (`AuditIntentPlanner`)
 * **定位**：神经系统的 Plan-and-Solve 分层引擎。
-* **源码**：[app/core/planning/audit_intent_planner.py](file:///f:/chain/argus-agent/domains/hsa/planning/audit_intent_planner.py)
-* **挂载点**：[app/agents/coder_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/coder_agent.py) 代码生成流水线前置阶段。
+* **源码**：[domains/hsa/planning/audit_intent_planner.py](file:///f:/chain/argus-agent/domains/hsa/planning/audit_intent_planner.py)
+* **挂载点**：[domains/hsa/agents/coder_agent.py](file:///f:/chain/argus-agent/domains/hsa/agents/coder_agent.py) 代码生成流水线前置阶段。
 * **技术实现**：
   * 将“写 SQL”前置拆解为“业务意图抽象”；
   * 强制区分三大要素：
@@ -132,7 +132,7 @@
 
 ### 4.3 深度模块三：执行后验反思自愈引擎 (`AuditReflectionEngine`)
 * **定位**：Evaluator-Optimizer 闭环守护者。
-* **源码**：[app/core/reflection/audit_reflection_engine.py](file:///f:/chain/argus-agent/domains/hsa/reflection/audit_reflection_engine.py)
+* **源码**：[domains/hsa/reflection/audit_reflection_engine.py](file:///f:/chain/argus-agent/domains/hsa/reflection/audit_reflection_engine.py)
 * **挂载点**：Coder 质量门禁与执行诊断通道。
 * **技术实现**：
   * 监听 SQL 真实执行结果；
@@ -142,8 +142,8 @@
 
 ### 4.4 深度模块四：客观度量与报告对账器 (`AuditMetricEvaluator`)
 * **定位**：端到端输出事实一致性对账器（Deterministic Truth-Verification）。
-* **源码**：[app/evaluation/audit_metric_evaluator.py](file:///f:/chain/argus-agent/domains/hsa/reporting/audit_metric_evaluator.py)
-* **挂载点**：[app/core/agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py) 的 `reporter_node`。
+* **源码**：[domains/hsa/reporting/audit_metric_evaluator.py](file:///f:/chain/argus-agent/domains/hsa/reporting/audit_metric_evaluator.py)
+* **挂载点**：[domains/hsa/orchestration/agent_graph.py](file:///f:/chain/argus-agent/domains/hsa/orchestration/agent_graph.py) 的 `reporter_node`。
 * **技术实现**：
   * 纯代码解析 ClickHouse 执行返回的原始行记录（`db_rows`）；
   * 智能识别并自动剔除 `UNION ALL` 产生的统计汇总尾行（避免重复累加条数与金额）；
@@ -152,10 +152,10 @@
 
 ### 4.5 深度模块五：经验库防投毒门禁 (`ExperienceManager` Anti-Poisoning Gate)
 * **定位**：长程语义记忆污染切断器（Anti-Error-Replay / Memory Protection）。
-* **源码**：[app/memory/experience.py](file:///f:/chain/argus-agent/app/core/memory/experience.py)
+* **源码**：[app/core/memory/experience.py](file:///f:/chain/argus-agent/app/core/memory/experience.py)
 * **挂载点**：`save_audit_experience` 存储入口。
 * **技术实现**：
-  * 任何准备作为“成功经验（Golden Examples）”固化入 FAISS 向量库与 `pool.json` 的 SQL，必须无条件通过 `ContradictionDetector.detect` 的静态 AST 审查；
+  * 任何准备作为“成功经验（Golden Examples）”固化入 FAISS 向量库与 `pool.json` 的 SQL，必须无条件通过 `consolidation_guard.validate_sql_for_consolidation`（内部调用 `ContradictionDetector.detect`）的静态 AST 审查；
   * 拦截包括全否定枚举、标量等值冲突、区间倒置在内的所有潜在恒假逻辑；
   * 杜绝偶尔生成的病态 SQL 固化为语义案例，彻底掐断“脏经验检出 -> 注入 Prompt -> 模型学样写错”的自强化投毒循环。
 

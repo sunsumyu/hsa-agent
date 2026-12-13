@@ -13,7 +13,7 @@ _Avoid_: TargetObject、受检客体
 _Avoid_: SubjectFilter、审计主体
 
 **审计原型（Audit Archetype）**:
-医保违规排查的七类通用业务模式（互斥排他、时序重叠、频次离群、伴随依赖缺失、负数冲正退费、零发现基线合规、目录字典核查）。
+医保违规排查的通用业务模式（`ArchetypeCategory` 定义 11 类范畴，`audit_archetypes.yaml` 注册 10 个原型，涵盖对账汇总、盘点、排名、互斥排他、临床目录、伴随依赖缺失、时序重叠、负数冲正退费、分解收费、倒药网络与综合审计）。
 _Avoid_: 查询模板、规则标签
 
 **伴随依赖缺失（Missing Companion）**:

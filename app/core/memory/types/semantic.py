@@ -94,20 +94,11 @@ class SemanticMemory:
         self.storage = storage
 
     async def _generate_hyde_context(self, query: str, config: Any = None) -> str:
-        """[HyDE] 生成假设性审计口径"""
-        from app.core.llm_provider import llm_provider
-        
-        hyde_prompt = [
-            ("system", "你是一位资深的医保审计专家。请针对用户的问题，生成一段专业的审计口径描述。内容应包含可能涉及的物理指标（如金额、天数、频次）和逻辑特征，字数在 100 字以内。"),
-            ("human", f"审计任务：{query}")
-        ]
-        
-        try:
-            response = await llm_provider.chat(role="planner_light", messages=hyde_prompt, config=config)
-            return str(response.content)
-        except Exception as e:
-            logger.warning(f"HyDE 生成失败: {e}")
-            return ""
+        """[HyDE] 委托 rag_utils 单一事实源生成假设性审计口径 (共享 planner_light 与超时兜底)"""
+        from app.core.memory.rag_utils import generate_hyde_document
+
+        doc = await generate_hyde_document(query, config=config)
+        return doc or ""
 
     @staticmethod
     def _should_use_hyde(query: str, use_hyde: Optional[bool]) -> bool:
@@ -126,16 +117,16 @@ class SemanticMemory:
         self,
         query: str,
         limit: int = 12,
-        use_hyde: Optional[bool] = None,
+        use_hyde: bool = False,
         config: Any = None,
         tenant_id: str = "default",
         storage: Optional[VectorStorage] = None,
     ) -> List[MemoryItem]:
         """
-        语义召回核心：HyDE 混合检索 + 动态弹性阈值。
+        语义召回核心：默认纯检索（零隐式 LLM 调用），仅在显式 use_hyde=True 时触发 HyDE 增强。
         """
         search_query = query
-        if self._should_use_hyde(query, use_hyde):
+        if use_hyde:
             logger.info(f"🧠 [SemanticMemory] 启动 HyDE 推理增强...")
             hyde_context = await self._generate_hyde_context(query, config)
             if hyde_context:

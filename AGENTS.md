@@ -1,6 +1,6 @@
 # AGENTS.md — Argus-Agent 仓库宪法
 
-FastAPI + LangGraph 多智能体医保智能审计系统（`app/api` 薄控制器 → `app/orchestration` 推理流 → `app/infra` ClickHouse/Neo4j/模型路由 → `app/reporting` 渲染）。**最高风险区 = Text-to-SQL 静态 AST 安全门禁、审计原型路由（`ArchetypeRegistry`）、确定性数据对账与出站内容边界（`app/api/egress`）**。
+FastAPI + LangGraph 多智能体医保智能审计与法律推理系统（`app/api` 薄控制器 → `domains/hsa/orchestration` & `domains/legal` 推理流 → `app/infra` & `domains/hsa/infra` 数据库/模型路由 → `domains/hsa/reporting` 渲染，通用抽象底座见 `cores/`）。**最高风险区 = Text-to-SQL 静态 AST 安全门禁、审计原型路由（`ArchetypeRegistry`）、确定性数据对账与出站内容边界（`app/api/egress`）**。
 
 本文件是唯一权威宪法，冲突时以本文件为准；指针所指详情不在此复读。
 
@@ -25,7 +25,7 @@ FastAPI + LangGraph 多智能体医保智能审计系统（`app/api` 薄控制�
 | 规则/拒答套件 | `pytest -m "rules or refusal" -o "addopts="` | 意图路由与安全拦截快速验证 |
 | 静态质量审计 | `python scripts/code_quality_audit.py` | 长文件、静默异常与复杂度检查 |
 | CI 门禁评测 | `python scripts/run_ci_eval.py --mode local` | 本地端到端门禁回归 |
-| 工具链体检 | `python tools/dev_toolkit.py --help` | 确认 `db/model/graph/log` 统一 CLI 就绪 |
+| 工具链体检 | `python tools/dev_toolkit.py --help` | 确认 `db/model/graph/log/milvus` 统一 CLI 就绪 |
 
 ## 三、按需指针目录（Single Source of Truth）
 

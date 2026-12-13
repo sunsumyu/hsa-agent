@@ -25,14 +25,14 @@
 ### 3. 相对日期绝对化、Scope 隔离与冲突消解
 - **相对日期归一化**：入库前幂等补注绝对日期（如 `上个月(2026-11)`），防止跨月召回失真 → [date_normalizer.py](../app/core/memory/date_normalizer.py)
 - **多租户与用户 Scope 隔离**：写入区分 `scope="user"` / `"tenant"`，召回端通过 `MemoryHub._filter_by_scope()` 过滤他人的个人偏好 → [manager.py](../app/core/memory/manager.py)
-- **时间戳 + 可信度权重联合消解**：同 `(entity, attribute)` 冲突按 `confidence * exp(-0.05 * days_passed)` 裁决，胜出者软覆写旧记录（`is_superseded=True` 保留溯源），特例覆盖通则 → [conflict_arbiter.py](../app/core/memory/conflict_arbiter.py)、[hybrid_reranker.py](../app/core/memory/hybrid_reranker.py)
+- **时间戳 + 特例/极性联合消解 + 时间衰减精排**：同 `(entity, attribute)` 冲突由 `MemoryConflictArbiter` 基于时间戳、特例覆盖通则与正反极性裁决，胜出者软覆写旧记录（`is_superseded=True` 保留溯源）；召回精排阶段由 `HybridReranker` 计算时间衰减权重（`exp(-0.05 * days)`） → [conflict_arbiter.py](../app/core/memory/conflict_arbiter.py)、[hybrid_reranker.py](../app/core/memory/hybrid_reranker.py)
 
 ---
 
 ## 二、工作模式与路由：规则先行、克制拆分子智能体
 
 ### 1. ReAct + Plan-Execute + Workflow 三合一
-- **Workflow（外层硬化主干）**：`ALIGNER → 路由 → 固化 → REPORTER` 确定性主链 → [agent_graph.py](../domains/hsa/orchestration/agent_graph.py)
+- **Workflow（外层硬化主干）**：`ALIGNER → PLANNER / MULTI_AGENT_HUB → SQLEXEC ⇄ CRITIC → CONSOLIDATOR → REPORTER` 确定性主链 → [agent_graph.py](../domains/hsa/orchestration/agent_graph.py)
 - **Plan-Execute（中层拆解）**：`PlannerAgent` 与 `DynamicSupervisor` 先规划子任务契约再分发 → [planner_agent.py](../domains/hsa/agents/planner_agent.py)、[dynamic_supervisor.py](../domains/hsa/multi_agent/dynamic_supervisor.py)
 - **ReAct（内层循环）**：`SQLEXEC` 内按报错/结果边推理边调工具（受步数与震荡检测保护）
 
