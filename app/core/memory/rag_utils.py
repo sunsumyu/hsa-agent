@@ -5,6 +5,7 @@ app/core/memory/rag_utils.py
 支持标题路径感知分割与 CJK Token 精准估算
 """
 
+import asyncio
 import re
 from typing import Any, Dict, List, Optional
 from loguru import logger
@@ -17,11 +18,18 @@ from app.core.memory.markdown_chunker import (
     approx_token_len,
 )
 
+_MQE_PREFIX_RE = re.compile(r"^(?:查询\s*\d+\s*[:：]|Query\s*\d+\s*[:：]|\d+\s*[.、:：])\s*", re.IGNORECASE)
+
+
+def _clean_mqe_line(line: str) -> str:
+    return _MQE_PREFIX_RE.sub("", line.strip("-• \t")).strip()
+
 
 async def generate_mqe_queries(
     query: str,
     n: int = 3,
     *,
+    timeout: float = 5.0,
     config: Optional[Any] = None,
     state: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
@@ -34,10 +42,16 @@ async def generate_mqe_queries(
             ("system", f"你是一位医保审计专家。请针对用户的原始查询，生成 {n} 个语义等价但表述不同的专业审计查询。要求：使用中文，简短专业，涵盖可能的业务别名。"),
             ("human", f"原始查询：{query}"),
         ]
-        response = await llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state)
+        response = await asyncio.wait_for(
+            llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state),
+            timeout=timeout,
+        )
         text = str(response.content)
-        lines = [re.sub(r'^\d+\.\s*', '', ln.strip("- \t")) for ln in text.splitlines()]
+        lines = [_clean_mqe_line(ln) for ln in text.splitlines()]
         return [ln for ln in lines if ln][:n]
+    except asyncio.TimeoutError:
+        logger.warning(f"MQE 扩展超时 ({timeout}s)，降级跳过")
+        return []
     except Exception as e:
         logger.warning(f"MQE 扩展失败: {e}")
         return []
@@ -46,6 +60,7 @@ async def generate_mqe_queries(
 async def generate_hyde_document(
     query: str,
     *,
+    timeout: float = 5.0,
     config: Optional[Any] = None,
     state: Optional[Dict[str, Any]] = None,
 ) -> Optional[str]:
@@ -58,8 +73,14 @@ async def generate_hyde_document(
             ("system", "根据用户提出的审计问题，先写一段可能的违规事实描述或政策条文原文（不要包含分析过程），用于向量检索。"),
             ("human", f"问题：{query}\n请直接输出一段客观、包含关键术语的专业段落。"),
         ]
-        response = await llm_provider.chat(role="coder_light", messages=prompt, config=config, state=state)
+        response = await asyncio.wait_for(
+            llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state),
+            timeout=timeout,
+        )
         return str(response.content)
+    except asyncio.TimeoutError:
+        logger.warning(f"HyDE 生成超时 ({timeout}s)，降级跳过")
+        return None
     except Exception as e:
         logger.warning(f"HyDE 生成失败: {e}")
         return None

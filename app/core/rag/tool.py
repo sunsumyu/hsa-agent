@@ -5,6 +5,7 @@ app/core/rag/tool.py
 提供多模态文档载入、结构化检索与知识管理能力。
 """
 
+import asyncio
 import os
 from typing import List, Dict, Any, Optional
 from loguru import logger
@@ -82,27 +83,44 @@ class RAGTool:
             render_rag_report,
         )
         
-        # 1. 构造扩展查询列表
+        # 1. 并发构造扩展查询列表 (MQE + HyDE 并行，单路异常不影响其他路)
         expansions = [query]
+        expansion_tasks = []
         if enable_mqe:
-            mqe_list = await generate_mqe_queries(query)
-            expansions.extend(mqe_list)
+            expansion_tasks.append(("mqe", generate_mqe_queries(query)))
         if enable_hyde:
-            hyde_doc = await generate_hyde_document(query)
-            if hyde_doc: expansions.append(hyde_doc)
-            
+            expansion_tasks.append(("hyde", generate_hyde_document(query)))
+        if expansion_tasks:
+            task_results = await asyncio.gather(
+                *(coro for _, coro in expansion_tasks),
+                return_exceptions=True,
+            )
+            for (kind, _), res in zip(expansion_tasks, task_results):
+                if isinstance(res, Exception):
+                    logger.warning(f"⚠️ [RAGTool] {kind.upper()} 扩展异常降级: {res}")
+                    continue
+                if kind == "mqe" and res:
+                    expansions.extend(res)
+                elif kind == "hyde" and res:
+                    expansions.append(res)
+
         # 去重
         expansions = list(dict.fromkeys(expansions))
         logger.info(f"🔍 [RAGTool] 执行扩展检索，查询数: {len(expansions)}")
 
-        # 2. 多路 Dense 粗排召回
+        # 2. 多路 Dense 并发粗排召回 (保序汇总，单路失败降级跳过)
         pool_limit = limit * candidate_pool_multiplier
+        clean_queries = [preprocess_markdown_for_embedding(q) for q in expansions]
+        recall_results = await asyncio.gather(
+            *(memory_hub.semantic.recall(cq, limit=pool_limit) for cq in clean_queries),
+            return_exceptions=True,
+        )
         dense_ranked_lists = []
         all_hits = []
-        
-        for q in expansions:
-            clean_q = preprocess_markdown_for_embedding(q)
-            hits = await memory_hub.semantic.recall(clean_q, limit=pool_limit)
+        for idx, hits in enumerate(recall_results):
+            if isinstance(hits, Exception):
+                logger.warning(f"⚠️ [RAGTool] 第 {idx + 1} 路 Dense 召回失败降级: {hits}")
+                continue
             if hits:
                 dense_ranked_lists.append(hits)
                 all_hits.extend(hits)

@@ -142,9 +142,13 @@ class SemanticMemory:
                 search_query = f"{query} {hyde_context}"
                 logger.info(f"🔍 [SemanticMemory] 混合查询载荷 (前50字): {search_query[:50]}...")
         
-        # 1. 向量召回 (优先使用租户分片存储)
+        # 1. 向量召回 (按调用方 limit 动态分配向量召回与图谱补齐坑位，保留最多 5 个图谱位)
+        effective_limit = max(int(limit), 1)
+        kg_reserve = min(5, max(effective_limit // 3, 1)) if effective_limit >= 3 else 0
+        vec_limit = effective_limit - kg_reserve
+
         target_storage = storage or self.storage
-        results = await target_storage.search(search_query, limit=10, tenant_id=tenant_id)
+        results = await target_storage.search(search_query, limit=vec_limit, tenant_id=tenant_id)
         
         # 2. [V178.9] 图谱增强：补齐确定性语义断层
         # 针对医保高频词（妇科、性别、团伙等）进行实体扩张
@@ -158,21 +162,23 @@ class SemanticMemory:
                     if kw in desc:
                         expanded_canonicals.append(entry["canonical"])
         
-        # 3. 合并与去重 (总上限控制在 15 以内)
+        # 3. 合并与去重 (总上限严格受 effective_limit 控制)
         existing_canonicals = {r.metadata.get("canonical") for r in results if r.metadata.get("canonical")}
         unique_extras = [ec for ec in expanded_canonicals if ec not in existing_canonicals]
         
         # 补齐逻辑：如果图谱发现了缺失的核心字段，构造虚拟 MemoryItem 注入
-        for extra in unique_extras[:5]: # 最多补 5 个
+        for extra in unique_extras[:kg_reserve]:
             # 查找原始条目以获取描述
             full_entry = next((e for e in field_kg._registry if e["canonical"] == extra), None)
             if full_entry:
                 results.append(MemoryItem(
                     content=f"字段: {extra} | 描述: {full_entry.get('desc')}",
+                    memory_type="semantic",
+                    importance=1.0,
                     metadata={"canonical": extra, "source": "knowledge_graph", "importance": 1.0}
                 ))
 
-        return results[:15]
+        return results[:effective_limit]
 
     async def learn(self, content: str, topic: str = "general", importance: float = 0.8, metadata: Dict[str, Any] = None):
         """将新知识固化到向量存储，支持携带结构化元数据"""

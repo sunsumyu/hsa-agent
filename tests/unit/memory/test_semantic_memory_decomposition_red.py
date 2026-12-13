@@ -62,3 +62,55 @@ def test_faiss_vector_adapter_fallback():
         k=2,
     )
     assert docs == []
+
+
+def test_memory_item_default_importance():
+    """验证 MemoryItem 未显式传入 importance 时默认为 0.5（低于法规 0.9 / 经验 0.8）"""
+    from app.core.memory.base import MemoryItem
+
+    item = MemoryItem(content="测试记忆", memory_type="semantic")
+    assert item.importance == 0.5
+
+
+@pytest.mark.asyncio
+async def test_semantic_memory_recall_respects_limit_and_kg_injection(monkeypatch):
+    """验证 SemanticMemory.recall 按 limit 分配向量/图谱坑位，且图谱补齐项合法"""
+    from app.core.memory import types as _types  # noqa: F401
+    from app.core.memory.base import MemoryItem
+    from app.core.memory.types import semantic as semantic_mod
+
+    class _FakeStorage:
+        def __init__(self):
+            self.last_limit = None
+
+        async def search(self, query, limit=10, tenant_id=None):
+            self.last_limit = limit
+            return [
+                MemoryItem(content=f"vec-{i}", memory_type="semantic", metadata={"canonical": f"v{i}"})
+                for i in range(limit)
+            ]
+
+    fake_registry = [
+        {"canonical": f"kg_{i}", "desc": f"性别异常字段 {i}"} for i in range(6)
+    ]
+    monkeypatch.setattr(semantic_mod.field_kg, "_registry", fake_registry)
+
+    storage = _FakeStorage()
+    mem = semantic_mod.SemanticMemory(storage=storage)
+    results = await mem.recall("性别 异常", limit=15)
+
+    # limit=15 -> kg_reserve=min(5, 15//3)=5, vec_limit=10
+    assert storage.last_limit == 10
+    assert len(results) == 15
+    kg_items = [r for r in results if r.metadata.get("source") == "knowledge_graph"]
+    assert len(kg_items) == 5
+    for item in kg_items:
+        assert item.memory_type == "semantic"
+        assert item.importance == 1.0
+        assert item.metadata.get("importance") == 1.0
+
+    # limit=2 -> kg_reserve=0, vec_limit=2
+    results_small = await mem.recall("性别 异常", limit=2)
+    assert storage.last_limit == 2
+    assert len(results_small) == 2
+    assert all(r.metadata.get("source") != "knowledge_graph" for r in results_small)
