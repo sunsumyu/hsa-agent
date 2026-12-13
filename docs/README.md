@@ -83,10 +83,14 @@
 | 文档 | 核心内容摘要 |
 | :--- | :--- |
 | [ARGUS_PROJECT_DESIGN_ARCHITECTURE_AND_INTERVIEW_HANDBOOK.md](ARGUS_PROJECT_DESIGN_ARCHITECTURE_AND_INTERVIEW_HANDBOOK.md) | 全景架构设计、高频核心 30 题标准回答与原理拆解、真实代码反模式、算法与底层机制 |
-| [RECENT_INTERVIEW_QA_DEEP_DIVE.md](RECENT_INTERVIEW_QA_DEEP_DIVE.md) | 近期实战面试 7 大高频追问深度复盘（小模型偏移、前置归一化、向量库选型、Rerank、SDD/TDD、手写引擎、协议异构） |
+| [RECENT_INTERVIEW_QA_DEEP_DIVE.md](RECENT_INTERVIEW_QA_DEEP_DIVE.md) | 近期实战面试 8 大高频追问深度复盘（小模型偏移、前置归一化、向量库选型、Rerank、SDD/TDD、手写引擎、协议异构、Planner 双态规划） |
+| [INTERVIEW_NOTES_EMBEDDING_MEMORY_AND_PLANNER.md](INTERVIEW_NOTES_EMBEDDING_MEMORY_AND_PLANNER.md) | Embedding 选型实测（384/512/768 维对比）、4 层经验沉淀与防污染加固、`schema_hash` 原子写与 Planner 三级漏斗面试学习笔记 |
 | [INTERVIEW_GUIDE_LANGSMITH_AND_LANGGRAPH_SUBGRAPHS.md](INTERVIEW_GUIDE_LANGSMITH_AND_LANGGRAPH_SUBGRAPHS.md) | 可观测数据飞轮与 LangGraph `execution_subgraph` 状态隔离演进实战 |
 | [AGENT_ENGINEERING_KEY_POINTS_AND_ARGUS_MAPPING.md](AGENT_ENGINEERING_KEY_POINTS_AND_ARGUS_MAPPING.md) | Agent 工程实战七大关键点与 Argus-Agent 源码/护栏/取舍边界全量对照图 |
 | [TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md) | 针对 4 类目标 JD + 2026-12-13 外网真实面经（小红书/牛客/GitHub等）的 20 道高频题、来源日期标签与 ReAct 手撕代码模板 |
+| [RAG_MQE_HYDE_DEBUGGING_AND_INTERVIEW_NOTES.md](RAG_MQE_HYDE_DEBUGGING_AND_INTERVIEW_NOTES.md) | RAG 扩写检索（MQE/HyDE/RRF/Rerank）真实排障、双重 HyDE 根治、消融实证与 60 秒面试 STAR 模板 |
+| [EMBEDDING_AND_RAG_EVAL_INTERVIEW_NOTES.md](EMBEDDING_AND_RAG_EVAL_INTERVIEW_NOTES.md) | 双项目 Embedding 配置化改造、60,201 条全量法规库重建踩坑复盘、5 组实测数据与高频面试 Q&A |
+| [INTERVIEW_CASE_STUDY_LAW_PDF_OCR_AND_DOC_AUDIT.md](INTERVIEW_CASE_STUDY_LAW_PDF_OCR_AND_DOC_AUDIT.md) | 千级法律 PDF OCR 清洗、双栏切偏根治、页眉页脚聚类防误删与全仓文档治理实战复盘（含 5 道高频 Q&A） |
 | [html/interview_guide.md](../html/interview_guide.md) | 本地交互式面试准备网页（`html/interview_prep.html`）使用说明 |
 
 ### 5. 核心技术规范（SPECs）、重构指南与 ADR

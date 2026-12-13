@@ -30,9 +30,9 @@ class PerceptualMemory:
             from sentence_transformers import SentenceTransformer
             logger.info("📡 [PerceptualMemory] 正在通过物理镜像站 (hf-mirror.com) 下载/加载感知模型...")
             
-            # 使用正确的短名称，否则库会找不到核心配置文件并抛出假连接错误
-            self._clip_model = SentenceTransformer('clip-ViT-B-32')
-            logger.info("✅ [PerceptualMemory] 多模态感知模型 (clip-ViT-B-32) 物理挂载成功。")
+            clip_model_name = os.getenv("CLIP_EMBED_MODEL", "").strip() or "clip-ViT-B-32"
+            self._clip_model = SentenceTransformer(clip_model_name)
+            logger.info(f"✅ [PerceptualMemory] 多模态感知模型 ({clip_model_name}) 物理挂载成功。")
         except Exception as e:
             logger.warning(f"⚠️ [PerceptualMemory] 感知模型 (CLIP) 物理加载失败，已自动降级为纯文本模式。原因: {str(e)[:100]}")
             self._clip_model = None

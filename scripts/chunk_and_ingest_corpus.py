@@ -18,7 +18,7 @@ sys.path.append(os.path.abspath("."))
 os.environ["DISABLE_LOCAL_EMBEDDING"] = "false"
 os.environ["HF_HUB_OFFLINE"] = "0"
 
-from sentence_transformers import SentenceTransformer
+from app.core.memory.embedding import embedding_engine
 from app.core.memory.storage.vector import VectorStorage
 from app.core.memory.base import MemoryItem
 from app.core.rag.citation_ledger import extract_law_and_article, make_content_hash
@@ -26,17 +26,6 @@ from app.core.rag.citation_ledger import extract_law_and_article, make_content_h
 INPUT_CORPUS_FILE = "data/knowledge_base/regulations/official_hsa_regulations_corpus.md"
 MASSIVE_STORAGE_DIR = "data/official_vector_storage"
 CHUNKS_JSON_EXPORT = "data/knowledge_base/regulations/official_chunks_preview.json"
-
-class RealEmbedder:
-    def __init__(self):
-        print("   -> 正在激活本地 SentenceTransformer 嵌入引擎 (384维)...")
-        self.model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
-
-    def embed_query(self, text: str):
-        return self.model.encode(text).tolist()
-
-    def embed_documents(self, texts):
-        return self.model.encode(texts).tolist()
 
 
 def _build_chunk_record(
@@ -155,15 +144,14 @@ async def main():
 
     # 3. 初始化向量数据库并将切块灌库
     print("\n" + "-" * 80)
-    print(f"💾 【向量化灌库】正在为这 {len(raw_chunks)} 块切片批量生成 384 维向量并落盘...")
+    print(f"💾 【向量化灌库】正在使用 {embedding_engine.model_name} 为 {len(raw_chunks)} 块切片批量生成向量并落盘...")
     print("-" * 80)
 
     import shutil
     if os.path.exists(MASSIVE_STORAGE_DIR):
         shutil.rmtree(MASSIVE_STORAGE_DIR)
 
-    embedder = RealEmbedder()
-    storage = VectorStorage(storage_dir=MASSIVE_STORAGE_DIR, embeddings=embedder)
+    storage = VectorStorage(storage_dir=MASSIVE_STORAGE_DIR, embeddings=embedding_engine)
 
     items = [_build_memory_item(idx, c) for idx, c in enumerate(raw_chunks)]
 
@@ -180,15 +168,16 @@ async def main():
     for s_idx in samples_to_show:
         if s_idx < len(storage.items):
             item = storage.items[s_idx]
-            # 从 FAISS 索引里把这个 chunk 对应的真实 384 维向量捞出来展示前 8 位
+            # 从 FAISS 索引里把这个 chunk 对应的真实向量捞出来展示前 5 位
             faiss_vec = storage.index.reconstruct(s_idx)
-            
+            vec_dim = len(faiss_vec)
+
             print(f"\n📦 ------------------ 【向量库切片 (Chunk #{s_idx + 1:03d})】 ------------------")
             print(f"   📌 归属大编:   {item.metadata.get('part')}")
             print(f"   📌 归属章节:   {item.metadata.get('chapter')}")
             print(f"   📌 条款标题:   {item.metadata.get('title')}")
             print(f"   📏 切片字数:   {item.metadata.get('char_count')} 个汉字")
-            print(f"   🔢 384维向量:  [{faiss_vec[0]:.4f}, {faiss_vec[1]:.4f}, {faiss_vec[2]:.4f}, {faiss_vec[3]:.4f}, {faiss_vec[4]:.4f} ... 共384位]")
+            print(f"   🔢 {vec_dim}维向量:  [{faiss_vec[0]:.4f}, {faiss_vec[1]:.4f}, {faiss_vec[2]:.4f}, {faiss_vec[3]:.4f}, {faiss_vec[4]:.4f} ... 共{vec_dim}位]")
             print(f"   📄 切片正文摘录:\n      \"{item.content[:140].strip()}...\"")
             print("   ----------------------------------------------------------------------")
 

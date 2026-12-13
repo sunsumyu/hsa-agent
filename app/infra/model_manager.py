@@ -61,14 +61,10 @@ class ModelManager:
 
     @property
     def local_embedder(self):
-        """延迟加载本地嵌入式语义模型"""
+        """延迟获取全局统一嵌入引擎（复用 app.core.memory.embedding.embedding_engine）。"""
         if self._local_embedder is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-                self._local_embedder = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
-                logger.info("✅ [本地模型] 已延迟加载嵌入式语义路由引擎 (MiniLM-L12)")
-            except Exception as e:
-                logger.warning(f"本地语义模型加载失败: {e}，将回退至通用模式")
+            from app.core.memory.embedding import embedding_engine
+            self._local_embedder = embedding_engine
         return self._local_embedder
 
     def classify_complexity_locally(self, text: str) -> str:

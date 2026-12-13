@@ -73,12 +73,16 @@ async def test_human_approval_node_suspension_contract():
         assert patch.get("next_step") == "AWAITING_REVISION"
         assert "已挂起" in patch.get("error_log", "")
 
-        # 任务池断言：任务已进入池中
+        # 任务池断言：任务已进入池中，并生成三段式交接摘要
         task = mock_pool.get_task("audit-test-session-001")
         assert task is not None
         assert task["status"] == "PENDING"
         assert task["risk_score"] == 0.95
-        assert task["reason"] == "触发高危跨期报销红线"
+        assert "触发高危跨期报销红线" in task["reason"]
+        assert "【核查目标】查询某医院违规结算总额" in task["reason"]
+        assert "【已完成】" in task["reason"]
+        assert "【待办指引】" in task["reason"]
+        assert patch.get("metadata", {}).get("hitl_handoff") == task["reason"]
     finally:
         agent_graph.task_pool = orig_pool
 

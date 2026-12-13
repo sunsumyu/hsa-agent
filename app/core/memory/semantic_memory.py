@@ -14,6 +14,7 @@ from langchain_core.embeddings import Embeddings
 from loguru import logger
 import math
 from app.core.memory import memory_hub
+from app.core.memory.embedding import LocalEmbeddingEngine, embedding_engine
 from app.infra.redis_client import redis_manager
 from app.core.memory.vector_adapter_factory import get_vector_adapter
 
@@ -51,36 +52,7 @@ def compute_decayed_score(
     return similarity * time_weight
 # from sentence_transformers import SentenceTransformer, util - Lazy loaded below
 
-# ============================================================
-# 1. 核心架构：本地小模型嵌入引擎
-# ============================================================
-
-class LocalEmbeddingEngine(Embeddings):
-    """[V47.7] 本地轻量级向量引擎：实现零成本、离线记忆检索"""
-    def __init__(self, model_name: str = "paraphrase-multilingual-MiniLM-L12-v2"):
-        self.model_name = model_name
-        self.model = None
-        self._load_model()
-
-    def _load_model(self):
-        try:
-            # 优先加载多语言小模型，处理中文医保政策更精准
-            from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(self.model_name)
-            logger.info(f"✅ [延迟加载] 本地记忆引擎加载成功: {self.model_name}")
-        except Exception as e:
-            logger.warning(f"⚠️ 本地模型加载失败（网络或路径问题），已切换至旁路直通模式（跳过向量计算）: {e}")
-            self.model = None
-            # [V81.0] 强制不报错，防止阻塞主流程
-            return
-
-    def embed_query(self, text: str) -> List[float]:
-        if not self.model: return [0.0] * 384
-        return self.model.encode(text).tolist()
-
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        if not self.model: return [[0.0] * 384] * len(texts)
-        return self.model.encode(texts).tolist()
+# 1. 核心架构：统一嵌入引擎已在 app/core/memory/embedding.py 收口，此处仅保留别名导入以兼容旧引用
 
 # ============================================================
 # 2. 数据结构定义
@@ -98,7 +70,7 @@ class MemoryConfig(BaseModel):
     storage_path: str = "data/memory_v2"
     working_capacity: int = 15
     importance_threshold: float = 0.7
-    local_model: str = "paraphrase-multilingual-MiniLM-L12-v2"
+    local_model: Optional[str] = None
 
 # ============================================================
 # 3. 记忆分层实现
@@ -193,7 +165,11 @@ class CognitiveMemoryManager:
     def _init_components(self):
         if self.semantic is None:
             if self._local_engine is None:
-                self._local_engine = LocalEmbeddingEngine(model_name=self.config.local_model)
+                self._local_engine = (
+                    LocalEmbeddingEngine(model_name=self.config.local_model)
+                    if self.config.local_model
+                    else embedding_engine
+                )
             self.semantic = SemanticMemory(self.config.storage_path, self._local_engine)
 
     def add_audit_event(self, content: str, importance: float = 0.5, topic: str = "general"):
