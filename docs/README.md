@@ -86,7 +86,7 @@
 | [RECENT_INTERVIEW_QA_DEEP_DIVE.md](RECENT_INTERVIEW_QA_DEEP_DIVE.md) | 近期实战面试 7 大高频追问深度复盘（小模型偏移、前置归一化、向量库选型、Rerank、SDD/TDD、手写引擎、协议异构） |
 | [INTERVIEW_GUIDE_LANGSMITH_AND_LANGGRAPH_SUBGRAPHS.md](INTERVIEW_GUIDE_LANGSMITH_AND_LANGGRAPH_SUBGRAPHS.md) | 可观测数据飞轮与 LangGraph `execution_subgraph` 状态隔离演进实战 |
 | [AGENT_ENGINEERING_KEY_POINTS_AND_ARGUS_MAPPING.md](AGENT_ENGINEERING_KEY_POINTS_AND_ARGUS_MAPPING.md) | Agent 工程实战七大关键点与 Argus-Agent 源码/护栏/取舍边界全量对照图 |
-| [TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md) | 针对 4 类目标 JD（AI 落地负责人 / Agent 工程 / RAG 评测 / Skill&MCP）的 12 道高频面试题与作答指南 |
+| [TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md](TARGETED_INTERVIEW_QA_FOR_JD_MATCHING.md) | 针对 4 类目标 JD + 2026-12-13 外网真实面经（小红书/牛客/GitHub等）的 20 道高频题、来源日期标签与 ReAct 手撕代码模板 |
 | [html/interview_guide.md](../html/interview_guide.md) | 本地交互式面试准备网页（`html/interview_prep.html`）使用说明 |
 
 ### 5. 核心技术规范（SPECs）、重构指南与 ADR
@@ -94,6 +94,7 @@
 | 文档 | 主题域 | 核心内容摘要 |
 | :--- | :---: | :--- |
 | [neuro_symbolic_guardrails_and_agent_engineering_guide.md](neuro_symbolic_guardrails_and_agent_engineering_guide.md) | 神经符号门禁 | System 1（概率生成）+ System 2（`sqlglot` AST 与形式化代数校验）深度耦合指南 |
+| [AGENT_ENGINEERING_CHECKLIST_2026.md](AGENT_ENGINEERING_CHECKLIST_2026.md) | 架构与可靠性清单 | 基于 8 篇 2026 一线实证文献提炼的 6 大反直觉陷阱表与 20 条二元工程检查清单（含 `0f6e88d` 落地关联） |
 | [ARCHITECTURE_REFACTORING_GUIDE.md](ARCHITECTURE_REFACTORING_GUIDE.md) | 架构与深模块 | 深模块原则落地、职责解耦与防腐接缝设计规范 |
 | [REFACTORING_SPEC_DEEP_MODULES_AND_HELLO_AGENTS.md](REFACTORING_SPEC_DEEP_MODULES_AND_HELLO_AGENTS.md) | TDD 重构规约 | 深模块与 TDD 架构驱动规约（关联单测 `tests/unit/test_refactoring_deep_modules_and_tdd.py`） |
 | [SPEC_MULTITURN_STATE_MACHINE_AND_CONTEXT_GOVERNANCE.md](SPEC_MULTITURN_STATE_MACHINE_AND_CONTEXT_GOVERNANCE.md) | 多轮会话治理 | `SPEC-227`：多轮状态机解耦、原子化指代消解管道与长链上下文脱水规约 |
@@ -138,7 +139,7 @@
 | [tests/eval/README.md](../tests/eval/README.md) | `basic` / `fuzzy` / `refusal` / `rules` / `user_perspective` 五大评测 Suite 与运行控制指南 |
 | [scratch/README.md](../scratch/README.md) | `scratch/` 临时目录规范与受保护基准真值文件说明 |
 | [data/audit_notes.md](../data/audit_notes.md) | 运行时审计笔记与核查记录 |
-| `artifacts/`（`eval_runs/`、`bfcl_reports/`、`gaia_reports/`） | 评测运行快照、BFCL/GAIA 基准报告与离线审计产物输出目录 |
+| `artifacts/`（`eval_runs/`、`bfcl_reports/`、`bfcl_results/`、`gaia_reports/`、`gaia_results/`） | 评测运行快照、BFCL/GAIA 基准报告与离线审计产物输出目录 |
 
 ### 8. 历史归档与早期演进聚合（仅供溯源）
 

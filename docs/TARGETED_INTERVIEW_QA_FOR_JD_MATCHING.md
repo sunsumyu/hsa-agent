@@ -1,6 +1,11 @@
-# 针对性面试题库与高分作答指南（匹配 4 类目标 JD）
+# 针对性面试题库与高分作答指南（匹配 4 类目标 JD + 外网真实面经）
 
-> 本文档结合个人简历（Java 高并发 + Python/LangGraph AI Agent 双栈）与 `argus-agent` 真实工程资产，针对 **AI 落地负责人（20–40K）**、**Agent 开发工程师（15–20K）**、**Agent/RAG/评测（10–15K）** 与 **AI 工作流/Skill 封装（8–13K）** 四类目标岗位，提炼 **12 道高频核心面试题** 与可直接复用的作答框架。
+> 本文档结合个人简历（Java 高并发 + Python/LangGraph AI Agent 双栈）与 `argus-agent` / `qa` 真实工程资产，针对 **AI 落地负责人（20–40K）**、**Agent 开发工程师（15–20K）**、**Agent/RAG/评测（10–15K）** 与 **AI 工作流/Skill 封装（8–13K）** 四类目标岗位，整理 **20 道高频核心面试题（含手撕代码模板）** 与可直接复用的作答框架。
+>
+> **来源标签说明（便于区分原创题与外网检索真题）**：
+> - `[原有-JD定制 · 2026-12-10]`：基于 4 类目标 JD 与简历原创提炼
+> - `[原有-仓库核验 · 2026-12-12]`：对照 `argus-agent` / `qa` 真实源码核验与深挖补充
+> - `[外网真题 · 2026-12-13]`：2026-12-13 检索自小红书、牛客网、GitHub、CSDN、博客园、腾讯云开发者社区等公开面经
 >
 > 🔗 配套基础题库：[ARGUS_PROJECT_DESIGN_ARCHITECTURE_AND_INTERVIEW_HANDBOOK.md](ARGUS_PROJECT_DESIGN_ARCHITECTURE_AND_INTERVIEW_HANDBOOK.md) ｜ [RECENT_INTERVIEW_QA_DEEP_DIVE.md](RECENT_INTERVIEW_QA_DEEP_DIVE.md) ｜ [docs/README.md](README.md)
 
@@ -9,30 +14,42 @@
 ## 目录
 
 ### 模块 A：AI 落地负责人（JD 4 · 20–40K 核心必考）
-- [Q1. Codex / Cursor / Claude Code 是怎么“读仓库、改多文件、跑测试”的？](#q1-codex--cursor--claude-code-是怎么读仓库改多文件跑测试的)
-- [Q2. 为什么写 `AGENTS.md`？怎么划定“AI 能自己干什么、什么必须人审”的边界？](#q2-为什么写-agentsmd怎么划定ai-能自己干什么什么必须人审的边界)
-- [Q3. 怎么把 AI 编程 Agent 挂进 Git / CI/CD 流水线，防止在团队里越改越乱？](#q3-怎么把-ai-编程-agent-挂进-git--cicd-流水线防止在团队里越改越乱)
-- [Q4. 怎么把方法复制到产品、运营、客服、财务等非研发部门，并算清 ROI？](#q4-怎么把方法复制到产品运营客服财务等非研发部门并算清-roi)
-- [Q5. 请讲一个真实案例：原来怎么做、接 AI 后怎么做、省了多少时间？](#q5-请讲一个真实案例原来怎么做接-ai-后怎么做省了多少时间)
+- [Q1. Codex / Cursor / Claude Code 是怎么“读仓库、改多文件、跑测试”的？](#q1-codex--cursor--claude-code-是怎么读仓库改多文件跑测试的) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 小红书/CSDN · 2026-12-13]`
+- [Q2. 为什么写 `AGENTS.md`？怎么划定“AI 能自己干什么、什么必须人审”的边界？](#q2-为什么写-agentsmd怎么划定ai-能自己干什么什么必须人审的边界) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 博客园/CSDN · 2026-12-13]`
+- [Q3. 怎么把 AI 编程 Agent 挂进 Git / CI/CD 流水线，防止在团队里越改越乱？](#q3-怎么把-ai-编程-agent-挂进-git--cicd-流水线防止在团队里越改越乱) `[原有-JD定制 · 2026-12-10]` `[原有-仓库核验 · 2026-12-12]`
+- [Q4. 怎么把方法复制到产品、运营、客服、财务等非研发部门，并算清 ROI？](#q4-怎么把方法复制到产品运营客服财务等非研发部门并算清-roi) `[原有-JD定制 · 2026-12-10]`
+- [Q5. 请讲一个真实案例：原来怎么做、接 AI 后怎么做、省了多少时间？](#q5-请讲一个真实案例原来怎么做接-ai-后怎么做省了多少时间) `[原有-JD定制 · 2026-12-10]`
 
 ### 模块 B：Agent 编排、稳定性与安全出口（JD 1 · 15–20K / JD 2 必考）
-- [Q6. LangGraph 多智能体怎么保证“稳定可控”，不进入死循环？Checkpointer 怎么用？](#q6-langgraph-多智能体怎么保证稳定可控不进入死循环checkpointer-怎么用)
-- [Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？](#q7-模型-json-截断工具调用失败或生成错误-sql-怎么办)
-- [Q8. FastAPI + SSE 流式输出时，如何防止内部思维链、表名或 SQL 泄露给普通用户？](#q8-fastapi--sse-流式输出时如何防止内部思维链表名或-sql-泄露给普通用户)
+- [Q6. LangGraph 多智能体怎么保证“稳定可控”，不进入死循环？Checkpointer 怎么用？](#q6-langgraph-多智能体怎么保证稳定可控不进入死循环checkpointer-怎么用) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 牛客/小红书 · 2026-12-13]`
+- [Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？](#q7-模型-json-截断工具调用失败或生成错误-sql-怎么办) `[原有-JD定制 · 2026-12-10]` `[原有-仓库核验 · 2026-12-12]` `[外网高频 · 牛客/CSDN · 2026-12-13]`
+- [Q8. FastAPI + SSE 流式输出时，如何防止内部思维链、表名或 SQL 泄露给普通用户？](#q8-fastapi--sse-流式输出时如何防止内部思维链表名或-sql-泄露给普通用户) `[原有-JD定制 · 2026-12-10]` `[原有-仓库核验 · 2026-12-12]`
 
 ### 模块 C：RAG 调优、上下文工程与离线评测（JD 2 · 10–15K / JD 1/4 重点）
-- [Q9. 企业知识库 RAG 怎么解决“召回不准”和“上下文溢出”？](#q9-企业知识库-rag-怎么解决召回不准和上下文溢出)
-- [Q10. 如何证明你的 Agent 不是“Demo 级”？可观测与离线评测体系怎么建？](#q10-如何证明你的-agent-不是demo-级可观测与离线评测体系怎么建)
+- [Q9. 企业知识库 RAG 怎么解决“召回不准”和“上下文溢出”？](#q9-企业知识库-rag-怎么解决召回不准和上下文溢出) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 小红书/牛客 · 2026-12-13]`
+- [Q10. 如何证明你的 Agent 不是“Demo 级”？可观测与离线评测体系怎么建？](#q10-如何证明你的-agent-不是demo-级可观测与离线评测体系怎么建) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 小红书/牛客 · 2026-12-13]`
 
 ### 模块 D：Skill/MCP 封装与 Java/Python 跨栈集成（JD 3 / JD 1/4 加分项）
-- [Q11. Skill、MCP 和普通 Function Calling 有什么区别？如何做权限与复用设计？](#q11-skillmcp-和普通-function-calling-有什么区别如何做权限与复用设计)
-- [Q12. Python AI Agent 如何无缝集成到企业现有的 Java 微服务架构中？](#q12-python-ai-agent-如何无缝集成到企业现有的-java-微服务架构中)
+- [Q11. Skill、MCP 和普通 Function Calling 有什么区别？如何做权限与复用设计？](#q11-skillmcp-和普通-function-calling-有什么区别如何做权限与复用设计) `[原有-JD定制 · 2026-12-10]` `[外网高频 · 小红书/腾讯云 · 2026-12-13]`
+- [Q12. Python AI Agent 如何无缝集成到企业现有的 Java 微服务架构中？](#q12-python-ai-agent-如何无缝集成到企业现有的-java-微服务架构中) `[原有-JD定制 · 2026-12-10]` `[原有-仓库核验 · 2026-12-12]`
+
+### 模块 E：外网真实面经新增真题（2026-12-13 检索补充）
+- [Q13. 小白用 Dify/Coze 聊两天也能搭出 Demo，专业 Agent 工程师的核心壁垒在哪里？](#q13-小白用-difycoze-聊两天也能搭出-demo专业-agent-工程师的核心壁垒在哪里) `[外网真题 · 牛客网 · 2026-12-13]`
+- [Q14. Cursor 和 Claude Code / Codex CLI 底层机制有什么区别？分别在什么场景用？](#q14-cursor-和-claude-code--codex-cli-底层机制有什么区别分别在什么场景用) `[外网真题 · 小红书/CSDN/博客园 · 2026-12-13]`
+- [Q15. 上下文一压缩，Agent 就不稳定、漏传参数或丢实体 ID，怎么排查解决？](#q15-上下文一压缩agent-就不稳定漏传参数或丢实体-id怎么排查解决) `[外网真题 · 牛客网/CSDN · 2026-12-13]`
+- [Q16. 接了 30+ 个内部 API / MCP 工具后，模型频繁选错工具且 Schema 吃光 Token 怎么办？](#q16-接了-30-个内部-api--mcp-工具后模型频繁选错工具且-schema-吃光-token-怎么办) `[外网真题 · GitHub/CSDN · 2026-12-13]`
+- [Q17. 历史记忆冲突、或存了“上个月”等相对时间导致跨月召回出错怎么办？](#q17-历史记忆冲突或存了上个月等相对时间导致跨月召回出错怎么办) `[外网真题 · 小红书/GitHub · 2026-12-13]`
+- [Q18. 多智能体串行 P95 延迟太高怎么压？服务端 KV Prefix Cache 怎么防击穿？](#q18-多智能体串行-p95-延迟太高怎么压服务端-kv-prefix-cache-怎么防击穿) `[外网真题 · 牛客/开源中国 · 2026-12-13]`
+- [Q19. 前端狂点重发、弱网断线、下游 `429` 限流及模糊提问反问策略怎么做？](#q19-前端狂点重发弱网断线下游-429-限流及模糊提问反问策略怎么做) `[外网真题 · 小红书/牛客 · 2026-12-13]`
+- [Q20. 现场手撕代码：纯 Python 手写最小可控 ReAct Loop（带防死循环与异常回填）](#q20-现场手撕代码纯-python-手写最小可控-react-loop带防死循环与异常回填) `[外网真题 · 小红书/大厂一面 · 2026-12-13]`
 
 ---
 
 ## 模块 A：AI 落地负责人（JD 4 · 20–40K 核心必考）
 
 ### Q1. Codex / Cursor / Claude Code 是怎么“读仓库、改多文件、跑测试”的？
+
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 小红书 / CSDN · 2026-12-13]`
 
 **考察意图**：判断你是否真正理解 Coding Agent 的底层工作机制，而不是只把它当黑盒聊天框用。
 
@@ -50,6 +67,8 @@
 
 ### Q2. 为什么写 `AGENTS.md`？怎么划定“AI 能自己干什么、什么必须人审”的边界？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 博客园 / CSDN · 2026-12-13]`
+
 **考察意图**：考察工程治理能力——能否用制度和门禁管住 AI 的不确定性，体现“不夸大也不低估 AI”。
 
 **高分作答要点（直接结合本仓库实践）**：
@@ -64,6 +83,8 @@
 ---
 
 ### Q3. 怎么把 AI 编程 Agent 挂进 Git / CI/CD 流水线，防止在团队里越改越乱？
+
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[原有-仓库核验 · 2026-12-12]`
 
 **考察意图**：考察能否从“个人用 Cursor 写代码”升级到“团队级 Git/CI 自动化流水线”。
 
@@ -83,6 +104,8 @@
 
 ### Q4. 怎么把方法复制到产品、运营、客服、财务等非研发部门，并算清 ROI？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]`
+
 **考察意图**：JD 4 最核心的区分度——你不是只服务研发，而是要带动全公司。
 
 **高分作答要点**：
@@ -97,6 +120,8 @@
 ---
 
 ### Q5. 请讲一个真实案例：原来怎么做、接 AI 后怎么做、省了多少时间？
+
+> **来源标签**：`[原有-JD定制 · 2026-12-10]`
 
 **作答模板（基于本仓库真实治理经历，面试可直接套用）**：
 - **背景与痛点（原来怎么做）**：
@@ -115,6 +140,8 @@
 
 ### Q6. LangGraph 多智能体怎么保证“稳定可控”，不进入死循环？Checkpointer 怎么用？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 牛客网 / 小红书 · 2026-12-13]`
+
 **高分作答要点**：
 1. **为什么不用纯 ReAct 自由循环**：纯 ReAct 在复杂企业任务中容易陷入无限调工具、上下文爆炸和目标漂移。我们采用 **“SOP 确定性主干 + 局部有界反思环”**：`Planner → Coder → Critic → Consolidator`。
 2. **防死循环三重保险**：
@@ -127,7 +154,9 @@
 
 ### Q7. 模型 JSON 截断、工具调用失败或生成错误 SQL 怎么办？
 
-> **高频连环追问**：`json-repair` 修完括号后内容不还是残缺的吗？修不了怎么办？语法/AST 状态机受控解码能防截断吗，是不是只针对开源模型？
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[原有-仓库核验 · 2026-12-12]` ｜ `[外网高频 · 牛客网 / CSDN · 2026-12-13]`
+>
+> **高频连环追问**：`json-repair` 修完括号后内容不还是残缺的吗？修不了怎么办？语法/AST 状态机受控解码能防截断吗，是不是只针对开源模型？`argus-agent` 和 `qa` 项目实际用到的商业 API 怎么解？
 
 **考察意图**：高手面试官一定会追问——“`json-repair` 只能把没闭合的引号和大括号补上，被腰斩的 SQL 或缺失字段不还是错的吗？”只答 `json-repair` 会被认为没踩过真实生产坑。
 
@@ -160,9 +189,15 @@
 
    - **闭环总结**：这正是 `StructuredOutputGuard` 设计 `prefer_native_schema`（优先借力原生受控解码）的同时，仍必须保留 **`Pydantic` + `sqlglot` AST 后置校验 + 有界诊断重试 + 确定性降级** 的根本原因。
 
+6. **双项目真实落地对照（`argus-agent` vs `qa`，均为商业 API / 聚合网关且不支持 OpenAI `strict json_schema`）**：
+   - **`argus-agent`**：`prefer_native_schema` 默认 `False` 防跨池（PPIO/豆包/百炼）报 `400`；工具线走 `bind_tools` + `ToolResponseNormalizer` 多方言抢救（如 DSML `<invoke>`）+ 丢弃残缺 `raw_arguments` + `sqlglot` AST 硬拦截。
+   - **`qa`（医疗问答流水线）**：短 JSON 任务降级传 `response_format={"type": "json_object"}` 并把 Schema 拼入 System Prompt；数千字医学长文与内部 Judge 裁判主动放弃 JSON，改用有序 XML 沙盒（`<answer>` 与 `<analysis>` 在先 `<verdict>` 在后）；仅深度问答开 Thinking（限额 `1536`），物理截断时触发 `ContinuationStitcher` 关闭续写轮 Thinking 自动接力续写 + 60 字符 N-gram 重叠缝合。
+
 ---
 
 ### Q8. FastAPI + SSE 流式输出时，如何防止内部思维链、表名或 SQL 泄露给普通用户？
+
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[原有-仓库核验 · 2026-12-12]`
 
 **高分作答要点（直接对应仓库最新落地的 `EgressGate` 架构）**：
 1. **反模式**：在每个 `yield` 点各自写正则替换，或者对流式切分后的碎片逐片脱敏（标识符一旦被切开就漏网），或者前端折叠隐藏（接口抓包依然裸奔）。
@@ -176,6 +211,8 @@
 ## 模块 C：RAG 调优、上下文工程与离线评测（JD 2 · 10–15K / JD 1/4 重点）
 
 ### Q9. 企业知识库 RAG 怎么解决“召回不准”和“上下文溢出”？
+
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 小红书 / 牛客网 · 2026-12-13]`
 
 **高分作答要点**：
 1. **解决“召回不准”**：
@@ -191,6 +228,8 @@
 
 ### Q10. 如何证明你的 Agent 不是“Demo 级”？可观测与离线评测体系怎么建？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 小红书 / 牛客网 · 2026-12-13]`
+
 **高分作答要点**：
 1. **全链路可观测**：接入 LangSmith / 结构化追踪，记录每个节点的输入输出、SQL 演进、耗时分布、Token 成本与多模型健康探活/熔断状态。
 2. **分层离线评测矩阵（控制成本 + 防止回归）**：
@@ -205,13 +244,15 @@
 
 ### Q11. Skill、MCP 和普通 Function Calling 有什么区别？如何做权限与复用设计？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[外网高频 · 小红书 / 腾讯云开发者社区 · 2026-12-13]`
+
 **高分作答要点**：
 1. **三层定位区别**：
    - **Function Calling**：单个模型会话内的局部工具调用协议（绑定在某次 Prompt/API 请求里）；
    - **MCP（Model Context Protocol）**：标准化的“USB-C 接口”，把数据源/工具能力独立成 Server，实现跨客户端、跨框架（Cursor、Claude、自研 Agent）即插即用；
    - **Skill（如 `SKILL.md` + 工具脚本）**：**“知识规程 + 工具组合”的可复用能力包**，不仅提供工具，还告诉 Agent *什么时候用、按什么步骤用、有哪些红线*。
 2. **本项目的真实代码落地边界（实事求是，防追问踩坑）**：
-   - **协议适配层（已落地）**：在 [app/core/tool_engine/adapters.py](../app/core/tool_engine/adapters.py) 与 [engine.py](../app/core/tool_engine/engine.py) 中实现了 `OpenAIToolAdapter` + `MCPToolAdapter` 双协议方言转换（`ToolEngine.export_tools(dialect="openai" | "mcp")` 与 `parse_mcp_call()`），将 Pydantic 工具模型统一导出为 MCP 标准 `inputSchema` 并解析为 `ToolCallRequest`（注：当前为进程内协议适配接缝，若需暴露为独立进程外 stdio/Streamable-HTTP MCP Server，在此接缝外包一层 JSON-RPC 传输壳即可）；
+   - **协议适配层（已落地）**：在 [app/core/tool_engine/adapters.py](../app/core/tool_engine/adapters.py) 与 [engine.py](../app/core/tool_engine/engine.py) 中实现了 `OpenAIToolAdapter` + `MCPToolAdapter` 双协议方言转换（`ToolEngine.get_definitions(dialect="openai" | "mcp")` 与 `MCPToolAdapter.parse_mcp_call()`），将 Pydantic 工具模型统一导出为 MCP 标准 `inputSchema` 并解析为 `ToolCallRequest`（注：当前为进程内协议适配接缝，若需暴露为独立进程外 stdio/Streamable-HTTP MCP Server，在此接缝外包一层 JSON-RPC 传输壳即可）；
    - **项目级 Skill（已落地）**：在 `.agents/skills/` 下封装 `argus-dev-tools` 与 `argus-runbook`，绑定只读优先、内置输出截断的 [tools/dev_toolkit.py](../tools/dev_toolkit.py)；
    - **权限隔离**：通过租户/用户上下文隔离数据访问范围，高危操作加确定性门禁与独立单测回归。
 
@@ -219,13 +260,15 @@
 
 ### Q12. Python AI Agent 如何无缝集成到企业现有的 Java 微服务架构中？
 
+> **来源标签**：`[原有-JD定制 · 2026-12-10]` ｜ `[原有-仓库核验 · 2026-12-12]`
+
 > **高频连环追问**：到底是 Java 调 Python 还是 Python 调 Java？用的 HTTP 还是 RPC？如果要通过 `@tool` 反向调 Java 能力怎么落地？
 
 **高分作答要点（分清“本仓库真实单向现状”与“Tool 反向调 Java 标准设计”，发挥双栈优势）**：
 
 1. **本项目的真实跨栈现状（面试必先讲准方向，防踩坑）**：
    - **调用方向与协议**：是**上游 Java 网关（鉴权后）通过 `HTTP + SSE` 单向调用 Python**（[app/api/routes/chat.py](../app/api/routes/chat.py) 的 `POST /agent/chat`，内置 `X-Stream-Id` 断线续传缓冲 `stream_replay_buffer`），**没有任何业务 Dubbo / gRPC**，Python 源码中也无反向调 Java 接口的代码。
-   - **为什么选 `HTTP + SSE` 而不用 Dubbo / gRPC**：① Agent 推理耗时十余秒，核心诉求是流式推送阶段状态与报告，`text/event-stream` 可经 Nginx / Spring Cloud Gateway 原生流式透传直达浏览器，而 Dubbo 对 Python 生态弱、gRPC 到浏览器需网关做协议转换；② **读写物理分离 + OLAP 直查**——Java 网关通过 Header 透传 `X-User-Id` 与 `X-Tenant-Id`，Python 拿到后由 `sqlglot` AST 强制向每条 SQL 注入统筹区 `admdvs` 隔离条件，直连 ClickHouse / Milvus / Neo4j / Redis 做纯只读取证（避免绕回 Java 拉取几万行结算明细打爆 JVM 与网络序列化），真正的立案审批写库事务仍留在 Java 主系统。
+   - **为什么选 `HTTP + SSE` 而不用 Dubbo / gRPC**：① Agent 推理耗时十余秒，核心诉求是流式推送阶段状态与报告，`text/event-stream` 可经 Nginx / Spring Cloud Gateway 原生流式透传直达浏览器，而 Dubbo 对 Python 生态弱、gRPC 到浏览器需网关做协议转换；② **读写物理分离 + OLAP 直查**——Java 网关通过 Header 透传 `X-User-Id` 与 `X-Tenant-Id`，Python 拿到后由 `sqlglot` AST 强制向每条 SQL 注入统筹区 `aaa027` 隔离条件，直连 ClickHouse / Milvus / Neo4j / Redis 做纯只读取证（避免绕回 Java 拉取几万行结算明细打爆 JVM 与网络序列化），真正的立案审批写库事务仍留在 Java 主系统。
 
 2. **高频延伸追问：若业务演进需要 Python Agent 通过 `@tool` 主动调 Java 能力，怎么落地？**
    - **通信协议与微服务寻址（90% 直接走内网 HTTP，绝非硬编码单机 IP）**：
@@ -263,3 +306,135 @@
        data = body.get("data") or {}
        return f"✅ 已创建稽核工单：{data.get('caseNo')}（状态：{data.get('status')}）"
    ```
+
+---
+
+## 模块 E：外网真实面经新增真题（2026-12-13 检索补充）
+
+### Q13. 小白用 Dify/Coze 聊两天也能搭出 Demo，专业 Agent 工程师的核心壁垒在哪里？
+
+> **来源标签**：`[外网真题 · 牛客网 · 2026-12-13]`
+
+**常见挂点**：只答“我会写 Python、会用 LangGraph”，显得和低代码平台没有本质壁垒。
+
+**高分作答要点**：抓 **“确定性边界 + 极端异常治理 + 可复现度量”** 三件事：
+1. **神经符号确定性兜底**：Demo 靠 Prompt 祈祷模型不出错；生产靠 `sqlglot` AST 硬拦截矛盾/越权 SQL、靠 Python 剥离 `UNION ALL` 做 100% 确定性金额对账、靠 `EgressGate` 锁死出站权限边界。
+2. **跨厂商协议与长尾容错**：解决多模型路由下的 `reasoning_content` 400 报错、截断 `finish_reason=length` 接力续写、429 AIMD 自适应限速与多池降级。
+3. **可量化的防退化飞轮**：靠黄金真值集 + DAG 工具轨迹评估 + CI 自动门禁（`.github/workflows/quality_gate.yml`），确保每次改 Prompt 或规则都可回归验证。
+
+---
+
+### Q14. Cursor 和 Claude Code / Codex CLI 底层机制有什么区别？分别在什么场景用？
+
+> **来源标签**：`[外网真题 · 小红书 / CSDN / 博客园 · 2026-12-13]`
+
+**核心对比**：
+- **Cursor（IDE 中心派）**：强于本地代码库索引感知、可视化 Diff 交互与实时补全，适合单点/小范围边看边改、UI 细节微调。
+- **Claude Code / Codex CLI（终端原生 Agent 派）**：直接接管 Shell、自主跑 `rg` 检索、跨多文件批量重构、调用 `pytest` 读报错自愈并操作 Git，适合长周期自动化任务与疑难 Bug 排查。
+
+**防翻车抓手**：配套 `AGENTS.md`（工程宪法）+ `CONTEXT.md`（领域词典 `_Avoid_` 禁词）+ `dev_toolkit.py`（禁乱写一次性脚本）+ SDD 先审 Spec 再跑 TDD 红绿循环 + 双轴 Sub-Agent Review + 云端 CI 门禁。
+
+---
+
+### Q15. 上下文一压缩，Agent 就不稳定、漏传参数或丢实体 ID，怎么排查解决？
+
+> **来源标签**：`[外网真题 · 牛客网 / CSDN · 2026-12-13]`
+
+**五层排查顺序**：`工具可见性 → 工具选择 → 参数构造 → 执行连续性 → 结果解释`。
+
+**核心解法（语义摘要与结构化状态 Slots 物理分离）**：
+1. 自然语言对话历史走 `rolling_summary` 滚动脱水；
+2. 关键实体主键（医院编码、时间区间、`tenant_id`、已锁定原型 `Archetype`）强行锁死在强类型 `AuditState / Slots` 字典里旁路驻留，**绝不交给模糊文本摘要去记**；
+3. 大结果集截断时在首行强保留确定性汇总统计锚点（`total_records / total_amount`），并在压缩边界做回放测试对比前后参数合法率。
+
+---
+
+### Q16. 接了 30+ 个内部 API / MCP 工具后，模型频繁选错工具且 Schema 吃光 Token 怎么办？
+
+> **来源标签**：`[外网真题 · GitHub / CSDN · 2026-12-13]`
+
+1. **按角色物理窄化工具面**：如 `AuditCoderAgent` 只暴露 `CORE_CODER_TOOLS` 极窄接口，绝不把全仓几十个工具全塞给同一个节点。
+2. **两级路由 / Sub-Agent 分治**：先过路由或 `DynamicSupervisor` 分发给专项子智能体（SQL 审计员 / 图谱侦探 / 法规审校员），单节点工具数严格控制在 5–8 个以内。
+3. **渐进式披露（Progressive Disclosure）**：像 `SKILL.md` 一样常驻只暴露一行元数据，命中后再按需加载完整 Schema 或通过向量检索动态注入 Top-K 工具定义。
+
+---
+
+### Q17. 历史记忆冲突、或存了“上个月”等相对时间导致跨月召回出错怎么办？
+
+> **来源标签**：`[外网真题 · 小红书 / GitHub · 2026-12-13]`
+
+**直接对应本仓库 `app/core/memory/` 真实实现**：
+1. **准入防垃圾**：`admission_guard.py` 拦截临时状态、堆栈与 Prompt 注入；`consolidation_guard.py` 用 AST 拦脏 SQL 入经验库。
+2. **相对时间绝对化**：`date_normalizer.py` 在入库前幂等将“上个月”补注为绝对时间 `上个月(2026-11)`，防止跨月失真。
+3. **冲突消解与软覆写**：`conflict_arbiter.py` + `hybrid_reranker.py` 按 `confidence * exp(-0.05 * age_days)` 时间衰减裁决，胜出者将旧记录标为 `is_superseded=True`（保留溯源而非盲目硬追加）。
+
+---
+
+### Q18. 多智能体串行 P95 延迟太高怎么压？服务端 KV Prefix Cache 怎么防击穿？
+
+> **来源标签**：`[外网真题 · 牛客网 / 开源中国（字节/阿里二面高频） · 2026-12-13]`
+
+1. **短路 + 多级缓存**：高频已知规则走 `FastAuditRouter` 跳过 LLM 毫秒级执行算子；相似查询走 Redis 多级缓存与 `ActionCache`（`800ms → <200ms`）；无依赖子任务/检索并行异步执行。
+2. **保护服务端 KV Prefix Cache**：**System Prompt 必须 100% 纯静态**（严禁在 System 中拼接当前时间戳、`session_id` 或动态 RAG 片段），动态证据全部下沉到 User 层，确保多轮与并发高命中前缀缓存。
+3. **分阶段开关 Thinking + SSE 体感优化**：仅重推理节点开启 Thinking，其余路由/清洗/续写轮全关；中间阶段经 SSE 实时推送 `PROGRESS` 状态隐藏等待体感。
+
+---
+
+### Q19. 前端狂点重发、弱网断线、下游 `429` 限流及模糊提问反问策略怎么做？
+
+> **来源标签**：`[外网真题 · 小红书 / 牛客网 · 2026-12-13]`
+
+1. **断线重放与防重复执行**：`chat.py` 的 `stream_replay_buffer` + `X-Stream-Id` 支持刷新页面直接续接正在跑的推理流，不重复扣费；写操作叠加确定性幂等键。
+2. **429 限流与多池容灾**：结合 `qa` 项目的 **AIMD（加性增、乘性减）动态并发限流器** + `argus-agent` 的多厂商端点池健康探活与自动降级切换（PPIO / 豆包 / 百炼互备，防循环回退）。
+3. **Text-to-SQL 模糊提问分流**：有行业标准口径的模糊词（如“高频/大额异常”）走动态分位数基线（P95/P99 并注明口径）；核心维度缺失或语义多义则触发澄清反问 / LangGraph `interrupt`（HITL），绝不盲猜出假阳性报告。
+
+---
+
+### Q20. 现场手撕代码：纯 Python 手写最小可控 ReAct Loop（带防死循环与异常回填）
+
+> **来源标签**：`[外网真题 · 小红书 / 大厂一面手撕高频 · 2026-12-13]`
+
+*同步建议复习的 3 道算法伴生题*：**拓扑排序 / DAG 环检测**（工具依赖图）、**滑动窗口字符串重叠拼接**（对应 `stitch_text_chunks`）、**LRU 缓存 / 回溯搜索**。
+
+```python
+import asyncio
+import json
+from typing import Any, Awaitable, Callable, Dict, List
+
+ToolFn = Callable[..., Awaitable[str]]
+
+async def run_minimal_react(
+    llm_call: Callable[[List[Dict[str, Any]]], Awaitable[Dict[str, Any]]],
+    tools: Dict[str, ToolFn],
+    user_query: str,
+    max_steps: int = 8,
+) -> str:
+    messages: List[Dict[str, Any]] = [{"role": "user", "content": user_query}]
+    seen_calls: set[str] = set()  # 重复调用签名，防原地死循环
+
+    for _ in range(max_steps):
+        resp = await llm_call(messages)
+        tool_calls = resp.get("tool_calls") or []
+        messages.append(resp)
+
+        if not tool_calls:
+            return str(resp.get("content") or "")
+
+        for tc in tool_calls:
+            name = tc["name"]
+            args = tc.get("args") or {}
+            sig = f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+            if sig in seen_calls:
+                obs = f"[LOOP_BLOCKED] 已重复调用工具 {name} 且参数相同，请基于已有观察直接总结或换思路。"
+            elif name not in tools:
+                obs = f"[TOOL_NOT_FOUND] 未知工具 {name}，可用：{list(tools)}"
+            else:
+                seen_calls.add(sig)
+                try:
+                    obs = await asyncio.wait_for(tools[name](**args), timeout=10.0)
+                except Exception as exc:
+                    obs = f"[TOOL_ERROR] {name} 执行异常：{exc}"
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": str(obs)})
+
+    return "[MAX_STEPS_REACHED] 已达最大步数上限，请基于当前已获取信息降级回复。"
+```
