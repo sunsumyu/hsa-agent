@@ -155,15 +155,14 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 ```
 用户提问 (limit=5, candidate_pool_multiplier=3)
    │
-   ├─► 原问题   (1 条查询) ──► recall(limit=15) ── 底层实际取 10 条 ─┐
-   ├─► MQE 扩展 (3 条查询) ──► 依次 recall(limit=15) ─ 3 × 10 = 30 条 ┼─► 汇总池 all_hits (去重前最多 50 条)
-   └─► HyDE 段落 (1 段文本) ──► recall(limit=15) ── 底层实际取 10 条 ─┘             │
-                                                                                   ▼
-                                                            BM25 稀疏重排序 (不额外查库，产出第 6 路榜单)
+   ├─► 原问题 Dense (1 条查询)  ──► recall(limit=15) ── 底层实际取 10 条 ─┐
+   ├─► MQE 扩展 Dense (3 条)    ──► 并发 recall(limit=15) ─ 3 × 10 = 30 条 ┼─► 汇总池 all_hits
+   ├─► HyDE 段落 Dense (1 段)   ──► recall(limit=15) ── 底层实际取 10 条 ─┤    (去重前最多 65 条)
+   └─► 全量 BM25 稀疏 (1 条)    ──► search_bm25(limit=15) ─ 独立查库 15 条 ┘    (失败/空回退池内重排)
                                                                                    │
                                                    ┌───────────────────────────────┘
                                                    ▼
-                            RRF 倒数秩融合 (5 路 Dense + 1 路 BM25, k=60)
+                            RRF 倒数秩融合 (5 路 Dense + 1 路独立 BM25, k=60)
                                     截取 max(limit×2, 20) = Top-20
                                                    ▼
                         以「原始 query」调 bge-reranker-v2-m3 精排 (0.5s 超时降级回 RRF)
