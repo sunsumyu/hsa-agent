@@ -158,3 +158,47 @@ $$
   - 实测当前 `.env` 的 `BAILIAN_API_KEY` 在百炼 Rerank 上返回 `401 Unauthorized`，降级兜底 `21/21` 零崩溃；
   - 本地 CPU 跑 `BAAI/bge-reranker-base`（`1060.68 MB`，经 ModelScope `--noproxy "*"` 下载至 `M:\AI_Cache\modelscope\bge-reranker-base`）实测 **`P50 = 4,618 ms` / `P95 = 5,141 ms`**，适合离线评测；线上低延迟需 GPU 部署或有效线上 Rerank API Key。
 - **评测数据集规模参考**：21 条小语料做到 21~40 题已覆盖完毕；真实生产环境建议 50~100 题做消融、100~300 题做分层 Golden Set（50% 高频主路径 + 30% 困难长尾 + 20% 安全拒答）。
+
+---
+
+## 八、线上 PPIO Rerank 实测、Keep-Alive 4.2 倍提速与选型补充
+
+### 1. 为什么加了本地 `bge-reranker-base`，`Hit@1` 还是 `90.5%`？
+- **其实有提升**：`Hit@3` 从 **`95.2% → 100.0%`**，`MRR` 从 **`0.9405 → 0.9524`**（`[第十二条]` 从第 4 → 第 2，全程 0 回退）。
+- **`Hit@1` 没动的原因**：① 21 题里 RRF 已拿了 19 题第 1（天花板效应）；② 仅剩的 `[第十二条]` 与 `[第十八条]` 存在跨条文语义重叠（都涉及“检查与配合”）；③ `base`（278M）体量较小，且干扰语料仅 21 条。
+
+### 2. PPIO 线上 `baai/bge-reranker-v2-m3` 21 题实测（`https://api.ppio.com/openai/v1/rerank`）
+- PPIO 目前**仅上架 `baai/bge-reranker-v2-m3`**（不在 `/v3/openai/models` 列表中；其余 `bge-reranker-large/base`、`qwen3-reranker-0.6b/4b/8b`、`jina-reranker-v2`、`bce-reranker-base_v1` 均返回 `404 MODEL_NOT_FOUND`）。
+
+| 方案 | Hit@1 | Hit@3 | Hit@5 | MRR | P50 耗时 | P95 耗时 | 降级 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **旧 RRF 全开**（无精排） | 90.5% | 95.2% | 100.0% | `0.9405` | `0 ms` | `0 ms` | — |
+| **本地 `bge-reranker-base`**（¥0） | 90.5% | **100.0%** | 100.0% | **`0.9524`** | `4,618 ms` | `5,141 ms` | `0/21` |
+| **线上 PPIO `baai/bge-reranker-v2-m3`**（每次新建连 + Top-20） | 90.5% | 95.2% | 100.0% | `0.9405` | `3,623 ms` | `6,586 ms` | `1/21` |
+
+### 3. Keep-Alive 连接池 + `Top-15` 收口：延迟暴降 76%（快 4.2 倍）
+定位到线上精排高达 `3.6s` 的核心原因是 **`rag_fusion_ranker.py` 每次都新建 `httpx.AsyncClient`（重复 TCP/TLS 握手 + 本机代理往返）**，同时一次性送了 20 条候选文档。
+
+改造内容：
+- `app/core/rag/rag_fusion_ranker.py`：按事件循环复用 Keep-Alive `httpx.AsyncClient` / `httpx.Client`；新增 `RERANK_TIMEOUT_S` 环境变量读取（默认 `0.5s`，本地 `.env` 配为 `2.0s`）；针对 `ppio.com` / `ppinfra.com` 自动复用 `PPIO_LLM_API_KEY`。
+- `app/core/rag/tool.py`：精排候选池从 `max(limit * 2, 20)` 收敛为 **`max(limit * 2, 15)`**。
+
+| 题目（前 5 题同台对比） | 旧（新建连接 + Top-20） | 新（Keep-Alive + Top-15） | 降幅 |
+| :--- | :---: | :---: | :---: |
+| `[1/5]` 第十四条（首次建连） | `2,826 ms` | `3,097 ms` | 首次握手 |
+| `[2/5]` 第十条 | `2,153 ms` | **`935 ms`** | **-57%** |
+| `[3/5]` 第二十五条 | `3,623 ms` | **`874 ms`** | **-76%** |
+| `[4/5]` 腹腔镜胆囊切除术 | `4,398 ms` | **`521 ms`** | **-88%** |
+| `[5/5]` 重症监护病房特级护理 | `2,315 ms` | **`659 ms`** | **-72%** |
+| **热态均值（第 2~5 题）** | **`3,122 ms`** | **`747 ms`** | **-76%（快 4.2 倍）** |
+
+### 4. 面试高频补充：特定领域精排多少条 & 模型怎么选？
+- **精排候选数量**：通用轻问答常取 `Top-10 ~ 15`；**法律 / 医保审计 / 金融合规**等高严谨度领域通常取 **`Top-15 ~ 30`**（因为“总则 + 例外但书 + 罚则”常分散在多条法条里，收太窄易漏例外），最终喂给 LLM 控制在 `Top-5 ~ 8`。
+- **主流平台免费/精排现状（2026-12 实测与核查）**：
+  - **硅基流动 SiliconFlow**：`BAAI/bge-reranker-v2-m3` 长期免费（限速内），且上架了 `Qwen3-Reranker-0.6B/4B/8B`（兼容 `/v1/rerank`）。
+  - **阿里云百炼 DashScope**：新户 90 天免费对话 Token 包；旧 `gte-rerank` 逐步下线，现推 `qwen3-rerank` / `gte-rerank-v2`（通常独立计费约 `¥0.5~0.8 / 百万 tokens`）。
+  - **火山引擎方舟**：新户约 50 万对话/Embedding Tokens，专用 Rerank 以控制台定价为准。
+- **本地开源 Rerank 对比**：
+  - `gte-rerank-v2`：闭源仅云端 API，不可本地下载。
+  - `gte-multilingual-reranker-base`（306M Encoder，ModelScope 可下）：本地 CPU 最快，支持 8K 上下文。
+  - **`Qwen3-Reranker-0.6B`**（600M Decoder，ModelScope 可下）：**支持自定义领域 `instruction`**（可明确要求优先处罚依据/例外但书而非原则条款），最适合法律/医保审计，但纯 CPU 推理慢于 Encoder。
