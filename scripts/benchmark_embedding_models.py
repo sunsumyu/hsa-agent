@@ -85,6 +85,43 @@ EVAL_CASES: List[Dict[str, str]] = [
         "query": "什么情况下医保局会不打招呼直接上门突击检查？",
         "expected_title": "第十条",
     },
+    # Batch 3：补齐 official_chunks_preview.json 剩余 9 条未覆盖切片（100% 覆盖 21/21）
+    {
+        "query": "国家出台这个医保监管条例，最根本是为了护住老百姓的什么钱？",
+        "expected_title": "第一条",
+    },
+    {
+        "query": "生育津贴和困难群众的医疗救助金，归不归这个条例管？",
+        "expected_title": "第二条",
+    },
+    {
+        "query": "用医保基金的时候除了安全合法，还要考虑老百姓办事方便和公开透明吗？",
+        "expected_title": "第三条",
+    },
+    {
+        "query": "医保监管是不是只能靠政府部门查，行业协会和老百姓个人要参与吗？",
+        "expected_title": "第四条",
+    },
+    {
+        "query": "一个市或者县里的医保监管，到底该由哪一级部门牵头负责？",
+        "expected_title": "第六条",
+    },
+    {
+        "query": "医院给病人看病要守什么底线，面对行政部门和经办机构的检查能推脱吗？",
+        "expected_title": "第十二条",
+    },
+    {
+        "query": "家里老人行动不便，我帮他跑腿去医院拿药，需要带上两个人的身份证吗？",
+        "expected_title": "实名就医与代办规定",
+    },
+    {
+        "query": "执法人员上门检查时，能不能现场录音录像甚至封存资料，当事人能拒不配合吗？",
+        "expected_title": "第十八条",
+    },
+    {
+        "query": "如果医院只是违反了和经办机构签的协议，除了催整改还能停拨款或解约吗？",
+        "expected_title": "第二十条",
+    },
 ]
 
 
@@ -219,24 +256,44 @@ async def run_mqe_hyde_ablation(
     model_name: str,
     chunks: List[Dict[str, Any]],
     sample_count: int = 4,
+    cache_path: str = "",
 ) -> Dict[str, Any]:
-    """小样本 MQE / HyDE 四组消融对比（每题仅生成 1 次 MQE + 1 次 HyDE，跨组复用节省 Token）。"""
+    """分批小样本 Dense / BM25 / MQE / HyDE 五组消融对比（支持逐题增量缓存，省 Token 防重启白跑）。"""
+    from types import SimpleNamespace
     from app.core.memory.rag_utils import generate_hyde_document, generate_mqe_queries
+    from app.core.rag.rag_fusion_ranker import _score_bm25
 
-    # 优先挑出包含那 2 道硬骨头题（第十四条、第十条）+ 前 2 道常规题，共 sample_count 题
+    # 优先挑出包含那 2 道硬骨头题（第十四条、第十条）+ 常规题，共 sample_count 题
     hard_titles = {"第十四条", "第十条"}
     hard_cases = [c for c in EVAL_CASES if c["expected_title"] in hard_titles]
     normal_cases = [c for c in EVAL_CASES if c["expected_title"] not in hard_titles]
     selected_cases = (hard_cases + normal_cases)[:sample_count]
 
+    # 读取已有逐题 LLM 扩展缓存
+    llm_cache: Dict[str, Dict[str, Any]] = {}
+    cache_file = Path(cache_path) if cache_path else None
+    if cache_file and cache_file.exists():
+        try:
+            llm_cache = json.loads(cache_file.read_text(encoding="utf-8"))
+            print(f"♻️ 已加载增量缓存 {len(llm_cache)} 题: {cache_file}")
+        except Exception as exc:
+            print(f"⚠️ 缓存读取失败，重新生成: {exc}")
+
     print("=" * 80)
-    print(f"🧪 MQE / HyDE 小量消融对比 | 底座模型: {model_name} | 抽样: {len(selected_cases)} 题")
+    print(f"🧪 Dense + BM25 + MQE / HyDE 五组消融对比 | 底座模型: {model_name} | 本批: {len(selected_cases)} 题")
     print("=" * 80)
 
     engine = _reset_singleton_engine(model_name)
     doc_texts = [f"{c.get('title', '')}\n{c.get('text', '')}" for c in chunks]
     doc_vecs = np.array(engine.embed_documents(doc_texts), dtype=np.float32)
     doc_mat = _l2_normalize(doc_vecs)
+    bm25_docs = [
+        SimpleNamespace(
+            content=f"{c.get('title', '')}\n{c.get('text', '')}",
+            metadata={"heading_path": c.get("title", ""), "_idx": idx},
+        )
+        for idx, c in enumerate(chunks)
+    ]
 
     def _dense_rank(q_text: str) -> List[int]:
         qv = np.array(engine.embed_query(q_text), dtype=np.float32)
@@ -246,19 +303,59 @@ async def run_mqe_hyde_ablation(
         scores = doc_mat @ (qv / qnorm)
         return [int(i) for i in np.argsort(-scores)]
 
-    # 1. 为抽样题一次性生成 MQE(n=2) 和 HyDE，节省 LLM Token
-    prepared: List[Dict[str, Any]] = []
-    for case in selected_cases:
-        q = case["query"]
-        t0 = time.perf_counter()
-        mqe_list = await generate_mqe_queries(q, n=2)
-        mqe_ms = (time.perf_counter() - t0) * 1000
+    def _bm25_rank(q_text: str) -> List[int]:
+        scored = _score_bm25(q_text, bm25_docs)
+        return [int(doc.metadata["_idx"]) for _, doc in scored]
 
-        t1 = time.perf_counter()
-        hyde_doc = await generate_hyde_document(q)
-        hyde_ms = (time.perf_counter() - t1) * 1000
+    def _pct(vals: List[float], p: float) -> float:
+        if not vals:
+            return 0.0
+        s = sorted(vals)
+        pos = min(len(s) - 1, max(0, int(round((p / 100.0) * (len(s) - 1)))))
+        return round(s[pos], 1)
+
+    # 1. 为抽样题生成/复用 MQE(n=2) 和 HyDE，每题完成即增量落盘缓存
+    prepared: List[Dict[str, Any]] = []
+    cache_hits = 0
+    for i, case in enumerate(selected_cases, start=1):
+        q = case["query"]
+        if q in llm_cache:
+            cached = llm_cache[q]
+            mqe_list = list(cached.get("mqe_queries") or [])
+            hyde_doc = cached.get("hyde_doc") or None
+            mqe_ms = float(cached.get("mqe_ms") or 0.0)
+            hyde_ms = float(cached.get("hyde_ms") or 0.0)
+            cache_hits += 1
+            print(f"  [{i}/{len(selected_cases)}] ♻️ 命中缓存: {case['expected_title']}")
+        else:
+            t0 = time.perf_counter()
+            mqe_list = await generate_mqe_queries(q, n=2)
+            mqe_ms = (time.perf_counter() - t0) * 1000
+
+            t1 = time.perf_counter()
+            hyde_doc = await generate_hyde_document(q)
+            hyde_ms = (time.perf_counter() - t1) * 1000
+
+            llm_cache[q] = {
+                "expected_title": case["expected_title"],
+                "mqe_queries": mqe_list,
+                "hyde_doc": hyde_doc or "",
+                "mqe_ms": round(mqe_ms, 1),
+                "hyde_ms": round(hyde_ms, 1),
+            }
+            if cache_file:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(
+                    json.dumps(llm_cache, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            print(
+                f"  [{i}/{len(selected_cases)}] ✨ 新生成: {case['expected_title']} "
+                f"| MQE={mqe_ms:.0f}ms ({len(mqe_list)}条) | HyDE={hyde_ms:.0f}ms ({len(hyde_doc or '')}字)"
+            )
 
         base_rank = _dense_rank(q)
+        bm25_rank = _bm25_rank(q)
         mqe_ranks = [_dense_rank(mq) for mq in mqe_list]
         hyde_ranks = [_dense_rank(hyde_doc)] if hyde_doc else []
 
@@ -271,20 +368,22 @@ async def run_mqe_hyde_ablation(
                 "mqe_ms": round(mqe_ms, 1),
                 "hyde_ms": round(hyde_ms, 1),
                 "base_rank": base_rank,
+                "bm25_rank": bm25_rank,
                 "mqe_ranks": mqe_ranks,
                 "hyde_ranks": hyde_ranks,
             }
         )
 
     modes = [
-        ("1. 基线 (不带扩展)", False, False),
-        ("2. 只带 MQE (n=2)", True, False),
-        ("3. 只带 HyDE", False, True),
-        ("4. MQE + HyDE 全开", True, True),
+        ("1. 基线(仅Dense)", False, False, False),
+        ("2. Dense+BM25", True, False, False),
+        ("3. +BM25+MQE(n=2)", True, True, False),
+        ("4. +BM25+HyDE", True, False, True),
+        ("5. 全开(+BM25+MQE+HyDE)", True, True, True),
     ]
 
     summary: List[Dict[str, Any]] = []
-    for label, use_mqe, use_hyde in modes:
+    for label, use_bm25, use_mqe, use_hyde in modes:
         hit_1 = hit_3 = hit_5 = 0
         mrr_sum = 0.0
         extra_ms_list: List[float] = []
@@ -293,6 +392,8 @@ async def run_mqe_hyde_ablation(
         for item in prepared:
             lists = [item["base_rank"]]
             extra_ms = 0.0
+            if use_bm25 and item["bm25_rank"]:
+                lists.append(item["bm25_rank"])
             if use_mqe:
                 lists.extend(item["mqe_ranks"])
                 extra_ms += item["mqe_ms"]
@@ -315,9 +416,7 @@ async def run_mqe_hyde_ablation(
                 hit_5 += 1
             if rank is not None:
                 mrr_sum += 1.0 / rank
-            per_case_ranks.append(
-                {"expected": item["expected_title"], "rank": rank}
-            )
+            per_case_ranks.append({"expected": item["expected_title"], "rank": rank})
 
         n = len(prepared)
         summary.append(
@@ -328,29 +427,32 @@ async def run_mqe_hyde_ablation(
                 "hit@5": round(hit_5 / n, 4),
                 "mrr": round(mrr_sum / n, 4),
                 "avg_llm_ms": round(sum(extra_ms_list) / n, 1),
+                "p50_llm_ms": _pct(extra_ms_list, 50),
+                "p95_llm_ms": _pct(extra_ms_list, 95),
                 "per_case_ranks": per_case_ranks,
             }
         )
 
-    print("\n📊 消融对比汇总")
-    header = f"{'模式':<24} {'Hit@1':>7} {'Hit@3':>7} {'Hit@5':>7} {'MRR':>7} {'LLM扩展耗时(ms)':>16}"
+    print(f"\n📊 五组消融对比汇总（命中缓存 {cache_hits}/{len(selected_cases)} 题）")
+    header = f"{'模式':<26} {'Hit@1':>7} {'Hit@3':>7} {'Hit@5':>7} {'MRR':>7} {'P50(ms)':>9} {'P95(ms)':>9} {'均值(ms)':>9}"
     print(header)
     print("-" * len(header))
     for s in summary:
         print(
-            f"{s['mode']:<24} {s['hit@1']*100:>6.1f}% {s['hit@3']*100:>6.1f}% "
-            f"{s['hit@5']*100:>6.1f}% {s['mrr']:>7.4f} {s['avg_llm_ms']:>16.1f}"
+            f"{s['mode']:<26} {s['hit@1']*100:>6.1f}% {s['hit@3']*100:>6.1f}% "
+            f"{s['hit@5']*100:>6.1f}% {s['mrr']:>7.4f} {s['p50_llm_ms']:>9.1f} "
+            f"{s['p95_llm_ms']:>9.1f} {s['avg_llm_ms']:>9.1f}"
         )
 
     print("\n🔍 逐题排名变化:")
     for i, item in enumerate(prepared):
         ranks_str = " | ".join(
-            f"{s['mode'].split()[0]} Rank={s['per_case_ranks'][i]['rank']}" for s in summary
+            f"{s['mode'].split('.')[0]}={s['per_case_ranks'][i]['rank']}" for s in summary
         )
         print(f"  - [{item['expected_title']}] {item['query']}")
         print(f"    {ranks_str}")
 
-    return {"model": model_name, "samples": len(prepared), "summary": summary, "details": prepared}
+    return {"model": model_name, "samples": len(prepared), "cache_hits": cache_hits, "summary": summary, "details": prepared}
 
 
 def main():
@@ -387,6 +489,11 @@ def main():
         default=4,
         help="MQE/HyDE 消融实验抽样题数（默认 4 题，节省 Token）",
     )
+    parser.add_argument(
+        "--ablation-cache",
+        default="scratch/mqe_hyde_llm_cache.json",
+        help="逐题 MQE/HyDE LLM 增量缓存 JSON 路径（分批/重启后自动复用，避免重复花 Token）",
+    )
     args = parser.parse_args()
 
     corpus_path = Path(args.corpus)
@@ -407,6 +514,7 @@ def main():
                 model_name=args.models[0],
                 chunks=chunks,
                 sample_count=max(1, args.ablation_samples),
+                cache_path=args.ablation_cache,
             )
         )
         if args.output:
@@ -425,6 +533,7 @@ def main():
                 model_name=args.models[0],
                 chunks=chunks,
                 sample_count=max(1, args.ablation_samples),
+                cache_path=args.ablation_cache,
             )
         )
         if args.output:
@@ -465,6 +574,7 @@ def main():
                 model_name=args.models[0],
                 chunks=chunks,
                 sample_count=max(1, args.ablation_samples),
+                cache_path=args.ablation_cache,
             )
         )
         if args.output:

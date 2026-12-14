@@ -73,6 +73,12 @@ async def test_generate_mqe_strips_chinese_query_prefixes_and_handles_timeout():
         queries = await generate_mqe_queries("拆分住院", n=3)
 
     assert queries == ["分解住院", "挂床住院", "重复结算"]
+    # 验证 MQE 软硬双限（Prompt 约束 + max_tokens 物理上限）
+    mock_resp_check = SimpleNamespace(content="分解住院")
+    with patch("app.core.llm_provider.llm_provider.chat", new_callable=AsyncMock, return_value=mock_resp_check) as mock_chat:
+        await generate_mqe_queries("拆分住院", n=2)
+    assert mock_chat.await_args.kwargs["max_tokens"] == 128
+    assert "25 字" in mock_chat.await_args.kwargs["messages"][0][1]
 
     async def _slow_chat(**_kwargs):
         await asyncio.sleep(0.2)
@@ -92,6 +98,8 @@ async def test_generate_hyde_uses_planner_light_and_handles_timeout():
 
     assert doc == "违规事实描述段落"
     assert mock_chat.await_args.kwargs["role"] == "planner_light"
+    assert mock_chat.await_args.kwargs["max_tokens"] == 200
+    assert "100 字" in mock_chat.await_args.kwargs["messages"][0][1]
 
     async def _slow_chat(**_kwargs):
         await asyncio.sleep(0.2)

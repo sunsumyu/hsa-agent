@@ -20,6 +20,8 @@ from app.core.memory.markdown_chunker import (
 )
 
 _MQE_PREFIX_RE = re.compile(r"^(?:查询\s*\d+\s*[:：]|Query\s*\d+\s*[:：]|\d+\s*[.、:：])\s*", re.IGNORECASE)
+_MQE_MAX_TOKENS = 128
+_HYDE_MAX_TOKENS = 200
 
 
 def _clean_mqe_line(line: str) -> str:
@@ -41,11 +43,17 @@ async def generate_mqe_queries(
     t0 = time.perf_counter()
     try:
         prompt = [
-            ("system", f"你是一位医保审计专家。请针对用户的原始查询，生成 {n} 个语义等价但表述不同的专业审计查询。要求：使用中文，简短专业，涵盖可能的业务别名。"),
+            ("system", f"你是一位医保审计专家。请针对用户的原始查询，生成 {n} 个语义等价但表述不同的专业审计查询。要求：使用中文，每条不超过 25 字，涵盖可能的业务别名；每行只输出一条纯查询文本，不要编号、前缀或解释。"),
             ("human", f"原始查询：{query}"),
         ]
         response = await asyncio.wait_for(
-            llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state),
+            llm_provider.chat(
+                role="planner_light",
+                messages=prompt,
+                max_tokens=_MQE_MAX_TOKENS,
+                config=config,
+                state=state,
+            ),
             timeout=timeout,
         )
         text = str(response.content)
@@ -75,11 +83,17 @@ async def generate_hyde_document(
     t0 = time.perf_counter()
     try:
         prompt = [
-            ("system", "根据用户提出的审计问题，先写一段可能的违规事实描述或政策条文原文（不要包含分析过程），用于向量检索。"),
-            ("human", f"问题：{query}\n请直接输出一段客观、包含关键术语的专业段落。"),
+            ("system", "根据用户提出的审计问题，直接写一段不超过 100 字的高密度违规事实描述或政策条文核心句（只包含关键术语，不要分析过程、不要标题或解释），用于向量检索。"),
+            ("human", f"问题：{query}"),
         ]
         response = await asyncio.wait_for(
-            llm_provider.chat(role="planner_light", messages=prompt, config=config, state=state),
+            llm_provider.chat(
+                role="planner_light",
+                messages=prompt,
+                max_tokens=_HYDE_MAX_TOKENS,
+                config=config,
+                state=state,
+            ),
             timeout=timeout,
         )
         content = str(response.content)

@@ -210,3 +210,117 @@ class TestCrossEncoderSyncRerank:
             "q", docs, limit=2, api_url="https://api.example.com/v1/rerank"
         )
         assert [d.page_content for d in res] == ["a", "b"]
+
+    def test_bm25_search_corpus_filters_zero_scores(self):
+        from app.core.rag.rag_fusion_ranker import bm25_search_corpus
+
+        unrelated = SimpleNamespace(content="住院床位费与护工护理规范", metadata={"heading_path": "u"})
+        exact = SimpleNamespace(content="冷门编码 YB9988776 仅限三级医院报销", metadata={"heading_path": "e"})
+        hits = bm25_search_corpus("YB9988776", [unrelated, exact], limit=5)
+        assert len(hits) == 1
+        assert hits[0].metadata["heading_path"] == "e"
+        assert hits[0].score > 0
+
+    @pytest.mark.asyncio
+    async def test_vector_storage_search_bm25_tenant_isolated(self, tmp_path):
+        from app.core.memory.base import MemoryItem
+        from app.core.memory.storage.vector import VectorStorage
+
+        storage = VectorStorage(str(tmp_path), embeddings=MagicMock())
+        storage.items = [
+            MemoryItem(
+                content="编码 YB7766554 属于租户A限门诊使用",
+                memory_type="semantic",
+                metadata={"tenant_id": "tenant_a", "source": "a.md"},
+            ),
+            MemoryItem(
+                content="编码 YB7766554 属于租户B限住院使用",
+                memory_type="semantic",
+                metadata={"tenant_id": "tenant_b", "source": "b.md"},
+            ),
+            MemoryItem(
+                content="与编码完全无关的通用说明文档",
+                memory_type="semantic",
+                metadata={"tenant_id": "tenant_a", "source": "c.md"},
+            ),
+        ]
+        res = await storage.search_bm25("YB7766554", limit=5, tenant_id="tenant_a")
+        assert len(res) == 1
+        assert res[0].metadata["source"] == "a.md"
+        assert res[0].score > 0
+
+    @pytest.mark.asyncio
+    async def test_rag_tool_merges_independent_bm25_corpus_hits(self, monkeypatch):
+        from unittest.mock import AsyncMock
+        from app.core.rag.tool import RAGTool
+
+        dense_hit = SimpleNamespace(
+            content="常规医保药品合规说明文档",
+            score=0.92,
+            metadata={"source": "dense.md", "heading_path": "D1"},
+        )
+        bm25_only_hit = SimpleNamespace(
+            content="冷门编码 YB5544332 仅限工伤保险基金支付",
+            score=3.5,
+            metadata={"source": "bm25.md", "heading_path": "B1"},
+        )
+
+        mock_semantic = MagicMock()
+        mock_semantic.recall = AsyncMock(return_value=[dense_hit])
+        mock_semantic.search_bm25 = AsyncMock(return_value=[bm25_only_hit])
+        monkeypatch.setattr("app.core.rag.tool.memory_hub", SimpleNamespace(semantic=mock_semantic))
+        monkeypatch.delenv("RERANK_API_URL", raising=False)
+
+        report = await RAGTool().search_knowledge_expanded(
+            "YB5544332 支付限制",
+            limit=2,
+            enable_mqe=False,
+            enable_hyde=False,
+        )
+        mock_semantic.search_bm25.assert_awaited_once()
+        assert "YB5544332" in report
+        assert "bm25.md" in report
+
+    @pytest.mark.asyncio
+    async def test_dashscope_gte_rerank_payload_and_response_parsing(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        monkeypatch.delenv("RERANK_API_KEY", raising=False)
+        monkeypatch.setenv("BAILIAN_API_KEY", "sk-bailian-test")
+        monkeypatch.delenv("RERANK_MODEL", raising=False)
+        dashscope_url = "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+
+        docs = [
+            SimpleNamespace(content="低相关文档", metadata={}),
+            SimpleNamespace(content="高相关法条文档", metadata={}),
+        ]
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status = MagicMock()
+        mock_resp.json = MagicMock(
+            return_value={
+                "output": {
+                    "results": [
+                        {"index": 1, "relevance_score": 0.96},
+                        {"index": 0, "relevance_score": 0.12},
+                    ]
+                }
+            }
+        )
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=None)
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        monkeypatch.setattr("httpx.AsyncClient", lambda timeout=0.5: mock_client)
+
+        res = await rerank_hits_with_api_or_fallback(
+            "医保查询", docs, limit=2, api_url=dashscope_url
+        )
+        assert [d.content for d in res] == ["高相关法条文档", "低相关文档"]
+        assert res[0].metadata["rerank_score"] == 0.96
+
+        call_kwargs = mock_client.post.call_args.kwargs
+        assert call_kwargs["headers"]["Authorization"] == "Bearer sk-bailian-test"
+        payload = call_kwargs["json"]
+        assert payload["model"] == "gte-rerank"
+        assert payload["input"] == {"query": "医保查询", "documents": ["低相关文档", "高相关法条文档"]}
+        assert payload["parameters"]["top_n"] == 2

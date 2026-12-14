@@ -20,11 +20,53 @@ from typing import List, Dict, Any, Optional
 from loguru import logger
 
 
+def _get_item_metadata(item: Any) -> Dict[str, Any]:
+    """统一读取候选项元数据：支持对象属性与 rag-pdf-project dict 契约。"""
+    if isinstance(item, dict):
+        nested = item.get("metadata")
+        if isinstance(nested, dict):
+            return nested
+        return item
+    meta = getattr(item, "metadata", None)
+    return meta if isinstance(meta, dict) else {}
+
+
+def _item_score(item: Any) -> float:
+    """统一读取候选项得分：兼容对象 .score 与 dict['score']。"""
+    raw = item.get("score", 0.0) if isinstance(item, dict) else getattr(item, "score", 0.0)
+    try:
+        return float(raw or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _set_item_meta_field(item: Any, key: str, value: Any) -> None:
+    """安全向候选项元数据写入评分字段（兼容 dict 与对象）。"""
+    if isinstance(item, dict):
+        nested = item.get("metadata")
+        if isinstance(nested, dict):
+            nested[key] = value
+        else:
+            item[key] = value
+        return
+    meta = getattr(item, "metadata", None)
+    if isinstance(meta, dict):
+        meta[key] = value
+
+
 def _build_hit_uid(item: Any) -> str:
     """生成用于多路去重与 RRF 聚合的稳定文档标识。"""
-    metadata = getattr(item, "metadata", {}) or {}
-    heading_path = metadata.get("heading_path", "")
-    content = getattr(item, "content", "") or ""
+    metadata = _get_item_metadata(item)
+    cid = metadata.get("chunk_id") or (item.get("chunk_id") if isinstance(item, dict) else None)
+    if cid is not None and str(cid).strip() != "":
+        return f"cid:{cid}"
+    heading_path = (
+        metadata.get("heading_path")
+        or metadata.get("hierarchy_path")
+        or metadata.get("source")
+        or ""
+    )
+    content = _item_text(item)
     return f"{heading_path}_{content[:50]}"
 
 
@@ -43,17 +85,15 @@ def _tokenize_for_bm25(text: str) -> List[str]:
     return tokens
 
 
-def bm25_rank_hits(
+def _score_bm25(
     query: str,
     hits: List[Any],
     k1: float = 1.5,
     b: float = 0.75,
-) -> List[Any]:
-    """
-    对候选文档集合执行 Okapi BM25 稀疏打分排序，弥补向量检索对医保编码与专有名词的不敏感。
-    """
+) -> List[tuple[float, Any]]:
+    """计算去重候选集合的 Okapi BM25 得分，按分数降序返回 (score, doc) 列表。"""
     if not hits or not query:
-        return list(hits)
+        return []
 
     unique_docs: Dict[str, Any] = {}
     for item in hits:
@@ -63,7 +103,7 @@ def bm25_rank_hits(
 
     docs_list = list(unique_docs.values())
     tokenized_docs = [
-        _tokenize_for_bm25(str(getattr(doc, "content", "") or ""))
+        _tokenize_for_bm25(_item_text(doc))
         for doc in docs_list
     ]
     n_docs = len(docs_list)
@@ -93,7 +133,53 @@ def bm25_rank_hits(
         scored.append((score, doc))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [doc for _, doc in scored]
+    return scored
+
+
+def bm25_rank_hits(
+    query: str,
+    hits: List[Any],
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> List[Any]:
+    """
+    对候选文档集合执行 Okapi BM25 稀疏打分排序，弥补向量检索对医保编码与专有名词的不敏感。
+    """
+    if not hits or not query:
+        return list(hits)
+    return [doc for _, doc in _score_bm25(query, hits, k1=k1, b=b)]
+
+
+def bm25_search_corpus(
+    query: str,
+    corpus: List[Any],
+    limit: int = 10,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> List[Any]:
+    """
+    在全量语料上执行独立 Okapi BM25 稀疏检索，仅返回正分命中并按 Top-limit 截断。
+    用于突破 Dense 向量召回上限，确保冷门医保编码与专有名词可直接入池。
+    """
+    if not corpus or not query or limit <= 0:
+        return []
+    results: List[Any] = []
+    for score, doc in _score_bm25(query, corpus, k1=k1, b=b):
+        if score <= 0.0:
+            break
+        if isinstance(doc, dict):
+            copied = dict(doc)
+            copied["score"] = float(score)
+        else:
+            copied = doc.model_copy() if hasattr(doc, "model_copy") else doc
+            try:
+                copied.score = float(score)
+            except Exception:
+                pass
+        results.append(copied)
+        if len(results) >= limit:
+            break
+    return results
 
 
 def rrf_fuse_ranked_lists(
@@ -128,19 +214,28 @@ def rrf_fuse_ranked_lists(
     fused: List[Any] = []
     for uid in sorted_uids:
         doc = doc_map[uid]
-        meta = getattr(doc, "metadata", None)
-        if isinstance(meta, dict):
-            meta["rrf_score"] = round(rrf_scores[uid], 6)
+        _set_item_meta_field(doc, "rrf_score", round(rrf_scores[uid], 6))
         fused.append(doc)
     return fused
 
 
 def _item_text(item: Any) -> str:
-    """提取候选项文本：RAG 命中项用 .content，LangChain Document 用 .page_content"""
+    """提取候选项文本：支持 dict（content/text/page_content）与对象（.content/.page_content）。"""
+    if isinstance(item, dict):
+        for key in ("content", "text", "page_content"):
+            val = item.get(key)
+            if val is not None:
+                return str(val)
+        return ""
     text = getattr(item, "content", None)
     if text is None:
         text = getattr(item, "page_content", None)
     return str(text) if text is not None else ""
+
+
+def _is_dashscope_rerank_url(url: str) -> bool:
+    lower = (url or "").lower()
+    return "dashscope.aliyuncs.com" in lower or "text-rerank" in lower
 
 
 def _build_rerank_payload(
@@ -148,13 +243,22 @@ def _build_rerank_payload(
     candidates: List[Any],
     limit: int,
     model: str,
+    api_url: str = "",
 ) -> Dict[str, Any]:
-    """构建 Cross-Encoder Rerank API 请求体"""
+    """构建 Cross-Encoder Rerank API 请求体（兼容 SiliconFlow/Cohere/Jina 与阿里云百炼 DashScope）"""
+    docs = [_item_text(c) for c in candidates]
+    top_n = min(limit, len(candidates))
+    if _is_dashscope_rerank_url(api_url):
+        return {
+            "model": model,
+            "input": {"query": query, "documents": docs},
+            "parameters": {"top_n": top_n, "return_documents": False},
+        }
     return {
         "model": model,
         "query": query,
-        "documents": [_item_text(c) for c in candidates],
-        "top_n": min(limit, len(candidates)),
+        "documents": docs,
+        "top_n": top_n,
     }
 
 
@@ -163,8 +267,11 @@ def _apply_rerank_results(
     candidates: List[Any],
     limit: int,
 ) -> List[Any]:
-    """按 relevance_score 降序应用 API 精排结果；空结果返回 None 表示降级"""
-    results = data.get("results") or []
+    """按 relevance_score 降序应用 API 精排结果（兼容 results 与 DashScope output.results）"""
+    results = data.get("results")
+    if results is None and isinstance(data.get("output"), dict):
+        results = data["output"].get("results")
+    results = results or []
     if not results:
         logger.warning("[RerankAPI] 响应缺少 results 字段，降级使用融合排序结果")
         return None
@@ -174,9 +281,7 @@ def _apply_rerank_results(
         idx = entry.get("index")
         if isinstance(idx, int) and 0 <= idx < len(candidates):
             item = candidates[idx]
-            meta = getattr(item, "metadata", None)
-            if isinstance(meta, dict):
-                meta["rerank_score"] = round(float(entry.get("relevance_score", 0.0)), 6)
+            _set_item_meta_field(item, "rerank_score", round(float(entry.get("relevance_score", 0.0)), 6))
             ranked.append(item)
         if len(ranked) >= limit:
             break
@@ -194,7 +299,10 @@ def _rerank_target_config(
     if not target_url:
         return None
     target_key = (api_key if api_key is not None else os.getenv("RERANK_API_KEY", "")).strip()
-    target_model = (model if model is not None else os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")).strip()
+    if not target_key and _is_dashscope_rerank_url(target_url):
+        target_key = (os.getenv("BAILIAN_API_KEY", "") or os.getenv("DASHSCOPE_API_KEY", "")).strip()
+    default_model = "gte-rerank" if _is_dashscope_rerank_url(target_url) else "BAAI/bge-reranker-v2-m3"
+    target_model = (model if model is not None else os.getenv("RERANK_MODEL", default_model)).strip()
     headers = {"Content-Type": "application/json"}
     if target_key:
         headers["Authorization"] = f"Bearer {target_key}"
@@ -221,7 +329,7 @@ async def rerank_hits_with_api_or_fallback(
         return candidates[:limit]
     target_url, target_model, headers = config
 
-    payload = _build_rerank_payload(query, candidates, limit, target_model)
+    payload = _build_rerank_payload(query, candidates, limit, target_model, api_url=target_url)
 
     try:
         import httpx
@@ -261,7 +369,7 @@ def rerank_hits_with_api_or_fallback_sync(
         return candidates[:limit]
     target_url, target_model, headers = config
 
-    payload = _build_rerank_payload(query, candidates, limit, target_model)
+    payload = _build_rerank_payload(query, candidates, limit, target_model, api_url=target_url)
 
     try:
         import httpx
@@ -290,15 +398,15 @@ def deduplicate_and_rank_hits(hits: List[Any], limit: int = 5) -> List[Any]:
 
     agg_results: Dict[str, Any] = {}
     for item in hits:
-        score = getattr(item, "score", 0.0)
+        score = _item_score(item)
         uid = _build_hit_uid(item)
-        if uid not in agg_results or score > getattr(agg_results[uid], "score", 0.0):
+        if uid not in agg_results or score > _item_score(agg_results[uid]):
             agg_results[uid] = item
 
     sorted_hits = sorted(
         agg_results.values(),
-        key=lambda x: getattr(x, "score", 0.0),
-        reverse=True
+        key=_item_score,
+        reverse=True,
     )
     return sorted_hits[:limit]
 
@@ -312,13 +420,12 @@ def render_rag_report(sorted_hits: List[Any], expansion_count: int = 1) -> str:
 
     formatted = [f"【RAG 专家检索报告 - 基于 {expansion_count} 组查询扩展】"]
     for i, item in enumerate(sorted_hits, 1):
-        metadata = getattr(item, "metadata", {}) or {}
+        metadata = _get_item_metadata(item)
         source = str(metadata.get("source", "Unknown"))
         page_num = metadata.get("page_num")
         page_note = f" | 第{page_num}页" if page_num else ""
-        path = str(metadata.get("heading_path", "ROOT"))
-        content = getattr(item, "content", "")
-        content_str = content.strip() if isinstance(content, str) else str(content)
+        path = str(metadata.get("heading_path") or metadata.get("hierarchy_path") or "ROOT")
+        content_str = _item_text(item).strip()
         locator = f"{path}|p{page_num}" if page_num else path
         cid = str(metadata.get("citation_id") or make_citation_id("vector_rag", source, locator, content_str))
         chash = str(metadata.get("content_hash") or make_content_hash(content_str))
