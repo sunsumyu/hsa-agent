@@ -88,6 +88,25 @@ class VectorStorage(BaseStorage):
             
         return results
 
+    async def search_bm25(
+        self,
+        query: str,
+        limit: int = 10,
+        tenant_id: str = "default",
+    ) -> List[MemoryItem]:
+        """全量语料独立 BM25 稀疏检索（按租户隔离，突破 Dense 召回上限）。"""
+        if not self.items or not query or limit <= 0:
+            return []
+        from app.core.rag.rag_fusion_ranker import bm25_search_corpus
+
+        tenant_items = [
+            item for item in self.items
+            if item.metadata.get("tenant_id", "default") == tenant_id
+        ]
+        if not tenant_items:
+            return []
+        return bm25_search_corpus(query, tenant_items, limit=limit)
+
     def _save(self):
         try:
             faiss.write_index(self.index, self.index_path)

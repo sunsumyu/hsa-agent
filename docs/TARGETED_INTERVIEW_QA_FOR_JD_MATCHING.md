@@ -217,7 +217,7 @@
 **高分作答要点**：
 1. **解决“召回不准”**：
    - **结构化切分**：按红头文件/法规的章节标题层级语义切分（保留上下文归属），避免硬切截断法条前提条件；
-   - **混合检索 + 精排 + 三级向量容灾**：通过 [vector_adapter_factory.py](../app/core/memory/vector_adapter_factory.py) 统一封装 `Milvus / Qdrant / FAISS`——生产态在 [milvus_vector_adapter.py](../app/core/memory/milvus_vector_adapter.py) 采用 `dense_vector (HNSW)` + `sparse_vector (SPARSE_INVERTED_INDEX)` 双路 `AnnSearchRequest` + `RRFRanker` 混合召回（应用侧亦支持 [rag_fusion_ranker.py](../app/core/rag/rag_fusion_ranker.py) 的 `BM25 + RRF`），超采候选后接 `Cross-Encoder`（`BAAI/bge-reranker-v2-m3`）精排并设 **0.5s 硬超时降级**；远端向量库不可用时自动回退本地 `FAISS`；
+   - **混合检索 + 精排 + 三级向量容灾**：通过 [vector_adapter_factory.py](../app/core/memory/vector_adapter_factory.py) 统一封装 `Milvus / Qdrant / FAISS`——生产态在 [milvus_vector_adapter.py](../app/core/memory/milvus_vector_adapter.py) 采用 `dense_vector (HNSW)` + `sparse_vector (SPARSE_INVERTED_INDEX)` 双路 `AnnSearchRequest` + `RRFRanker` 混合召回；应用层 `RAGTool`（[tool.py](../app/core/rag/tool.py)）已补齐独立全量 BM25 稀疏召回（`VectorStorage.search_bm25` + `SemanticMemory.search_bm25` + `bm25_search_corpus`，仅返回 `score > 0` 并按 `tenant_id` 隔离），与 5 路 Dense（原问题 + 3×MQE + HyDE）并发查库、突破 Dense 召回上限后参与 `RRF (k=60)` 融合（无命中/异常自动回退候选池内 `bm25_rank_hits` 重排）；超采候选后接 `Cross-Encoder`（`BAAI/bge-reranker-v2-m3`）精排并设 **0.5s 硬超时降级**；远端向量库不可用时自动回退本地 `FAISS`；
    - **模糊查询增强 + 多级缓存**：高频规则走 Redis 多级缓存与经验库（响应从 `800ms` 降至 `<200ms`），未命中缓存的口语化模糊查询引入 **HyDE**（假设文档检索）提升召回（+25%）。
 2. **解决“上下文溢出”**：
    - **GSSC 上下文工程**：按预算装配必要上下文（Gather / Select / Structure / Compress）；

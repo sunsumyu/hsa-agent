@@ -171,6 +171,20 @@ class SemanticMemory:
 
         return results[:effective_limit]
 
+    async def search_bm25(
+        self,
+        query: str,
+        limit: int = 15,
+        tenant_id: str = "default",
+        storage: Optional[VectorStorage] = None,
+    ) -> List[MemoryItem]:
+        """全量语料独立 BM25 稀疏召回（独立于 Dense 通道，弥补冷门编码/专名漏召回）。"""
+        target_storage = storage or self.storage
+        bm25_fn = getattr(target_storage, "search_bm25", None)
+        if not callable(bm25_fn):
+            return []
+        return await bm25_fn(query, limit=max(int(limit), 1), tenant_id=tenant_id)
+
     async def learn(self, content: str, topic: str = "general", importance: float = 0.8, metadata: Dict[str, Any] = None):
         """将新知识固化到向量存储，支持携带结构化元数据"""
         final_meta = {"topic": topic}

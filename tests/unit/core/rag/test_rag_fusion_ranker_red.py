@@ -324,3 +324,24 @@ class TestCrossEncoderSyncRerank:
         assert payload["model"] == "gte-rerank"
         assert payload["input"] == {"query": "医保查询", "documents": ["低相关文档", "高相关法条文档"]}
         assert payload["parameters"]["top_n"] == 2
+
+    def test_rerank_timeout_env_and_ppio_key_fallback(self, monkeypatch):
+        from app.core.rag.rag_fusion_ranker import _rerank_target_config, _resolve_rerank_timeout
+
+        monkeypatch.delenv("RERANK_TIMEOUT_S", raising=False)
+        assert _resolve_rerank_timeout(None) == 0.5
+        assert _resolve_rerank_timeout(1.2) == 1.2
+        monkeypatch.setenv("RERANK_TIMEOUT_S", "2.0")
+        assert _resolve_rerank_timeout(None) == 2.0
+        monkeypatch.setenv("RERANK_TIMEOUT_S", "bad")
+        assert _resolve_rerank_timeout(None) == 0.5
+
+        monkeypatch.delenv("RERANK_API_KEY", raising=False)
+        monkeypatch.delenv("RERANK_MODEL", raising=False)
+        monkeypatch.setenv("PPIO_LLM_API_KEY", "sk-ppio-test")
+        url, model, headers = _rerank_target_config(
+            "https://api.ppio.com/openai/v1/rerank", None, None
+        )
+        assert url == "https://api.ppio.com/openai/v1/rerank"
+        assert model == "baai/bge-reranker-v2-m3"
+        assert headers["Authorization"] == "Bearer sk-ppio-test"

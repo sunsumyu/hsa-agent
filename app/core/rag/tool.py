@@ -7,10 +7,135 @@ app/core/rag/tool.py
 
 import asyncio
 import os
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from loguru import logger
 from app.core.memory import memory_hub
 from app.core.memory.rag_utils import approx_token_len
+
+
+async def retrieve_hybrid_expanded_hits(
+    query: str,
+    *,
+    backend: Any = None,
+    limit: int = 5,
+    enable_bm25: bool = True,
+    enable_mqe: bool = True,
+    enable_hyde: bool = True,
+    mqe_queries: Optional[Sequence[str]] = None,
+    hyde_doc: Optional[str] = None,
+    candidate_pool_multiplier: int = 3,
+    source_filter: Optional[str] = None,
+    use_rerank_api: bool = True,
+) -> Tuple[List[Any], int]:
+    """统一多路检索编排管道：MQE/HyDE → Dense + 可选词法(BM25/TF-IDF) → RRF → Rerank API 降级。
+
+    医保库（SemanticMemory）与法律库（RagPdfIndexAdapter）共用此唯一实现，禁止在下游另写一套编排。
+    返回 `(final_hits, expansion_count)`。
+    """
+    from app.core.memory.rag_utils import (
+        generate_hyde_document,
+        generate_mqe_queries,
+        preprocess_markdown_for_embedding,
+    )
+    from app.core.rag.rag_fusion_ranker import (
+        bm25_rank_hits,
+        rerank_hits_with_api_or_fallback,
+        rrf_fuse_ranked_lists,
+    )
+
+    # 1. 并发构造扩展查询列表 (MQE + HyDE 并行，单路异常不影响其他路)
+    expansions: List[str] = [query]
+    if mqe_queries is not None and enable_mqe:
+        expansions.extend(q for q in mqe_queries if q)
+    if hyde_doc and enable_hyde:
+        expansions.append(hyde_doc)
+
+    expansion_tasks = []
+    if enable_mqe and mqe_queries is None:
+        expansion_tasks.append(("mqe", generate_mqe_queries(query)))
+    if enable_hyde and not hyde_doc:
+        expansion_tasks.append(("hyde", generate_hyde_document(query)))
+    if expansion_tasks:
+        task_results = await asyncio.gather(
+            *(coro for _, coro in expansion_tasks),
+            return_exceptions=True,
+        )
+        for (kind, _), res in zip(expansion_tasks, task_results):
+            if isinstance(res, Exception):
+                logger.warning(f"⚠️ [RAGTool] {kind.upper()} 扩展异常降级: {res}")
+                continue
+            if kind == "mqe" and res:
+                expansions.extend(res)
+            elif kind == "hyde" and res:
+                expansions.append(res)
+
+    expansions = list(dict.fromkeys(expansions))
+    logger.info(f"🔍 [RAGTool] 执行扩展检索，查询数: {len(expansions)}")
+
+    # 2. 多路 Dense + 可选全量独立词法召回 (保序汇总，单路失败降级跳过)
+    active_backend = backend or memory_hub.semantic
+    pool_limit = max(limit * candidate_pool_multiplier, 15)
+    clean_queries = [preprocess_markdown_for_embedding(q) for q in expansions]
+    recall_kwargs = {"source_filter": source_filter} if source_filter is not None else {}
+
+    bm25_search_fn = getattr(active_backend, "search_bm25", None) if enable_bm25 else None
+    dense_tasks = [active_backend.recall(cq, limit=pool_limit, **recall_kwargs) for cq in clean_queries]
+    if callable(bm25_search_fn):
+        recall_results = await asyncio.gather(
+            *dense_tasks,
+            bm25_search_fn(query, limit=pool_limit, **recall_kwargs),
+            return_exceptions=True,
+        )
+        dense_results = recall_results[:-1]
+        bm25_corpus_res = recall_results[-1]
+    else:
+        dense_results = await asyncio.gather(*dense_tasks, return_exceptions=True)
+        bm25_corpus_res = None
+
+    dense_ranked_lists = []
+    all_hits = []
+    for idx, hits in enumerate(dense_results):
+        if isinstance(hits, Exception):
+            logger.warning(f"⚠️ [RAGTool] 第 {idx + 1} 路 Dense 召回失败降级: {hits}")
+            continue
+        if hits:
+            dense_ranked_lists.append(hits)
+            all_hits.extend(hits)
+
+    bm25_corpus_hits = []
+    if isinstance(bm25_corpus_res, Exception):
+        logger.warning(f"⚠️ [RAGTool] 全量词法召回失败，回退至候选池重排: {bm25_corpus_res}")
+    elif bm25_corpus_res:
+        bm25_corpus_hits = list(bm25_corpus_res)
+        all_hits.extend(bm25_corpus_hits)
+
+    if not all_hits:
+        return [], len(expansions)
+
+    # 3. 融合阶段：单路无扩展直接截断保持基线纯粹，多路走 RRF
+    ranked_lists = list(dense_ranked_lists)
+    if enable_bm25:
+        ranked_lists.append(bm25_corpus_hits if bm25_corpus_hits else bm25_rank_hits(query, all_hits))
+
+    rrf_pool_limit = max(limit * 2, 20)
+    if len(ranked_lists) == 1:
+        candidates = ranked_lists[0][:rrf_pool_limit]
+    else:
+        candidates = rrf_fuse_ranked_lists(
+            ranked_lists=ranked_lists,
+            k=60,
+            limit=rrf_pool_limit,
+        )
+
+    # 4. 精排阶段：线上 Rerank API 优先，未配置或超时自动降级回 RRF 顺序
+    if not use_rerank_api:
+        return candidates[:limit], len(expansions)
+    final_hits = await rerank_hits_with_api_or_fallback(
+        query=query,
+        candidates=candidates,
+        limit=limit,
+    )
+    return final_hits, len(expansions)
 
 class RAGTool:
     """
@@ -64,86 +189,31 @@ class RAGTool:
         return await self.search_knowledge_expanded(query, limit=limit, enable_mqe=False, enable_hyde=False)
 
     async def search_knowledge_expanded(
-        self, 
-        query: str, 
+        self,
+        query: str,
         limit: int = 5,
         enable_mqe: bool = True,
         enable_hyde: bool = True,
-        candidate_pool_multiplier: int = 3
+        candidate_pool_multiplier: int = 3,
+        semantic_backend: Any = None,
     ) -> str:
         """
         [V4.6] 扩展检索框架 (MQE + HyDE)
         通过生成多维度查询扩展，大幅提升复杂审计场景下的召回率。
         """
-        from app.core.memory.rag_utils import generate_mqe_queries, generate_hyde_document, preprocess_markdown_for_embedding
-        from app.core.rag.rag_fusion_ranker import (
-            bm25_rank_hits,
-            rrf_fuse_ranked_lists,
-            rerank_hits_with_api_or_fallback,
-            render_rag_report,
-        )
-        
-        # 1. 并发构造扩展查询列表 (MQE + HyDE 并行，单路异常不影响其他路)
-        expansions = [query]
-        expansion_tasks = []
-        if enable_mqe:
-            expansion_tasks.append(("mqe", generate_mqe_queries(query)))
-        if enable_hyde:
-            expansion_tasks.append(("hyde", generate_hyde_document(query)))
-        if expansion_tasks:
-            task_results = await asyncio.gather(
-                *(coro for _, coro in expansion_tasks),
-                return_exceptions=True,
-            )
-            for (kind, _), res in zip(expansion_tasks, task_results):
-                if isinstance(res, Exception):
-                    logger.warning(f"⚠️ [RAGTool] {kind.upper()} 扩展异常降级: {res}")
-                    continue
-                if kind == "mqe" and res:
-                    expansions.extend(res)
-                elif kind == "hyde" and res:
-                    expansions.append(res)
+        from app.core.rag.rag_fusion_ranker import render_rag_report
 
-        # 去重
-        expansions = list(dict.fromkeys(expansions))
-        logger.info(f"🔍 [RAGTool] 执行扩展检索，查询数: {len(expansions)}")
-
-        # 2. 多路 Dense 并发粗排召回 (保序汇总，单路失败降级跳过)
-        pool_limit = limit * candidate_pool_multiplier
-        clean_queries = [preprocess_markdown_for_embedding(q) for q in expansions]
-        recall_results = await asyncio.gather(
-            *(memory_hub.semantic.recall(cq, limit=pool_limit) for cq in clean_queries),
-            return_exceptions=True,
-        )
-        dense_ranked_lists = []
-        all_hits = []
-        for idx, hits in enumerate(recall_results):
-            if isinstance(hits, Exception):
-                logger.warning(f"⚠️ [RAGTool] 第 {idx + 1} 路 Dense 召回失败降级: {hits}")
-                continue
-            if hits:
-                dense_ranked_lists.append(hits)
-                all_hits.extend(hits)
-
-        if not all_hits:
-            return render_rag_report([], expansion_count=len(expansions))
-
-        # 3. BM25 稀疏打分通道 + RRF (k=60) 倒数秩融合截取精排候选池
-        bm25_ranked = bm25_rank_hits(query, all_hits)
-        rrf_pool_limit = max(limit * 2, 20)
-        rrf_candidates = rrf_fuse_ranked_lists(
-            ranked_lists=[*dense_ranked_lists, bm25_ranked],
-            k=60,
-            limit=rrf_pool_limit,
-        )
-
-        # 4. 精排阶段：线上 Rerank API 优先，未配置或超时自动降级回 RRF 顺序
-        final_hits = await rerank_hits_with_api_or_fallback(
-            query=query,
-            candidates=rrf_candidates,
+        final_hits, expansion_count = await retrieve_hybrid_expanded_hits(
+            query,
+            backend=semantic_backend,
             limit=limit,
+            enable_bm25=True,
+            enable_mqe=enable_mqe,
+            enable_hyde=enable_hyde,
+            candidate_pool_multiplier=candidate_pool_multiplier,
+            use_rerank_api=True,
         )
-        return render_rag_report(final_hits, expansion_count=len(expansions))
+        return render_rag_report(final_hits, expansion_count=expansion_count)
 
     def _extract_content(self, path: str) -> str:
         """[Backward Compatibility] 委托深模块"""

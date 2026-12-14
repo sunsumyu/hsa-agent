@@ -179,10 +179,11 @@ class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
 | **原问题 Dense** | 1 条 | 传参 `15`，底层固定查 `10` 条 | **10 条** | `tool.py:99-108`、`semantic.py:147` |
 | **MQE 多查询扩展 Dense** | **3 条**（`n=3`） | 每条传参 `15`，底层各查 `10` 条 | **30 条** | `rag_utils.py:21-40`、`tool.py:87-89` |
 | **HyDE 假设段落 Dense** | **1 段** | 传参 `15`，底层固定查 `10` 条 | **10 条** | `rag_utils.py:46-65`、`tool.py:90-92` |
-| **BM25 稀疏重排** | 1 条（原始 `query`） | **不查库**，只重排上方 `all_hits` 去重池 | 最多 50 条（1 路榜单） | `tool.py:114`、`rag_fusion_ranker.py:46-96` |
+| **BM25 全量独立稀疏召回** | 1 条（原始 `query`） | 与 Dense 并发检索 `VectorStorage.items` 全量租户语料（`score > 0`），无命中/失败时回退重排 `all_hits` | 最多 **15 条**（独立第 6 路榜单） | `tool.py`、`semantic.py:search_bm25`、`vector.py:search_bm25`、`rag_fusion_ranker.py:bm25_search_corpus` |
 | **RRF 融合截断**（`k=60`） | 5 路 Dense + 1 路 BM25 | 截取 `max(limit * 2, 20)` | **Top-20** | `tool.py:115-120`、`rag_fusion_ranker.py:99-135` |
 | **线上 Rerank 精排** | 原始 `query` | `bge-reranker-v2-m3`（`0.5s` 超时降级回 RRF） | **Top-5** | `tool.py:123-127`、`rag_fusion_ranker.py:204-240` |
 
+- **关键演进（为何不能只用候选池内 BM25 重排）**：早期 `RAGTool` 的 BM25 仅对 Dense 已捞回的 `all_hits`（最多 50 条）做内存二次重排，只能给池内专名提权，**无法突破 Dense 召回上限**（冷门编码若未进前 50 名便永远漏召回）。现已在 `VectorStorage.search_bm25` / `SemanticMemory.search_bm25` 中补齐**独立全量语料 BM25 召回通道**（按租户隔离、仅返回 `score > 0` 命中项），与 5 路 Dense 并发查库后作为第 6 路独立榜单参与 `RRF (k=60)` 融合；底层 `milvus_vector_adapter.py` 则进一步提供服务端原生 `dense + sparse` 双索引物理混合检索。
 - **RRF 融合算法**：不采用极值敏感的线性加权打分，采用倒数秩融合公式：
 
 $$

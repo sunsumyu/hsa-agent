@@ -238,6 +238,25 @@ def _is_dashscope_rerank_url(url: str) -> bool:
     return "dashscope.aliyuncs.com" in lower or "text-rerank" in lower
 
 
+def _is_ppio_rerank_url(url: str) -> bool:
+    lower = (url or "").lower()
+    return "ppio.com" in lower or "ppinfra.com" in lower
+
+
+def _resolve_rerank_timeout(timeout: Optional[float]) -> float:
+    """解析精排超时：显式传参优先，其次读 RERANK_TIMEOUT_S，默认 0.5s。"""
+    if timeout is not None:
+        return float(timeout)
+    raw = os.getenv("RERANK_TIMEOUT_S", "").strip()
+    if not raw:
+        return 0.5
+    try:
+        val = float(raw)
+        return val if val > 0 else 0.5
+    except ValueError:
+        return 0.5
+
+
 def _build_rerank_payload(
     query: str,
     candidates: List[Any],
@@ -301,12 +320,48 @@ def _rerank_target_config(
     target_key = (api_key if api_key is not None else os.getenv("RERANK_API_KEY", "")).strip()
     if not target_key and _is_dashscope_rerank_url(target_url):
         target_key = (os.getenv("BAILIAN_API_KEY", "") or os.getenv("DASHSCOPE_API_KEY", "")).strip()
-    default_model = "gte-rerank" if _is_dashscope_rerank_url(target_url) else "BAAI/bge-reranker-v2-m3"
+    if not target_key and _is_ppio_rerank_url(target_url):
+        target_key = os.getenv("PPIO_LLM_API_KEY", "").strip()
+    default_model = "gte-rerank" if _is_dashscope_rerank_url(target_url) else (
+        "baai/bge-reranker-v2-m3" if _is_ppio_rerank_url(target_url) else "BAAI/bge-reranker-v2-m3"
+    )
     target_model = (model if model is not None else os.getenv("RERANK_MODEL", default_model)).strip()
     headers = {"Content-Type": "application/json"}
     if target_key:
         headers["Authorization"] = f"Bearer {target_key}"
     return target_url, target_model, headers
+
+
+_ASYNC_RERANK_CLIENTS: Dict[int, tuple] = {}
+_SYNC_RERANK_CLIENT: Optional[tuple] = None
+
+
+def _get_async_rerank_client(httpx_mod: Any) -> Any:
+    """按当前事件循环复用 Keep-Alive AsyncClient，消除每次精排的 TCP/TLS 握手开销。"""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    entry = _ASYNC_RERANK_CLIENTS.get(loop_id)
+    if entry is not None:
+        stored_cls, stored_client = entry
+        if stored_cls is httpx_mod.AsyncClient and not getattr(stored_client, "is_closed", False):
+            return stored_client
+    client = httpx_mod.AsyncClient(timeout=5.0)
+    _ASYNC_RERANK_CLIENTS[loop_id] = (httpx_mod.AsyncClient, client)
+    return client
+
+
+def _get_sync_rerank_client(httpx_mod: Any) -> Any:
+    """复用同步 Keep-Alive Client，消除每次同步精排的 TCP/TLS 握手开销。"""
+    global _SYNC_RERANK_CLIENT
+    if _SYNC_RERANK_CLIENT is not None:
+        stored_cls, stored_client = _SYNC_RERANK_CLIENT
+        if stored_cls is httpx_mod.Client and not getattr(stored_client, "is_closed", False):
+            return stored_client
+    client = httpx_mod.Client(timeout=5.0)
+    _SYNC_RERANK_CLIENT = (httpx_mod.Client, client)
+    return client
 
 
 async def rerank_hits_with_api_or_fallback(
@@ -316,7 +371,7 @@ async def rerank_hits_with_api_or_fallback(
     api_url: Optional[str] = None,
     api_key: Optional[str] = None,
     model: Optional[str] = None,
-    timeout: float = 0.5,
+    timeout: Optional[float] = None,
 ) -> List[Any]:
     """
     精排阶段：优先调用线上 Cross-Encoder Rerank API；未配置或超时/异常时平滑降级为 RRF 顺序。
@@ -328,16 +383,21 @@ async def rerank_hits_with_api_or_fallback(
     if config is None:
         return candidates[:limit]
     target_url, target_model, headers = config
+    eff_timeout = _resolve_rerank_timeout(timeout)
 
     payload = _build_rerank_payload(query, candidates, limit, target_model, api_url=target_url)
 
     try:
         import httpx
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(target_url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        if isinstance(httpx.AsyncClient, type):
+            client = _get_async_rerank_client(httpx)
+            resp = await client.post(target_url, json=payload, headers=headers, timeout=eff_timeout)
+        else:
+            async with httpx.AsyncClient(timeout=eff_timeout) as client:
+                resp = await client.post(target_url, json=payload, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
 
         ranked = _apply_rerank_results(data, candidates, limit)
         if ranked is None:
@@ -355,7 +415,7 @@ def rerank_hits_with_api_or_fallback_sync(
     api_url: Optional[str] = None,
     api_key: Optional[str] = None,
     model: Optional[str] = None,
-    timeout: float = 0.5,
+    timeout: Optional[float] = None,
 ) -> List[Any]:
     """
     同步精排阶段：供 Milvus 等同步检索路径调用，行为与异步版一致——
@@ -368,16 +428,21 @@ def rerank_hits_with_api_or_fallback_sync(
     if config is None:
         return candidates[:limit]
     target_url, target_model, headers = config
+    eff_timeout = _resolve_rerank_timeout(timeout)
 
     payload = _build_rerank_payload(query, candidates, limit, target_model, api_url=target_url)
 
     try:
         import httpx
 
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(target_url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        if isinstance(httpx.Client, type):
+            client = _get_sync_rerank_client(httpx)
+            resp = client.post(target_url, json=payload, headers=headers, timeout=eff_timeout)
+        else:
+            with httpx.Client(timeout=eff_timeout) as client:
+                resp = client.post(target_url, json=payload, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
 
         ranked = _apply_rerank_results(data, candidates, limit)
         if ranked is None:
