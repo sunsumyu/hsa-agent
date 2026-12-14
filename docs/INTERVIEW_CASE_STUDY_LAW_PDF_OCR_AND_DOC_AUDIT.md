@@ -1,6 +1,6 @@
 # 面试实战复盘：千级法律 PDF OCR 清洗、双栏切偏根治与全仓文档治理
 
-> **更新时间**：2026-12-14 01:22 (UTC+8)  
+> **更新时间**：2026-12-15 01:10 (UTC+8)  
 > **定位**：沉淀真实工程排查与架构对齐全过程（关联项目：`argus-agent` 与 `rag-pdf-project`），聚焦 **RAG 文档预处理、OCR 版面排障、数据质量闭环与工程诚信**，适合面试深挖与 STAR 案例复述。
 
 ---
@@ -15,7 +15,7 @@
 - **两阶段流水线与耗时**：
   1. **PyMuPDF 并行粗跑**（`parse_law_pdfs.py`）：遍历 `1,811` 份（跳过既有 `8` 份），耗时 **`2,942s`（约 49 分钟，`1.61s/篇`）**，清理空壳 chunk `5,720` 个；仅提取出 **`413` 篇有效文档 / `4,920` chunks**（主要是文本型 PDF）。
   2. **RapidOCR 扫描件补跑**（`ocr_law_pdfs_rapid.py`）：前 `213 / 1,402` 篇有完整日志（耗时 `196 分钟`）；后续分 11 个连续活跃时段（剔除 >30 分钟停机间隙）累计约 **`51.97 小时`（含前期 667 篇）**。失败清单 `failed_ocr_rapid.jsonl` 记录 **`125` 篇**，低置信度触发 200 DPI 自动回退重扫 **`2,011` 页次**。
-  3. **结构化重切汇总**：全量 **`1,819` 篇 / `60,250` 个切片**（[rechunk_all_laws_structured.py](file:///f:/chain/rag-pdf-project/scripts/rechunk_all_laws_structured.py) 全量重切耗时仅 **`31.7s`**）。
+  3. **结构化重切与索引重建**：全量 **`1,819` 篇 / `60,265` 个切片**（页眉页脚全量清洗后通过 [rechunk_all_laws_structured.py](file:///f:/chain/rag-pdf-project/scripts/rechunk_all_laws_structured.py) 重切，并重建 `law_rag_index`：`60,265/60,265` 精确页码、向量底座 `BAAI/bge-small-zh-v1.5`）。
 
 ### 1.2 `argus-agent` 医保法规知识库规模
 - **增量入库台账**（[data/ingest_state.json](../data/ingest_state.json)）：`7` 个文件（`2` 份纯扫描件 PDF 共 `35` 页，100% 依赖 OCR；`3` 个 `.doc`、`1` 个 `.html`、`1` 个 `.md`）；`page_index.json` 分别索引 `50` 条和 `46` 条法条页码。
@@ -89,7 +89,61 @@
 
 ---
 
-## 五、高频面试 Q&A（可直接背诵）
+## 五、跨仓 RAG 底座统一、60k 法律库真机消融与法律 Agent 防废止架构
+
+### 5.1 跨仓定位收口与 DRY 深模块重构
+- **系统边界**：`rag-pdf-project` 定位为上游“文档解析与向量化底座”（供医保与法律多个下游业务共用），`argus-agent` 定位为下游多领域（医保 + 法律）智能体推理与增强检索平台。
+- **消除异构与重复编排**：
+  1. `rag-pdf-project` 返回轻量 `dict` 切片，而 `argus-agent` 内部使用 `MemoryItem`；在 [rag_fusion_ranker.py](file:///f:/chain/argus-agent/app/core/rag/rag_fusion_ranker.py) 通过统一属性读取助手使 `rrf_fuse_ranked_lists`、`bm25_search_corpus`、`_apply_rerank_results` 等算子原生兼容 `dict` 与 `MemoryItem`（同时修复了原始 `chunk_id` 优先去重，避免同页多切片在 RRF 中被折叠）。
+  2. 新增轻量适配模块 [rag_pdf_adapter.py](file:///f:/chain/argus-agent/app/core/rag/rag_pdf_adapter.py)（`RagPdfIndexAdapter` + `rag_pdf_hit_to_memory_item`），仅负责索引加载与协议转换。
+  3. 将原先 `RAGTool.search_knowledge_expanded()` 与 `RagPdfIndexAdapter.search_hybrid_expanded()` 中重复的 ~100 行查询增强编排收口为唯一共享管道 [`retrieve_hybrid_expanded_hits()`](file:///f:/chain/argus-agent/app/core/rag/tool.py#L16-L135)（`MQE/HyDE → Dense + 可选词法 → RRF → Rerank API 降级`），医保库与法律库彻底复用同一条流水线。
+
+### 5.2 60,265 切片法律库 12 题五组消融（含共享 `baai/bge-reranker-v2-m3` 精排对照）
+在全新 `60,265` 切片法律索引（`BAAI/bge-small-zh-v1.5`）上，使用 `planner_light`（实际模型 `deepseek/deepseek-v4.1-flash`）生成相同一套 `MQE`/`HyDE` 扩展，对比 **关闭 Rerank** 与 **开启共享 `baai/bge-reranker-v2-m3`**（总计 `54/60` 次精排生效，`6` 次触发超时降级）：
+
+**A. 严格母法口径（未计入最高法配套司法解释）**：
+
+| 模式 | 无 Rerank Hit@1 / MRR | 开 Rerank Hit@1 / MRR | 开 Rerank Hit@3 / Hit@5 | 检索(+精排)均值 | LLM 扩展均值 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `1. 基线(仅Dense)` | `50.0% / 0.6050` | `33.3% / 0.5722` | `75.0% / 100.0%` | `83.8ms → 2,138.6ms` | `0.0ms` |
+| `2. Dense+TF-IDF(0 Token)` | `50.0% / 0.6404` | `41.7% / 0.5869` | `75.0% / 91.7%` | `47.4ms → 908.0ms` | `0.0ms` |
+| `3. +TF-IDF+MQE(n=2)` | `41.7% / 0.6258` | `41.7% / 0.6147` | `75.0% / 91.7%` | `94.7ms → 961.7ms` | `3,115.1ms` |
+| **`4. +TF-IDF+HyDE`** | **`66.7% / 0.7528`** | **`58.3% / 0.7250`** | **`83.3% / 91.7%`** | `74.8ms → 1,178.6ms` | `1,630.5ms` |
+| `5. 全开(+TF-IDF+MQE+HyDE)` | `50.0% / 0.6875` | `50.0% / 0.6549` | `75.0% / 91.7%` | `107.2ms → 1,400.7ms` | `4,745.6ms` |
+
+**B. 补齐“对应最高法司法解释/批复也算命中”口径（Before → After Rerank）**：
+
+| 模式 | Hit@1（关 → 开 Rerank） | Hit@3 | Hit@5 | MRR（关 → 开 Rerank） | 精排成功 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `1. 基线(仅Dense)` | `66.7% → 66.7%` | `83.3% → 83.3%` | `91.7% → 100.0%` | `0.7508 → 0.7736` | `9/12` |
+| `2. Dense+TF-IDF` | `58.3% → 75.0%` | `83.3% → 83.3%` | `91.7% → 91.7%` | `0.7133 → 0.8063` | `12/12` |
+| `3. +TF-IDF+MQE(n=2)` | `50.0% → 75.0%` | `83.3% → 83.3%` | `91.7% → 91.7%` | `0.6675 → 0.8202` | `12/12` |
+| **`4. +TF-IDF+HyDE`** | **`75.0% → 91.7% (11/12)`** | `91.7% → 91.7%` | `91.7% → 91.7%` | **`0.8194 → 0.9306`** | `9/12` |
+| `5. 全开` | `58.3% → 83.3%` | `83.3% → 83.3%` | `91.7% → 91.7%` | `0.7292 → 0.8604` | `12/12` |
+
+* **核心结论**：
+  1. 在 `60,265` 条规模的高重叠法律语料上，**`+TF-IDF+HyDE` 显著优于 `全开`**，原因是多路 MQE 改写容易招来同名新旧法或相近解释，在 RRF 中稀释正主投票。
+  2. 开启共享 `baai/bge-reranker-v2-m3` 后，把 Case 1（`建工解释_2004` 压过 `民间借贷`）和 Case 2（`劳动法_2009` 压过 `劳动合同法`）从 Rank 3 直接纠回 Rank 1；严格口径表面掉分是因为 Case 4/6/9 的 Top-1 被精排为更具体的最高法司法解释，而原脚本白名单过窄。
+  3. 暴露出 **2 个真工程短板**：`.env` 的 `RERANK_TIMEOUT_S=2.0` 偏紧导致 `10%`（`6/60`）超时降级；Case 11（“判完不还钱的强制执行期限”）即使在 `5.0s` 精排下仍被《行政诉讼法解释_2018》（`0.895`）抢占第 1（跨部门法串台）。
+
+### 5.3 排障与选型复盘
+1. **`llm_provider.py` 假日志坑**：`configs/role_configs.json` 将 `planner_light` 绑至 `ppio-lightweight`，`configs/endpoint_pools.json` 与 `configs/llm_providers.json` 中 `ppio-lightweight` 实际运行的是 **`deepseek/deepseek-v4.1-flash`**；但 [app/core/llm_provider.py](file:///f:/chain/argus-agent/app/core/llm_provider.py#L28) 留着历史默认值 `self.default_model = "doubao-pro-32k"`，并在 `model_manager.get_llm_by_role()` 寻址前提前打日志，导致排障时容易误判实际调用模型。
+2. **TF-IDF vs BM25 工程权衡**：对结构化法条切片（长度较规整），把上游 `tfidf.npz` 改成 BM25 的词频饱和/长度归一化仅带来有限边际提升，且解决不了新旧法高度同词或民事/行政跨部门法碰撞；改造优先级低于**精排超时稳定性**与**时空/部门法元数据门禁**。
+
+### 5.4 对标行业优秀法律 Agent 的四层防废止与防串台架构
+参考 **Lexis+ AI（Shepard's）**、**Westlaw CoCounsel（KeyCite）**、**Harvey AI** 与国内 **北大法宝 / 法信**，单纯升级向量模型解决不了法律文本的 **“历时盲区（Diachronic Blindness）”**——新旧法与已废止法条的语义几乎一致。生产级标准架构是四层确定性护栏：
+1. **入库双时态元数据（Bitemporal Metadata）**：为法规与条款写入 `is_active`、`effective_date`、`expire_date`、`superseded_by` 与 `legal_branch`（部门法）/ `hierarchy_level`（效力级别）。
+2. **检索前切点硬过滤（Point-in-Time Pre-filter）**：默认只搜 `is_active=True`；仅在问题锚定历史发生日期时按 `effective_date <= 案发日 < expire_date` 回溯旧法。
+3. **前置部门法路由 + 效力层级软加权**：轻量识别“民商/劳动/行政/刑事/程序”后再叠加部门法与效力权重（防民事执行被行政诉讼解释抢跑、防旧法压新法）。
+4. **生成后引文核验（Shepardizing / KeyCite）**：输出前扫描法名与条号核对有效性。
+
+**本仓库现状与三步演进路线**：
+* 仓库目前已具备 **第 4 层** 底座（[temporal_guard.py](file:///f:/chain/argus-agent/domains/legal/registry/temporal_guard.py) + [law_grounding.py](file:///f:/chain/argus-agent/domains/legal/registry/law_grounding.py) 引文账本与废止法条防误引守卫），且 `chunks.jsonl` 已具备 `doc_title` / `enactment_date` / `amendment_date` / `category`。
+* 后续 3 步演进：① 为 `1,819` 部法生成离线 `law_registry_meta.json`（同名多版本旧版 + 废止清单标 `is_active=False`，替换全库 `"通用"` 为精确部门法标签）；② 在共享检索管道接入默认现行过滤与部门法软惩罚；③ 将 `RERANK_TIMEOUT_S` 放宽至 `4.0~5.0s`，扩充 **50~100 题** 大评测集（含新旧法陷阱、跨部门法干扰、精确条号题）验收。
+
+---
+
+## 六、高频面试 Q&A（可直接背诵）
 
 ### Q1：处理 1,800+ 份法律 PDF 时，为什么不直接全部上 MinerU / 大模型版面分析？
 > **答**：我们做过成本实测——全量 `1,819` 份里 `78%`（`1,419` 份）是扫描件。重型 pipeline（版面+公式+排序）在 CPU 上单篇要十几分钟，全量跑完需半个月以上。所以我们走了**分层漏斗**：先用 PyMuPDF 49 分钟把 `400` 份文本型快速入库；再用轻量 RapidOCR（ONNX CPU，150 DPI + 低置信度自动回退 200 DPI）处理扫描件；最后用自动化跨页质检规则（条号跳跃、断句跳条文、低置信度台账）只筛出 **`395` 篇**真正有风险的扫描件做定向重跑。
@@ -105,3 +159,9 @@
 
 ### Q5：如何防止大型 Agent 项目的文档和代码长期脱节？
 > **答**：不靠人工记忆，靠**自动化契约和分批对账**：① 把核心边界（如 `EgressGate` 出口策略、AST 安全门禁）固化成单测守卫，文档/代码不登记就失败；② 定期按批次把架构/流转/面试文档与最新源码做路径、类名、参数与行号对账，历史 SPEC 明确标注“历史演进 + 现行代码映射”，绝不把过时草案当现状。
+
+### Q6：法律 RAG 开了 Cross-Encoder Rerank 后，为什么严格口径看似掉分？还有必要把 TF-IDF 改成 BM25 吗？
+> **答**：不是 Rerank 变差，而是**评测标准答案写窄了**。在 12 题实测里，`bge-reranker-v2-m3` 不仅把《建工解释》压过《民间借贷》、旧《劳动法》压过《劳动合同法》这类错排全纠回 Rank 1，还把更对口的最高法专项司法解释（如 2025 年劳动争议解释二、城镇房屋租赁合同司法解释）顶到第 1；补齐合法司法解释口径后，`+TF-IDF+HyDE` 的 `Hit@1` 从 `75.0%` 升至 **`91.7%`**、`MRR` 升至 **`0.9306`**。至于把 TF-IDF 改 BM25，因为结构化法条切片长度较规整，词频饱和收益有限，且解决不了新旧法/跨部门法冲突，优先级远低于 Rerank 超时治理和时效过滤。
+
+### Q7：为什么法律 Agent 不能只靠更强的 Embedding / Rerank，而要借鉴 Shepard's / KeyCite 做四层护栏？
+> **答**：因为法律文本存在**历时盲区（Diachronic Blindness）**——《合同法_1999》和《民法典》、或者同一法条的 2012 版与现行版语义几乎一致，向量检索和精排模型天然难以靠文本相似度辨别“已废止”或“民事别串行政诉讼解释”。必须依靠**入库双时态元数据（`is_active` + 起止日期）→ 检索前切点硬过滤 → 部门法路由与效力层级软加权 → 生成后引文账本核验（如本仓 `temporal_guard.py` + `law_grounding.py`）**四层配合，才能把法律事故拦截在输出之前。
