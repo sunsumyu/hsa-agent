@@ -23,17 +23,19 @@ from loguru import logger
 
 
 class ArchetypeCategory(str, Enum):
-    RECONCILIATION = "reconciliation"
-    INVENTORY = "inventory"
-    RANKING = "ranking"
-    GENDER_CONFLICT = "gender_conflict"
-    CLINICAL_CATALOG = "clinical_catalog"
-    MISSING_COMPANION = "missing_companion"
-    TEMPORAL_OVERLAP = "temporal_overlap"
-    REVERSAL_REFUND = "reversal_refund"
-    SPLIT_BILLING = "split_billing"
-    DRUG_RESALE = "drug_resale"
-    GENERAL_AUDIT = "general_audit"
+    """医保审计任务原型分类枚举 (用于意图路由与 SQL/规则约束)"""
+
+    RECONCILIATION = "reconciliation"        # 对账核销：跨表/跨口径数量与金额一致性核对（如收费明细 vs 结算清单、账实核对）
+    INVENTORY = "inventory"                  # 库存进销存：药品/耗材的入库、出库、盘点结存及进销存倒挂核查
+    RANKING = "ranking"                      # 排名统计：按金额、频次等指标聚合排序的 Top-N 分析（通常强依赖 GROUP BY + ORDER BY）
+    GENDER_CONFLICT = "gender_conflict"      # 性别冲突：患者性别与诊疗项目/药品/诊断不匹配（如男性开具妇科项目）
+    CLINICAL_CATALOG = "clinical_catalog"    # 临床目录：超医保目录、超适应症、超限定支付范围（年龄/科室/级别）等合规校验
+    MISSING_COMPANION = "missing_companion"  # 缺失伴随项：主项目存在但缺少必配的前置/伴随项目（如收手术费却无麻醉/检验记录）
+    TEMPORAL_OVERLAP = "temporal_overlap"    # 时间重叠：同一主体在时间轴上的冲突（如住院期间门诊刷卡、挂床/重叠住院）
+    REVERSAL_REFUND = "reversal_refund"      # 冲正退费：正负抵消记录识别、净额核算及异常退费/冲正行为排查
+    SPLIT_BILLING = "split_billing"          # 分解收费：将打包/按次项目拆项计费，或短周期分解住院以规避限额
+    DRUG_RESALE = "drug_resale"              # 倒卖药品：跨机构超量开药、超合理用量囤药等疑似“回流药”套保行为
+    GENERAL_AUDIT = "general_audit"          # 通用审计：无法归入上述特定原型的复合/通用审计需求（同时作为默认兜底值）
 
 
 @dataclass(frozen=True)
