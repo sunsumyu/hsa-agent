@@ -127,6 +127,7 @@ from app.api.routes.sessions import router as sessions_router
 from app.api.routes.streams import router as streams_router
 from app.api.routes.evaluation import router as evaluation_router
 from app.api.routes.capabilities import router as capabilities_router
+from app.api.routes.governance import router as governance_router
 app.include_router(palace_router)
 app.include_router(misc_router)
 app.include_router(graph_state_router)
@@ -138,6 +139,7 @@ app.include_router(sessions_router)
 app.include_router(streams_router)
 app.include_router(evaluation_router)
 app.include_router(capabilities_router)
+app.include_router(governance_router)
 
 # ── Pluggable Domain Extensions ───────────────────────────────
 DomainRegistry.load_enabled_domains()

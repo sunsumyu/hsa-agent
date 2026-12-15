@@ -15,11 +15,14 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 
-from app.api.egress.audience import resolve_audience
+from app.api.egress.audience import resolve_principal
 from app.api.egress.contracts import Audience
-from app.api.egress.policy import OPS_PLANE, classify_request
+from app.api.egress.policy import OPS_PLANE, USER_PLANE, classify_request
+from app.core.context.context import principal_context, tenant_context, user_context
+from app.core.governance.policy_engine import get_governance_policy
 
 _FORBIDDEN_BODY = {"ok": False, "error": "无权访问该资源"}
+_UNAUTHORIZED_BODY = {"ok": False, "error": "需要有效的身份认证"}
 
 
 def register_plane_guard(app: FastAPI) -> None:
@@ -28,8 +31,25 @@ def register_plane_guard(app: FastAPI) -> None:
     @app.middleware("http")
     async def plane_guard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         path = request.scope.get("path", "")
-        if classify_request(request.method, path) == OPS_PLANE:
-            if resolve_audience(request) is not Audience.ADMIN:
-                logger.warning(f"🔒 [Egress] 运维面访问被拒绝: {request.method} {path}")
-                return JSONResponse(status_code=403, content=_FORBIDDEN_BODY)
-        return await call_next(request)
+        plane = classify_request(request.method, path)
+        principal = resolve_principal(request)
+        if plane == OPS_PLANE and principal.audience is not Audience.ADMIN:
+            logger.warning(f"🔒 [Egress] 运维面访问被拒绝: {request.method} {path}")
+            return JSONResponse(status_code=403, content=_FORBIDDEN_BODY)
+        if (
+            plane == USER_PLANE
+            and get_governance_policy().auth.require_jwt
+            and principal.auth_source == "anonymous"
+        ):
+            logger.warning(f"🔒 [Egress] 用户面未认证访问被拒绝: {request.method} {path}")
+            return JSONResponse(status_code=401, content=_UNAUTHORIZED_BODY)
+
+        p_tok = principal_context.set(principal)
+        u_tok = user_context.set(principal.user_id)
+        t_tok = tenant_context.set(principal.tenant_id)
+        try:
+            return await call_next(request)
+        finally:
+            tenant_context.reset(t_tok)
+            user_context.reset(u_tok)
+            principal_context.reset(p_tok)

@@ -255,6 +255,27 @@ def register_domain_egress_spec(spec) -> None:
             )
 
 
+def sync_governance_egress_routes() -> None:
+    """Sync user_plane / ops_plane routes from GovernancePolicy when available."""
+    global USER_PLANE_ROUTES, OPS_PLANE_ROUTES, ROUTE_PLANE, _COMPILED_ROUTE_RULES
+    try:
+        from app.core.governance.policy_engine import get_governance_policy
+
+        cfg = get_governance_policy().egress
+    except Exception:
+        return
+    if cfg.user_plane_routes or cfg.ops_plane_routes:
+        USER_PLANE_ROUTES = cfg.user_plane_routes
+        OPS_PLANE_ROUTES = cfg.ops_plane_routes
+        ROUTE_PLANE = tuple(
+            [(m, p, USER_PLANE) for m, p in USER_PLANE_ROUTES]
+            + [(m, p, OPS_PLANE) for m, p in OPS_PLANE_ROUTES]
+        )
+        _COMPILED_ROUTE_RULES = tuple(
+            (m, _template_pattern(p), pl) for m, p, pl in ROUTE_PLANE
+        )
+
+
 def sync_domain_egress_policies() -> None:
     """从 DomainRegistry 同步所有已启用域的出站策略。"""
     from cores.domains.registry import DomainRegistry
@@ -263,4 +284,5 @@ def sync_domain_egress_policies() -> None:
         register_domain_egress_spec(plugin.get_egress_spec())
 
 
+sync_governance_egress_routes()
 sync_domain_egress_policies()

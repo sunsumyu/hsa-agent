@@ -32,6 +32,7 @@ ROUTER_MODULES = (
     "app.api.routes.streams",
     "app.api.routes.evaluation",
     "app.api.routes.capabilities",
+    "app.api.routes.governance",
 )
 MAIN_PY = pathlib.Path(__file__).resolve().parents[3] / "app" / "main.py"
 
