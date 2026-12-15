@@ -7,7 +7,7 @@ app/core/context.py
 """
 
 from contextvars import ContextVar
-from typing import Optional
+from typing import Any, Optional
 
 # 租户 ID 上下文
 tenant_context: ContextVar[Optional[str]] = ContextVar("tenant_id", default=None)
@@ -17,3 +17,6 @@ user_context: ContextVar[Optional[str]] = ContextVar("user_id", default=None)
 
 # 追踪 ID 上下文
 trace_context: ContextVar[Optional[str]] = ContextVar("trace_id", default=None)
+
+# 身份主体上下文 (不可变 Principal)
+principal_context: ContextVar[Optional[Any]] = ContextVar("principal", default=None)
