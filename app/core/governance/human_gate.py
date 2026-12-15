@@ -100,6 +100,36 @@ class ConfirmTokenError(Exception):
         self.status_code = status_code
 
 
+def _safe_record_human_gate(
+    *,
+    action_id: str,
+    outcome: str,
+    principal: Optional[Principal],
+    summary: str,
+    params: Optional[Dict[str, Any]] = None,
+    result_pointer: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Safely record a human_gate audit event without breaking gate flow."""
+    try:
+        if not get_governance_policy().audit.enabled:
+            return
+        from app.core.governance.audit_trail import get_audit_trail
+
+        get_audit_trail().record(
+            event_type="human_gate",
+            principal_id=principal.user_id if principal is not None else "anonymous",
+            role=principal.role if principal is not None else "anonymous",
+            tenant_id=principal.tenant_id if principal is not None else None,
+            action=action_id,
+            outcome=outcome,
+            input_summary=summary,
+            params_sanitized=params or {},
+            result_pointer=result_pointer or {},
+        )
+    except Exception:
+        pass
+
+
 class ConfirmTokenStore:
     """Thread-safe, single-use confirmation token store with TTL pruning."""
 
@@ -133,6 +163,14 @@ class ConfirmTokenStore:
         with self._lock:
             self._prune_expired_locked(now)
             self._records[token_id] = record
+        _safe_record_human_gate(
+            action_id=action_id,
+            outcome="token_issued",
+            principal=principal,
+            summary=f"Confirm token issued for {action_id}",
+            params={"action_id": action_id, "ttl_seconds": ttl_seconds, "payload_hash": payload_hash},
+            result_pointer={"action_id": action_id, "payload_hash": payload_hash},
+        )
         return record
 
     def consume(
@@ -148,27 +186,83 @@ class ConfirmTokenStore:
             record = self._records.get(token_id)
             if record is None:
                 self._prune_expired_locked(now)
+                _safe_record_human_gate(
+                    action_id=expected_action_id or "unknown",
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Invalid or missing confirmation token",
+                    params={"expected_action_id": expected_action_id, "status_code": 409},
+                    result_pointer={"status_code": 409},
+                )
                 raise ConfirmTokenError("Invalid or missing confirmation token", status_code=409)
 
             if now > record.expires_at:
                 self._records.pop(token_id, None)
                 self._prune_expired_locked(now)
+                _safe_record_human_gate(
+                    action_id=record.action_id,
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Confirmation token has expired",
+                    params={"expected_action_id": expected_action_id, "status_code": 409},
+                    result_pointer={"status_code": 409},
+                )
                 raise ConfirmTokenError("Confirmation token has expired", status_code=409)
 
             if record.consumed:
+                _safe_record_human_gate(
+                    action_id=record.action_id,
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Confirmation token has already been consumed",
+                    params={"expected_action_id": expected_action_id, "status_code": 409},
+                    result_pointer={"status_code": 409},
+                )
                 raise ConfirmTokenError("Confirmation token has already been consumed", status_code=409)
 
             if record.user_id != principal.user_id:
+                _safe_record_human_gate(
+                    action_id=record.action_id,
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Confirmation token belongs to another user",
+                    params={"expected_action_id": expected_action_id, "status_code": 403},
+                    result_pointer={"status_code": 403},
+                )
                 raise ConfirmTokenError("Confirmation token belongs to another user", status_code=403)
 
             if expected_action_id is not None and record.action_id != expected_action_id:
+                _safe_record_human_gate(
+                    action_id=record.action_id,
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Confirmation token action mismatch",
+                    params={"expected_action_id": expected_action_id, "status_code": 409},
+                    result_pointer={"status_code": 409},
+                )
                 raise ConfirmTokenError("Confirmation token action mismatch", status_code=409)
 
             if not hmac.compare_digest(record.payload_hash, payload_hash):
+                _safe_record_human_gate(
+                    action_id=record.action_id,
+                    outcome="token_rejected",
+                    principal=principal,
+                    summary="Request payload does not match confirmation token",
+                    params={"expected_action_id": expected_action_id, "status_code": 409},
+                    result_pointer={"status_code": 409},
+                )
                 raise ConfirmTokenError("Request payload does not match confirmation token", status_code=409)
 
             record.consumed = True
             self._prune_expired_locked(now)
+            _safe_record_human_gate(
+                action_id=record.action_id,
+                outcome="token_consumed",
+                principal=principal,
+                summary=f"Confirm token consumed for {record.action_id}",
+                params={"action_id": record.action_id, "payload_hash": payload_hash},
+                result_pointer={"action_id": record.action_id, "payload_hash": payload_hash},
+            )
             return record
 
 
@@ -256,28 +350,46 @@ class HumanGate:
         decider = principal.user_id if principal is not None else "anonymous"
 
         if time.time() > payload.expires_at:
-            return ApprovalDecision(
+            decision = ApprovalDecision(
                 approved=False,
                 decided_by=decider,
                 decision_note="Approval request timed out",
                 timed_out=True,
             )
-
-        if principal is None or not self.has_sufficient_role(principal.role, payload.min_role):
-            return ApprovalDecision(
+        elif principal is None or not self.has_sufficient_role(principal.role, payload.min_role):
+            decision = ApprovalDecision(
                 approved=False,
                 decided_by=decider,
                 decision_note=f"Insufficient role: requires {payload.min_role}",
                 timed_out=False,
             )
+        else:
+            approved, note = self._parse_resume_value(resume_value)
+            decision = ApprovalDecision(
+                approved=approved,
+                decided_by=decider,
+                decision_note=note,
+                timed_out=False,
+            )
 
-        approved, note = self._parse_resume_value(resume_value)
-        return ApprovalDecision(
-            approved=approved,
-            decided_by=decider,
-            decision_note=note,
-            timed_out=False,
+        outcome = "approved" if decision.approved else ("timed_out" if decision.timed_out else "rejected")
+        _safe_record_human_gate(
+            action_id=payload.action_id,
+            outcome=outcome,
+            principal=principal,
+            summary=f"Graph resume for {payload.action_id}: {decision.decision_note}",
+            params={
+                "action_id": payload.action_id,
+                "min_role": payload.min_role,
+                "timed_out": decision.timed_out,
+            },
+            result_pointer={
+                "action_id": payload.action_id,
+                "approved": decision.approved,
+                "timed_out": decision.timed_out,
+            },
         )
+        return decision
 
 
 human_gate = HumanGate()

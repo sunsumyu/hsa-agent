@@ -77,19 +77,68 @@ class PermissionManager:
             return frozenset()
         return CAPABILITIES.get(audit_role, frozenset())
 
+    @staticmethod
+    def _record_permission_deny(
+        *,
+        action: str,
+        role_name: str,
+        summary: str,
+        params: dict,
+        result_pointer: dict,
+        fallback_user_id: str = "anonymous",
+    ) -> None:
+        try:
+            if not get_governance_policy().audit.enabled:
+                return
+            from app.core.governance.audit_trail import get_audit_trail
+
+            principal = principal_context.get()
+            principal_id = getattr(principal, "user_id", None) or fallback_user_id
+            tenant_id = getattr(principal, "tenant_id", None)
+            get_audit_trail().record(
+                event_type="permission_deny",
+                principal_id=principal_id,
+                role=role_name,
+                tenant_id=tenant_id,
+                action=action,
+                outcome="denied",
+                input_summary=summary,
+                params_sanitized=params,
+                result_pointer=result_pointer,
+            )
+        except Exception:
+            pass
+
     def is_scope_allowed(self, scope: str, mode: str = "read") -> bool:
         """校验当前主体是否具备指定读写域权限"""
         mode_norm = mode.lower().strip()
+        role_name = self._resolve_role_name("default")
         if mode_norm not in ("read", "write"):
+            self._record_permission_deny(
+                action=f"scope:{scope}:{mode_norm}",
+                role_name=role_name,
+                summary=f"Invalid scope mode '{mode_norm}' for '{scope}'",
+                params={"scope": scope, "mode": mode_norm, "role": role_name},
+                result_pointer={"denied_type": "scope", "scope": scope, "mode": mode_norm},
+            )
             return False
 
-        role_name = self._resolve_role_name("default")
         role_policy = self._get_role_policy(role_name)
         if role_policy is not None:
             scopes = role_policy.read_scope if mode_norm == "read" else role_policy.write_scope
-            return "*" in scopes or scope in scopes
+            allowed = "*" in scopes or scope in scopes
+        else:
+            allowed = "*" in self._get_fallback_capabilities(role_name)
 
-        return "*" in self._get_fallback_capabilities(role_name)
+        if not allowed:
+            self._record_permission_deny(
+                action=f"scope:{scope}:{mode_norm}",
+                role_name=role_name,
+                summary=f"Scope '{scope}' ({mode_norm}) denied for role '{role_name}'",
+                params={"scope": scope, "mode": mode_norm, "role": role_name},
+                result_pointer={"denied_type": "scope", "scope": scope, "mode": mode_norm},
+            )
+        return allowed
 
     def is_tool_allowed(self, user_id: str, tool_name: str) -> bool:
         """校验用户是否有权调用指定工具"""
@@ -105,6 +154,14 @@ class PermissionManager:
         """执行期二次校验：未授权时抛出 PermissionDeniedError"""
         if not self.is_tool_allowed(user_id, tool_name):
             role_name = self._resolve_role_name(user_id)
+            self._record_permission_deny(
+                action=f"tool:{tool_name}",
+                role_name=role_name,
+                summary=f"Tool '{tool_name}' denied for role '{role_name}'",
+                params={"tool_name": tool_name, "user_id": user_id, "role": role_name},
+                result_pointer={"denied_type": "tool", "tool_name": tool_name},
+                fallback_user_id=user_id,
+            )
             raise PermissionDeniedError(
                 f"Role '{role_name}' is not permitted to invoke tool '{tool_name}'"
             )

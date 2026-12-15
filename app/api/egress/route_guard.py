@@ -25,6 +25,44 @@ _FORBIDDEN_BODY = {"ok": False, "error": "无权访问该资源"}
 _UNAUTHORIZED_BODY = {"ok": False, "error": "需要有效的身份认证"}
 
 
+def _safe_record_auth_deny(
+    *,
+    request: Request,
+    path: str,
+    plane: str,
+    principal: object,
+    status_code: int,
+    summary: str,
+) -> None:
+    """Safely record an auth_deny event without ever breaking request handling."""
+    try:
+        if not get_governance_policy().audit.enabled:
+            return
+        from app.core.governance.audit_trail import get_audit_trail
+
+        session_id = request.headers.get("X-Session-Id") or request.query_params.get("session_id")
+        get_audit_trail().record(
+            event_type="auth_deny",
+            session_id=session_id,
+            principal_id=getattr(principal, "user_id", "anonymous"),
+            role=getattr(principal, "role", "junior"),
+            tenant_id=getattr(principal, "tenant_id", None),
+            action=f"{request.method} {path}",
+            outcome=f"denied_{status_code}",
+            input_summary=summary,
+            params_sanitized={
+                "method": request.method,
+                "path": path,
+                "plane": plane,
+                "status_code": status_code,
+                "auth_source": getattr(principal, "auth_source", "anonymous"),
+            },
+            result_pointer={"status_code": status_code, "plane": plane},
+        )
+    except Exception:
+        pass
+
+
 def register_plane_guard(app: FastAPI) -> None:
     """注册分面守卫中间件（须先于 CORS 注册，使 403 响应同样携带跨域头）。"""
 
@@ -35,6 +73,14 @@ def register_plane_guard(app: FastAPI) -> None:
         principal = resolve_principal(request)
         if plane == OPS_PLANE and principal.audience is not Audience.ADMIN:
             logger.warning(f"🔒 [Egress] 运维面访问被拒绝: {request.method} {path}")
+            _safe_record_auth_deny(
+                request=request,
+                path=path,
+                plane=plane,
+                principal=principal,
+                status_code=403,
+                summary=f"OPS_PLANE access denied: {request.method} {path}",
+            )
             return JSONResponse(status_code=403, content=_FORBIDDEN_BODY)
         if (
             plane == USER_PLANE
@@ -42,6 +88,14 @@ def register_plane_guard(app: FastAPI) -> None:
             and principal.auth_source == "anonymous"
         ):
             logger.warning(f"🔒 [Egress] 用户面未认证访问被拒绝: {request.method} {path}")
+            _safe_record_auth_deny(
+                request=request,
+                path=path,
+                plane=plane,
+                principal=principal,
+                status_code=401,
+                summary=f"USER_PLANE unauthenticated access denied: {request.method} {path}",
+            )
             return JSONResponse(status_code=401, content=_UNAUTHORIZED_BODY)
 
         p_tok = principal_context.set(principal)
