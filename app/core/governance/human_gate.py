@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
+from loguru import logger
 from pydantic import BaseModel
 
 from app.api.egress.audience import resolve_principal
@@ -126,8 +127,8 @@ def _safe_record_human_gate(
             params_sanitized=params or {},
             result_pointer=result_pointer or {},
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[HumanGate] Failed to record audit event: {}", exc)
 
 
 class ConfirmTokenStore:

@@ -106,8 +106,8 @@ class PermissionManager:
                 params_sanitized=params,
                 result_pointer=result_pointer,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Permissions] Failed to record permission_deny audit event: {}", exc)
 
     def is_scope_allowed(self, scope: str, mode: str = "read") -> bool:
         """校验当前主体是否具备指定读写域权限"""

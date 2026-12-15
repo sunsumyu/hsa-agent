@@ -59,8 +59,8 @@ def _safe_record_auth_deny(
             },
             result_pointer={"status_code": status_code, "plane": plane},
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[Egress] Failed to record auth_deny audit event: {}", exc)
 
 
 def register_plane_guard(app: FastAPI) -> None:

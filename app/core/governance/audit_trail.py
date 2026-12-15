@@ -19,9 +19,11 @@ from app.core.observability.governance import PIISanitizer
 
 HIGH_RISK_EVENTS = frozenset({"auth_deny", "human_gate", "api_write"})
 _DEFAULT_DB_PATH = Path("data/history/audit_trail.db")
-_DEFAULT_ARCHIVE_DIR = Path("data/history/audit_archives")
 _DEFAULT_SUMMARY_MAX_CHARS = 500
-_DEFAULT_RETENTION_DAYS = 180
+_ENTRY_COLS = (
+    "seq, ts, event_type, session_id, principal_id, role, tenant_id, "
+    "action, outcome, input_summary, params_sanitized, result_pointer, prev_hash, entry_hash"
+)
 
 
 class AuditEntry(BaseModel):
@@ -54,16 +56,6 @@ class ChainVerificationResult(BaseModel):
     head_hash: str = "GENESIS"
     broken_at_seq: Optional[int] = None
     reason: Optional[str] = None
-
-
-class RetentionResult(BaseModel):
-    """Result of an anchor-preserving audit archival/retention run."""
-
-    archived_count: int = 0
-    deleted_count: int = 0
-    archive_path: Optional[str] = None
-    new_anchor_seq: int = 0
-    new_anchor_hash: str = "GENESIS"
 
 
 def _compute_entry_hash(
@@ -109,14 +101,6 @@ def _resolve_audit_defaults() -> Tuple[bool, int]:
         return bool(audit_cfg.enabled), int(audit_cfg.summary_max_chars)
     except Exception:
         return True, _DEFAULT_SUMMARY_MAX_CHARS
-
-
-def _resolve_retention_days() -> int:
-    """Read audit retention_days from governance policy."""
-    try:
-        return max(0, int(get_governance_policy().audit.retention_days))
-    except Exception:
-        return _DEFAULT_RETENTION_DAYS
 
 
 class AuditTrail:
@@ -298,28 +282,14 @@ class AuditTrail:
             prev_hash=prev_hash,
         )
         self._conn.execute(
-            """
-            INSERT INTO audit_entries (
-                seq, ts, event_type, session_id, principal_id, role, tenant_id,
-                action, outcome, input_summary, params_sanitized, result_pointer,
-                prev_hash, entry_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            "INSERT INTO audit_entries (" + _ENTRY_COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                next_seq,
-                pending["ts"],
-                pending["event_type"],
-                pending["session_id"],
-                pending["principal_id"],
-                pending["role"],
-                pending["tenant_id"],
-                pending["action"],
-                pending["outcome"],
-                pending["input_summary"],
+                next_seq, pending["ts"], pending["event_type"], pending["session_id"],
+                pending["principal_id"], pending["role"], pending["tenant_id"],
+                pending["action"], pending["outcome"], pending["input_summary"],
                 json.dumps(pending["params_sanitized"], sort_keys=True, ensure_ascii=False),
                 json.dumps(pending["result_pointer"], sort_keys=True, ensure_ascii=False),
-                prev_hash,
-                entry_hash,
+                prev_hash, entry_hash,
             ),
         )
         self._conn.commit()
@@ -363,8 +333,8 @@ class AuditTrail:
                 self._queue.put(("stop", done), timeout=timeout)
                 done.wait(timeout=timeout)
                 self._writer_thread.join(timeout=timeout)
-            except queue.Full:
-                pass
+            except queue.Full as exc:
+                logger.debug("[AuditTrail] Stop signal enqueue timed out: {}", exc)
         with self._write_lock:
             self._closed = True
             self._conn.close()
@@ -391,18 +361,70 @@ class AuditTrail:
         """Return audit entries for a session ordered by seq ASC."""
         with self._write_lock:
             rows = self._conn.execute(
-                """
-                SELECT seq, ts, event_type, session_id, principal_id, role, tenant_id,
-                       action, outcome, input_summary, params_sanitized, result_pointer,
-                       prev_hash, entry_hash
-                FROM audit_entries
-                WHERE session_id = ?
-                ORDER BY seq ASC
-                LIMIT ?
-                """,
+                f"SELECT {_ENTRY_COLS} FROM audit_entries WHERE session_id = ? ORDER BY seq ASC LIMIT ?",
                 (session_id, max(1, int(limit))),
             ).fetchall()
         return [self._row_to_entry(r) for r in rows]
+
+    def _verify_entry_row(
+        self,
+        row: Tuple[Any, ...],
+        *,
+        expected_seq: int,
+        expected_prev_hash: str,
+        checked: int,
+        anchor_seq: int,
+        anchor_hash: str,
+        head_seq: int,
+        head_hash: str,
+    ) -> Union[Tuple[int, str], ChainVerificationResult]:
+        seq = int(row[0])
+
+        def _fail(reason: str) -> ChainVerificationResult:
+            return ChainVerificationResult(
+                valid=False,
+                checked_count=checked,
+                anchor_seq=anchor_seq,
+                anchor_hash=anchor_hash,
+                head_seq=head_seq,
+                head_hash=head_hash,
+                broken_at_seq=seq,
+                reason=reason,
+            )
+
+        if seq != expected_seq:
+            return _fail(f"seq gap: expected {expected_seq}, got {seq}")
+
+        prev_hash = str(row[12])
+        if prev_hash != expected_prev_hash:
+            return _fail("prev_hash mismatch")
+
+        try:
+            params_dict = json.loads(row[10]) if row[10] else {}
+            pointer_dict = json.loads(row[11]) if row[11] else {}
+        except json.JSONDecodeError as exc:
+            return _fail(f"corrupt JSON payload: {exc}")
+
+        expected_entry_hash = _compute_entry_hash(
+            seq=seq,
+            ts=float(row[1]),
+            event_type=str(row[2]),
+            session_id=row[3],
+            principal_id=str(row[4]),
+            role=str(row[5]),
+            tenant_id=row[6],
+            action=str(row[7]),
+            outcome=str(row[8]),
+            input_summary=str(row[9]),
+            params_sanitized=params_dict,
+            result_pointer=pointer_dict,
+            prev_hash=prev_hash,
+        )
+        actual_entry_hash = str(row[13])
+        if actual_entry_hash != expected_entry_hash:
+            return _fail("entry_hash mismatch")
+
+        return seq, actual_entry_hash
 
     def verify_chain(self) -> ChainVerificationResult:
         """Verify the entire active SHA-256 chain starting from the Genesis Anchor."""
@@ -411,13 +433,7 @@ class AuditTrail:
             anchor_seq = int(meta.get("anchor_seq", "0"))
             anchor_hash = str(meta.get("anchor_hash", "GENESIS"))
             rows = self._conn.execute(
-                """
-                SELECT seq, ts, event_type, session_id, principal_id, role, tenant_id,
-                       action, outcome, input_summary, params_sanitized, result_pointer,
-                       prev_hash, entry_hash
-                FROM audit_entries
-                ORDER BY seq ASC
-                """
+                f"SELECT {_ENTRY_COLS} FROM audit_entries ORDER BY seq ASC"
             ).fetchall()
 
         expected_seq = anchor_seq + 1
@@ -427,75 +443,20 @@ class AuditTrail:
         head_hash = anchor_hash
 
         for row in rows:
-            seq = int(row[0])
-            if seq != expected_seq:
-                return ChainVerificationResult(
-                    valid=False,
-                    checked_count=checked,
-                    anchor_seq=anchor_seq,
-                    anchor_hash=anchor_hash,
-                    head_seq=head_seq,
-                    head_hash=head_hash,
-                    broken_at_seq=seq,
-                    reason=f"seq gap: expected {expected_seq}, got {seq}",
-                )
-
-            prev_hash = str(row[12])
-            if prev_hash != expected_prev_hash:
-                return ChainVerificationResult(
-                    valid=False,
-                    checked_count=checked,
-                    anchor_seq=anchor_seq,
-                    anchor_hash=anchor_hash,
-                    head_seq=head_seq,
-                    head_hash=head_hash,
-                    broken_at_seq=seq,
-                    reason="prev_hash mismatch",
-                )
-
-            try:
-                params_dict = json.loads(row[10]) if row[10] else {}
-                pointer_dict = json.loads(row[11]) if row[11] else {}
-            except json.JSONDecodeError as exc:
-                return ChainVerificationResult(
-                    valid=False,
-                    checked_count=checked,
-                    anchor_seq=anchor_seq,
-                    anchor_hash=anchor_hash,
-                    head_seq=head_seq,
-                    head_hash=head_hash,
-                    broken_at_seq=seq,
-                    reason=f"corrupt JSON payload: {exc}",
-                )
-
-            expected_entry_hash = _compute_entry_hash(
-                seq=seq,
-                ts=float(row[1]),
-                event_type=str(row[2]),
-                session_id=row[3],
-                principal_id=str(row[4]),
-                role=str(row[5]),
-                tenant_id=row[6],
-                action=str(row[7]),
-                outcome=str(row[8]),
-                input_summary=str(row[9]),
-                params_sanitized=params_dict,
-                result_pointer=pointer_dict,
-                prev_hash=prev_hash,
+            outcome = self._verify_entry_row(
+                row,
+                expected_seq=expected_seq,
+                expected_prev_hash=expected_prev_hash,
+                checked=checked,
+                anchor_seq=anchor_seq,
+                anchor_hash=anchor_hash,
+                head_seq=head_seq,
+                head_hash=head_hash,
             )
-            actual_entry_hash = str(row[13])
-            if actual_entry_hash != expected_entry_hash:
-                return ChainVerificationResult(
-                    valid=False,
-                    checked_count=checked,
-                    anchor_seq=anchor_seq,
-                    anchor_hash=anchor_hash,
-                    head_seq=head_seq,
-                    head_hash=head_hash,
-                    broken_at_seq=seq,
-                    reason="entry_hash mismatch",
-                )
+            if isinstance(outcome, ChainVerificationResult):
+                return outcome
 
+            seq, actual_entry_hash = outcome
             checked += 1
             head_seq = seq
             head_hash = actual_entry_hash
@@ -512,110 +473,7 @@ class AuditTrail:
         )
 
 
-class AuditRetentionJob:
-    """Archive expired audit entries to JSONL and advance the Genesis Anchor."""
-
-    @classmethod
-    def run(
-        cls,
-        trail: AuditTrail,
-        *,
-        retention_days: Optional[int] = None,
-        archive_dir: Union[str, Path] = _DEFAULT_ARCHIVE_DIR,
-        now_ts: Optional[float] = None,
-    ) -> RetentionResult:
-        """Archive contiguous expired rows, advance audit_meta anchor, and delete archived rows."""
-        days = _resolve_retention_days() if retention_days is None else max(0, int(retention_days))
-        current_ts = float(now_ts if now_ts is not None else time.time())
-        cutoff_ts = current_ts - days * 86400.0
-
-        trail.flush()
-
-        with trail._write_lock:
-            meta = dict(trail._conn.execute("SELECT key, value FROM audit_meta").fetchall())
-            anchor_seq = int(meta.get("anchor_seq", "0"))
-            anchor_hash = str(meta.get("anchor_hash", "GENESIS"))
-
-            rows = trail._conn.execute(
-                """
-                SELECT seq, ts, event_type, session_id, principal_id, role, tenant_id,
-                       action, outcome, input_summary, params_sanitized, result_pointer,
-                       prev_hash, entry_hash
-                FROM audit_entries
-                ORDER BY seq ASC
-                """
-            ).fetchall()
-
-            expired_entries: List[AuditEntry] = []
-            for row in rows:
-                if float(row[1]) < cutoff_ts:
-                    expired_entries.append(trail._row_to_entry(row))
-                else:
-                    # Stop at the first non-expired row so the remaining chain stays contiguous
-                    break
-
-            if not expired_entries:
-                return RetentionResult(
-                    archived_count=0,
-                    deleted_count=0,
-                    archive_path=None,
-                    new_anchor_seq=anchor_seq,
-                    new_anchor_hash=anchor_hash,
-                )
-
-            last_entry = expired_entries[-1]
-            new_anchor_seq = last_entry.seq
-            new_anchor_hash = last_entry.entry_hash
-
-            archive_dir_path = Path(archive_dir)
-            archive_dir_path.mkdir(parents=True, exist_ok=True)
-            archive_file = (
-                archive_dir_path
-                / f"audit_archive_{expired_entries[0].seq}_{new_anchor_seq}_{int(current_ts)}.jsonl"
-            )
-
-            summary = {
-                "_type": "anchor_summary",
-                "archived_count": len(expired_entries),
-                "first_seq": expired_entries[0].seq,
-                "last_seq": new_anchor_seq,
-                "prev_anchor_seq": anchor_seq,
-                "prev_anchor_hash": anchor_hash,
-                "anchor_seq": new_anchor_seq,
-                "anchor_hash": new_anchor_hash,
-                "cutoff_ts": cutoff_ts,
-                "archived_at": current_ts,
-            }
-
-            with archive_file.open("w", encoding="utf-8") as fh:
-                for entry in expired_entries:
-                    fh.write(json.dumps(entry.model_dump(), sort_keys=True, ensure_ascii=False))
-                    fh.write("\n")
-                fh.write(json.dumps(summary, sort_keys=True, ensure_ascii=False))
-                fh.write("\n")
-                fh.flush()
-
-            trail._conn.execute(
-                "INSERT OR REPLACE INTO audit_meta (key, value) VALUES ('anchor_seq', ?)",
-                (str(new_anchor_seq),),
-            )
-            trail._conn.execute(
-                "INSERT OR REPLACE INTO audit_meta (key, value) VALUES ('anchor_hash', ?)",
-                (new_anchor_hash,),
-            )
-            trail._conn.execute(
-                "DELETE FROM audit_entries WHERE seq <= ?",
-                (new_anchor_seq,),
-            )
-            trail._conn.commit()
-
-        return RetentionResult(
-            archived_count=len(expired_entries),
-            deleted_count=len(expired_entries),
-            archive_path=str(archive_file),
-            new_anchor_seq=new_anchor_seq,
-            new_anchor_hash=new_anchor_hash,
-        )
+from app.core.governance.audit_retention import AuditRetentionJob, RetentionResult
 
 
 _AUDIT_TRAIL_LOCK = threading.Lock()
