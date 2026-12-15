@@ -6,9 +6,10 @@ app/routes/memory.py
 接入统一 ResponseEnvelope，标准化响应信封与错误拦截。
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from loguru import logger
 from app.api.envelope import ResponseEnvelope
+from app.core.governance.human_gate import require_human_confirm
 
 router = APIRouter(prefix="/api/memory", tags=["Memory Hub"])
 
@@ -51,7 +52,7 @@ def validate_forget_params(strategy: str, threshold: float, max_age_days: int) -
         raise ValueError(f"最大存活天数 max_age_days 必须大于等于 1，当前为: {max_age_days}")
 
 
-@router.post("/forget")
+@router.post("/forget", dependencies=[Depends(require_human_confirm("memory_forget"))])
 async def trigger_forget(strategy: str = "combined", threshold: float = 0.2, max_age_days: int = 30):
     """
     [V4.6] 触发三维淘汰引擎

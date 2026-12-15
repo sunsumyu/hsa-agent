@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from typing import Any, List, Literal, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.egress import filter_answer_text, history_messages_for_client
 from app.api.envelope import ResponseEnvelope
+from app.core.governance.human_gate import require_human_confirm
 from app.core.memory.history import history_manager
 from app.core.memory.session_store import session_store
 
@@ -139,7 +140,7 @@ async def list_session_clusters(
     return ResponseEnvelope.success(data=_gate_llm_text(result))
 
 
-@router.post("/agent/sessions/cleanup")
+@router.post("/agent/sessions/cleanup", dependencies=[Depends(require_human_confirm("session_cleanup_or_delete"))])
 async def cleanup_sessions(dto: SessionCleanupDTO, request: Request):
     """Batch-delete test sessions or sessions matched by time/content cluster."""
     result = await session_store.cleanup_sessions(
@@ -199,7 +200,7 @@ async def patch_session(session_id: str, dto: SessionUpdateDTO, request: Request
     return ResponseEnvelope.success(data=_gate_llm_text(updated))
 
 
-@router.delete("/agent/sessions/{session_id}")
+@router.delete("/agent/sessions/{session_id}", dependencies=[Depends(require_human_confirm("session_cleanup_or_delete"))])
 async def delete_session(session_id: str, request: Request):
     """Delete session metadata, history JSON file, and LangGraph checkpointer thread."""
     checkpointer = _extract_checkpointer(request)

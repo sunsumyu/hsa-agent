@@ -8,8 +8,10 @@ app/routes/prompts.py
 """
 
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 from loguru import logger
+
+from app.core.governance.human_gate import require_human_confirm
 
 from app.core.registry.prompt_version_manager import PromptVersionManager
 from app.api.envelope import ResponseEnvelope
@@ -73,7 +75,7 @@ async def save_prompt(payload: Dict[str, Any] = Body(...)):
     )
 
 
-@router.post("/rollback")
+@router.post("/rollback", dependencies=[Depends(require_human_confirm("prompt_rollback"))])
 async def rollback_prompt(payload: Dict[str, Any] = Body(...)):
     """将提示词精准回滚至指定历史版本快照"""
     prompt_id = payload.get("prompt_id")
