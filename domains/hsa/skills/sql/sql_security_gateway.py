@@ -9,7 +9,10 @@ Implements ``cores.domains.protocols.SQLSecurityGatewayProtocol``.
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_record_sql_exec(
@@ -50,8 +53,8 @@ def _safe_record_sql_exec(
             params_sanitized=params,
             result_pointer=pointer,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to record sql_exec audit: %s", exc)
 
 
 class HSASQLSecurityGateway:
@@ -148,12 +151,27 @@ class HSASQLSecurityGateway:
     async def execute_with_auto_heal(
         self, query_fn: Callable[[str], Awaitable[List[Dict[str, Any]]]], sql: str
     ) -> Tuple[List[Dict[str, Any]], str]:
+        from app.core.governance.circuit_breaker import get_circuit_breakers
+        from app.skills.security import SecurityViolationError
         from domains.hsa.protocol.clickhouse_error_healer import execute_with_auto_heal
+
+        breakers = get_circuit_breakers()
+        breakers.before_call("clickhouse_sql")
 
         sql_hash = hashlib.sha256(sql.encode("utf-8", errors="replace")).hexdigest()
         try:
             rows, healed_sql = await execute_with_auto_heal(query_fn, sql)
+        except SecurityViolationError as exc:
+            _safe_record_sql_exec(
+                action="execute_with_auto_heal",
+                outcome="blocked",
+                sql=sql,
+                sql_hash=sql_hash,
+                params_extra={"error": str(exc)},
+            )
+            raise
         except Exception as exc:
+            breakers.record_failure("clickhouse_sql")
             _safe_record_sql_exec(
                 action="execute_with_auto_heal",
                 outcome="error",
@@ -162,6 +180,7 @@ class HSASQLSecurityGateway:
                 params_extra={"error": str(exc)},
             )
             raise
+        breakers.record_success("clickhouse_sql")
         healed_hash = hashlib.sha256(healed_sql.encode("utf-8", errors="replace")).hexdigest()
         _safe_record_sql_exec(
             action="execute_with_auto_heal",
