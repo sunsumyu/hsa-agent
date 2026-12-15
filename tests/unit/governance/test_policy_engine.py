@@ -86,3 +86,16 @@ def test_audit_policy_loaded_from_default_yaml():
     assert policy.audit.retention_days == 180
     assert ("GET", "/api/audit/replay") in policy.egress.ops_plane_routes
     assert ("GET", "/api/audit/verify") in policy.egress.ops_plane_routes
+
+
+def test_circuit_breaker_and_artifact_versioning_policy_loaded():
+    policy = PolicyEngine().policy
+    assert policy.circuit_breaker.enabled is True
+    assert policy.circuit_breaker.window_min == 5
+    assert policy.circuit_breaker.error_rate == 0.2
+    assert policy.circuit_breaker.min_samples == 10
+    assert policy.artifact_versioning.max_versions_per_artifact == 30
+    assert "artifact_rollback" in {r.action_id for r in policy.human_gates.rules}
+    assert ("POST", "/api/governance/circuit-breaker/reset") in policy.egress.ops_plane_routes
+    assert ("GET", "/api/governance/artifacts/{artifact_type}/{artifact_id}/versions") in policy.egress.ops_plane_routes
+    assert ("POST", "/api/governance/artifacts/rollback") in policy.egress.ops_plane_routes

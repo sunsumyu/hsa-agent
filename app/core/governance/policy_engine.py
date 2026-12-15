@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Dict, FrozenSet, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -80,6 +80,23 @@ class AuditPolicy(BaseModel):
     )
 
 
+class CircuitBreakerPolicy(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    enabled: bool = True
+    window_min: int = 5
+    error_rate: float = 0.2
+    min_samples: int = 10
+    cooldown_seconds: int = 60
+    half_open_max_probes: int = 2
+    channels: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class ArtifactVersioningPolicy(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    max_versions_per_artifact: int = 30
+    snapshot_dir: str = "data/history/artifact_snapshots"
+
+
 class GovernancePolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
     version: str = "1.0"
@@ -89,6 +106,8 @@ class GovernancePolicy(BaseModel):
     egress: EgressPolicyConfig = Field(default_factory=EgressPolicyConfig)
     human_gates: HumanGatesPolicy = Field(default_factory=HumanGatesPolicy)
     audit: AuditPolicy = Field(default_factory=AuditPolicy)
+    circuit_breaker: CircuitBreakerPolicy = Field(default_factory=CircuitBreakerPolicy)
+    artifact_versioning: ArtifactVersioningPolicy = Field(default_factory=ArtifactVersioningPolicy)
 
 
 class PolicyEngine:

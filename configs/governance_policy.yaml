@@ -110,6 +110,9 @@ egress:
     - ["GET", "/api/trajectory/timeline"]
     - ["POST", "/api/trajectory/runtime-checkpoint"]
     - ["POST", "/api/governance/policy/reload"]
+    - ["POST", "/api/governance/circuit-breaker/reset"]
+    - ["GET", "/api/governance/artifacts/{artifact_type}/{artifact_id}/versions"]
+    - ["POST", "/api/governance/artifacts/rollback"]
     - ["GET", "/api/audit/replay"]
     - ["GET", "/api/audit/verify"]
 
@@ -145,6 +148,12 @@ human_gates:
       routes:
         - ["POST", "/agent/sessions/cleanup"]
         - ["DELETE", "/agent/sessions/{session_id}"]
+    - action_id: "artifact_rollback"
+      target_type: "http_api"
+      min_role: "admin"
+      ttl_seconds: 120
+      routes:
+        - ["POST", "/api/governance/artifacts/rollback"]
 
 audit:
   enabled: true
@@ -158,3 +167,19 @@ audit:
     - "tool_call"
     - "human_gate"
     - "api_write"
+
+circuit_breaker:
+  enabled: true
+  window_min: 5
+  error_rate: 0.2
+  min_samples: 10
+  cooldown_seconds: 60
+  half_open_max_probes: 2
+  channels:
+    llm: {}
+    clickhouse_sql: {}
+    external_tool: {}
+
+artifact_versioning:
+  max_versions_per_artifact: 30
+  snapshot_dir: "data/history/artifact_snapshots"
