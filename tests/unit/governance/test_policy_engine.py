@@ -1,0 +1,74 @@
+# tests/unit/governance/test_policy_engine.py
+from pathlib import Path
+import pytest
+from pydantic import ValidationError
+
+from app.core.governance.policy_engine import PolicyEngine, PolicyValidationError
+
+
+def test_load_valid_policy_and_reject_conflicting_routes(tmp_path: Path):
+    valid_yaml = tmp_path / "policy.yaml"
+    valid_yaml.write_text(
+        """
+version: "1.0"
+auth:
+  jwt_algorithm: "HS256"
+  require_jwt: false
+  allow_loopback_dev: true
+roles:
+  junior:
+    read_scope: ["schema"]
+    write_scope: ["audit_notes"]
+    allowed_tools: ["list_tables"]
+  senior:
+    read_scope: ["schema", "clickhouse_readonly"]
+    write_scope: ["audit_notes"]
+    allowed_tools: ["list_tables", "execute_audit_sql"]
+  admin:
+    read_scope: ["*"]
+    write_scope: ["*"]
+    allowed_tools: ["*"]
+sql:
+  allowed_tables: ["dwd_settlement"]
+  enforce_tenant_isolation: true
+egress:
+  user_plane_routes:
+    - ["POST", "/agent/chat"]
+  ops_plane_routes:
+    - ["POST", "/api/prompts/rollback"]
+""",
+        encoding="utf-8",
+    )
+    engine = PolicyEngine(valid_yaml)
+    assert engine.policy.roles["junior"].allowed_tools == frozenset({"list_tables"})
+
+    with pytest.raises(ValidationError):
+        engine.policy.version = "2.0"  # type: ignore[misc]
+
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text(
+        """
+version: "1.0"
+roles:
+  junior: {read_scope: [], write_scope: [], allowed_tools: []}
+egress:
+  user_plane_routes: [["POST", "/agent/chat"]]
+  ops_plane_routes: [["POST", "/agent/chat"]]
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(PolicyValidationError):
+        engine.reload(bad_yaml)
+    assert engine.policy.egress.user_plane_routes == (("POST", "/agent/chat"),)
+
+
+def test_default_governance_policy_yaml_loads_cleanly():
+    engine = PolicyEngine()
+    policy = engine.policy
+    assert policy.version == "1.0"
+    assert {"junior", "senior", "admin"}.issubset(policy.roles.keys())
+    assert "execute_audit_sql" not in policy.roles["junior"].allowed_tools
+    assert "execute_audit_sql" in policy.roles["senior"].allowed_tools
+    assert "*" in policy.roles["admin"].allowed_tools
+    assert ("POST", "/agent/chat") in policy.egress.user_plane_routes
+    assert ("POST", "/api/governance/policy/reload") in policy.egress.ops_plane_routes
