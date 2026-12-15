@@ -16,7 +16,7 @@ import importlib
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from loguru import logger
 
@@ -118,6 +118,39 @@ class RagPdfIndexAdapter:
 
         self._retriever = retriever
         self._index_loaded = retriever is not None
+        self._registry_meta: Optional[Dict[str, Dict[str, Any]]] = None
+
+    def _ensure_registry_meta(self) -> Dict[str, Dict[str, Any]]:
+        if self._registry_meta is None:
+            from app.core.rag.law_metadata_guard import load_or_build_law_registry_meta
+
+            meta_path = self._index_dir / "law_registry_meta.json"
+            records = getattr(self._retriever, "chunks", None) if self._retriever is not None else None
+            self._registry_meta = load_or_build_law_registry_meta(meta_path, records=records)
+        return self._registry_meta
+
+    def build_pipeline_hooks(
+        self,
+        query: str,
+        *,
+        enable_legal_guard: bool = True,
+        as_of_date: Optional[str] = None,
+    ) -> Tuple[Optional[Callable[[List[Any]], List[Any]]], Optional[Callable[[List[Any]], List[Any]]]]:
+        """构造现行时效过滤与部门法软加权钩子，供共享检索管道调用。"""
+        if not enable_legal_guard:
+            return None, None
+        meta = self._ensure_registry_meta()
+        if not meta:
+            return None, None
+        from app.core.rag.law_metadata_guard import (
+            apply_legal_branch_rerank_adjustment,
+            filter_active_legal_hits,
+        )
+
+        return (
+            lambda hits: filter_active_legal_hits(hits, meta, as_of_date=as_of_date),
+            lambda hits: apply_legal_branch_rerank_adjustment(hits, query, meta),
+        )
 
     def _ensure_retriever(self) -> Any:
         if self._retriever is None:
@@ -184,10 +217,19 @@ class RagPdfIndexAdapter:
         candidate_pool_multiplier: int = 3,
         source_filter: Optional[str] = None,
         use_rerank_api: bool = True,
+        enable_legal_guard: bool = True,
+        as_of_date: Optional[str] = None,
     ) -> List[MemoryItem]:
         """委托共享检索编排管道 `retrieve_hybrid_expanded_hits`，避免多领域重复维护两套流水线。"""
         from app.core.rag.tool import retrieve_hybrid_expanded_hits
 
+        if enable_legal_guard and self._retriever is None:
+            self._ensure_retriever()
+        cand_filter_fn, post_rerank_fn = self.build_pipeline_hooks(
+            query,
+            enable_legal_guard=enable_legal_guard,
+            as_of_date=as_of_date,
+        )
         hits, _ = await retrieve_hybrid_expanded_hits(
             query,
             backend=self,
@@ -200,6 +242,8 @@ class RagPdfIndexAdapter:
             candidate_pool_multiplier=candidate_pool_multiplier,
             source_filter=source_filter,
             use_rerank_api=use_rerank_api,
+            candidate_filter_fn=cand_filter_fn,
+            post_rerank_fn=post_rerank_fn,
         )
         return hits
 

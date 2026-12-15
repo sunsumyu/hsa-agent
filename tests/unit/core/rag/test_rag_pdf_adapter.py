@@ -166,3 +166,58 @@ async def test_rag_pdf_adapter_and_rag_tool_end_to_end(monkeypatch, tmp_path):
     )
     assert "劳动合同法.pdf" in report
     assert "[CITE:" in report
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_rag_pdf_adapter_legal_guard_filters_abolished_and_cross_branch(monkeypatch, tmp_path):
+    monkeypatch.delenv("RERANK_API_URL", raising=False)
+
+    sem_hits = [
+        {
+            "text": "合同法旧条文",
+            "score": 0.99,
+            "metadata": {
+                "chunk_id": "c_old_contract",
+                "source": "中华人民共和国合同法_19990315_aaa111",
+                "category": "法律",
+                "page_num": 1,
+            },
+        },
+        {
+            "text": "行政诉讼执行解释",
+            "score": 0.95,
+            "metadata": {
+                "chunk_id": "c_admin_exec",
+                "source": "最高人民法院关于适用《中华人民共和国行政诉讼法》的解释_20180206_bbb222",
+                "category": "司法解释",
+                "page_num": 10,
+            },
+        },
+        {
+            "text": "申请执行的期间为二年。",
+            "score": 0.72,
+            "metadata": {
+                "chunk_id": "c_civil_exec",
+                "source": "中华人民共和国民事诉讼法_20230901_ccc333",
+                "category": "法律",
+                "page_num": 20,
+            },
+        },
+    ]
+    fake_ret = _FakeRetriever(sem_hits, sem_hits)
+    fake_ret.chunks = sem_hits
+    adapter = RagPdfIndexAdapter(index_dir=tmp_path, output_dir=tmp_path, retriever=fake_ret)
+
+    results = await adapter.search_hybrid_expanded(
+        "法院判完了对方还是不还钱，申请强制执行的期限是多久？",
+        limit=2,
+        enable_bm25=True,
+        enable_mqe=False,
+        enable_hyde=False,
+        use_rerank_api=False,
+        enable_legal_guard=True,
+    )
+    sources = [r.metadata["source"] for r in results]
+    assert "中华人民共和国合同法_19990315_aaa111" not in sources
+    assert sources[0] == "中华人民共和国民事诉讼法_20230901_ccc333"
