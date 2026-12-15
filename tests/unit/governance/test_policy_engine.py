@@ -72,3 +72,9 @@ def test_default_governance_policy_yaml_loads_cleanly():
     assert "*" in policy.roles["admin"].allowed_tools
     assert ("POST", "/agent/chat") in policy.egress.user_plane_routes
     assert ("POST", "/api/governance/policy/reload") in policy.egress.ops_plane_routes
+
+
+def test_human_gates_loaded_from_default_policy():
+    policy = PolicyEngine().policy
+    rule_ids = {r.action_id for r in policy.human_gates.rules}
+    assert {"hsa_high_risk_audit", "legal_missing_evidence", "prompt_rollback", "memory_forget", "session_cleanup_or_delete"} <= rule_ids

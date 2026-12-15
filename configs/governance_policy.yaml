@@ -110,3 +110,36 @@ egress:
     - ["GET", "/api/trajectory/timeline"]
     - ["POST", "/api/trajectory/runtime-checkpoint"]
     - ["POST", "/api/governance/policy/reload"]
+
+human_gates:
+  default_ttl_seconds: 300
+  rules:
+    - action_id: "hsa_high_risk_audit"
+      target_type: "graph_interrupt"
+      min_role: "senior"
+      ttl_seconds: 300
+      routes: []
+    - action_id: "legal_missing_evidence"
+      target_type: "graph_interrupt"
+      min_role: "senior"
+      ttl_seconds: 300
+      routes: []
+    - action_id: "prompt_rollback"
+      target_type: "http_api"
+      min_role: "admin"
+      ttl_seconds: 120
+      routes:
+        - ["POST", "/api/prompts/rollback"]
+    - action_id: "memory_forget"
+      target_type: "http_api"
+      min_role: "admin"
+      ttl_seconds: 120
+      routes:
+        - ["POST", "/api/memory/forget"]
+    - action_id: "session_cleanup_or_delete"
+      target_type: "http_api"
+      min_role: "junior"
+      ttl_seconds: 120
+      routes:
+        - ["POST", "/agent/sessions/cleanup"]
+        - ["DELETE", "/agent/sessions/{session_id}"]

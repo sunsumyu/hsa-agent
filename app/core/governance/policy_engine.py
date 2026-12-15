@@ -49,6 +49,21 @@ class EgressPolicyConfig(BaseModel):
         return self
 
 
+class HumanGateRule(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    action_id: str
+    target_type: str = "http_api"
+    min_role: str = "admin"
+    ttl_seconds: int = 300
+    routes: Tuple[Tuple[str, str], ...] = ()
+
+
+class HumanGatesPolicy(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    default_ttl_seconds: int = 300
+    rules: Tuple[HumanGateRule, ...] = ()
+
+
 class GovernancePolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
     version: str = "1.0"
@@ -56,6 +71,7 @@ class GovernancePolicy(BaseModel):
     roles: Dict[str, RolePolicy]
     sql: SQLPolicy = Field(default_factory=SQLPolicy)
     egress: EgressPolicyConfig = Field(default_factory=EgressPolicyConfig)
+    human_gates: HumanGatesPolicy = Field(default_factory=HumanGatesPolicy)
 
 
 class PolicyEngine:
