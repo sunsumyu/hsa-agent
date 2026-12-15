@@ -59,6 +59,16 @@ def verify_case_access(
     if not cleaned_sid:
         return
 
+    if tenant_id is None or user_id is None:
+        from app.core.context.context import principal_context
+
+        principal = principal_context.get()
+        if principal is not None:
+            if tenant_id is None:
+                tenant_id = getattr(principal, "tenant_id", None)
+            if user_id is None:
+                user_id = getattr(principal, "user_id", None)
+
     active_store = store
     if active_store is None:
         from app.core.memory.session_store import session_store

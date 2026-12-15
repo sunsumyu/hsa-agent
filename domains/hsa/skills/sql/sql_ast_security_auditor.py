@@ -88,6 +88,14 @@ class SQLASTSecurityAuditor:
         forbidden_tables = {t.lower() for t in schema_registry.get_forbidden_table_names()}
         valid_prefixes = tuple(p.lower() for p in schema_registry.get_valid_prefixes())
 
+        policy_allowed: Set[str] = set()
+        try:
+            from app.core.governance.policy_engine import get_governance_policy
+
+            policy_allowed = {t.lower() for t in get_governance_policy().sql.allowed_tables}
+        except Exception:
+            policy_allowed = set()
+
         # 收集所有的 CTE 别名，避免误判为物理幻觉表
         cte_names: Set[str] = set()
         for cte in expression.find_all(exp.CTE):
@@ -99,7 +107,19 @@ class SQLASTSecurityAuditor:
             is_system_db = bool(table.db and table.db.lower() in {"system", "information_schema"})
             if is_system_db or table_name in cte_names or table_name in {"dual"}:
                 continue
-            if table_name in forbidden_tables or not any(table_name.startswith(p) for p in valid_prefixes):
+            if table_name in forbidden_tables:
+                logger.error(f"[SECURITY] 发现物理不存在的幻觉表: {table_name}")
+                raise SecurityViolationError(
+                    f"物理拦截：表 `{table_name}` 是虚假幻觉表！{SchemaGrounder.get_registered_tables_hint()}。"
+                )
+            if policy_allowed:
+                if table_name not in policy_allowed:
+                    logger.error(f"[SECURITY] 表不在治理策略白名单中: {table_name}")
+                    raise SecurityViolationError(
+                        f"物理拦截：表 `{table_name}` 未在治理策略允许列表内。"
+                    )
+                continue
+            if not any(table_name.startswith(p) for p in valid_prefixes):
                 logger.error(f"[SECURITY] 发现物理不存在的幻觉表: {table_name}")
                 raise SecurityViolationError(
                     f"物理拦截：表 `{table_name}` 是虚假幻觉表！{SchemaGrounder.get_registered_tables_hint()}。"
