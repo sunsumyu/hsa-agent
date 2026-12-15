@@ -43,6 +43,7 @@ from app.core.structured_tracer import StructuredTracer
 from app.core.pipeline_tracker import pipeline_tracker  # [V178.10] 管线追踪
 from app.core.context.gates import QualityGate
 from app.core.config import settings
+from app.core.governance.human_gate import human_gate
 from app.core.task_pool import task_pool
 from langgraph.graph import StateGraph, END
 
@@ -275,6 +276,12 @@ async def human_approval_node(state: AuditState, config: RunnableConfig):
         f"【待办指引】{reason}，请审核后决定放行、补充条件或终止任务。"
     )
 
+    approval_payload = human_gate.build_graph_payload(
+        "hsa_high_risk_audit",
+        risk_reason=str(reason),
+        summary=handoff_summary,
+    )
+
     task_pool.submit_task(thread_id, state, handoff_summary)
 
     return {
@@ -283,6 +290,7 @@ async def human_approval_node(state: AuditState, config: RunnableConfig):
         "metadata": {
             **(state.get("metadata") or {}),
             "hitl_handoff": handoff_summary,
+            "hitl_payload": approval_payload.model_dump(),
         },
         "error_log": f"已挂起：\n{handoff_summary}",
     }

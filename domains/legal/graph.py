@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional
 from langgraph.graph import StateGraph, END
 from langgraph.types import interrupt
 
+from app.core.context.context import principal_context
+from app.core.governance.human_gate import human_gate
 from app.core.rag.citation_ledger import merge_citation_ledgers
 from domains.legal.state.case_state import DisputeFocus, LegalCaseState
 from domains.legal.agents.fact_extractor import FactExtractor
@@ -160,21 +162,74 @@ async def human_evidence_node(state: LegalCaseState):
     missing = list(state.get("missing_evidence") or [])
     error_log = state.get("error_log")
 
+    risk_reason = str(error_log or "存在缺失证据，需要人工补充或确认跳过")
+    summary = (
+        f"缺失证据: {', '.join(str(m) for m in missing)}"
+        if missing
+        else "请补充提交上述缺失证据内容（或输入“跳过”直接基于当前材料出具法官心证）。"
+    )
+    approval_payload = human_gate.build_graph_payload(
+        "legal_missing_evidence",
+        risk_reason=risk_reason,
+        summary=summary,
+    )
     prompt_payload = {
+        **approval_payload.model_dump(),
         "type": "EVIDENCE_SUPPLEMENT_REQUIRED",
         "error_log": error_log,
         "missing_evidence": missing,
         "message": "请补充提交上述缺失证据内容（或输入“跳过”直接基于当前材料出具法官心证）。",
     }
-    user_reply = str(interrupt(prompt_payload) or "").strip()
+    raw_resume = interrupt(prompt_payload)
+    principal = principal_context.get()
+    decision = human_gate.evaluate_graph_resume(approval_payload, raw_resume, principal=principal)
 
     meta["hitl_round"] = int(meta.get("hitl_round", 0)) + 1
+    meta["hitl_decision"] = decision.model_dump()
+
+    if decision.timed_out:
+        meta["hitl_bypassed"] = False
+        return {
+            "metadata": meta,
+            "is_awaiting_human": False,
+            "current_step": "HUMAN_TIMED_OUT",
+        }
+
+    if principal is None or not human_gate.has_sufficient_role(principal.role, approval_payload.min_role):
+        meta["hitl_bypassed"] = False
+        return {
+            "metadata": meta,
+            "is_awaiting_human": False,
+            "current_step": "HUMAN_REJECTED",
+        }
+
+    user_reply = (
+        str(raw_resume.get("note") or raw_resume.get("decision_note") or raw_resume.get("reply") or "")
+        if isinstance(raw_resume, dict)
+        else str(raw_resume or "")
+    ).strip()
+
     if not user_reply or any(k in user_reply for k in _SKIP_HINTS):
         meta["hitl_bypassed"] = True
         return {
             "metadata": meta,
             "is_awaiting_human": False,
             "current_step": "HUMAN_SKIPPED",
+        }
+
+    lower_reply = user_reply.lower()
+    explicit_reject = (
+        (isinstance(raw_resume, bool) and raw_resume is False)
+        or (isinstance(raw_resume, dict) and raw_resume.get("approved") is False)
+        or lower_reply in {"reject", "rejected", "deny", "denied", "cancel", "abort", "no", "false", "0"}
+        or any(k in user_reply for k in ("拒绝", "驳回", "不同意", "取消"))
+    )
+    if explicit_reject:
+        meta["hitl_bypassed"] = False
+        return {
+            "metadata": meta,
+            "is_awaiting_human": False,
+            "current_step": "HUMAN_REJECTED",
         }
 
     prev_q = meta.get("user_question", "")
