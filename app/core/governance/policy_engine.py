@@ -64,6 +64,22 @@ class HumanGatesPolicy(BaseModel):
     rules: Tuple[HumanGateRule, ...] = ()
 
 
+class AuditPolicy(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    enabled: bool = True
+    retention_days: int = 180
+    archive_dir: str = "data/history/audit_archive"
+    summary_max_chars: int = 500
+    capture_events: Tuple[str, ...] = (
+        "auth_deny",
+        "permission_deny",
+        "sql_exec",
+        "tool_call",
+        "human_gate",
+        "api_write",
+    )
+
+
 class GovernancePolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
     version: str = "1.0"
@@ -72,6 +88,7 @@ class GovernancePolicy(BaseModel):
     sql: SQLPolicy = Field(default_factory=SQLPolicy)
     egress: EgressPolicyConfig = Field(default_factory=EgressPolicyConfig)
     human_gates: HumanGatesPolicy = Field(default_factory=HumanGatesPolicy)
+    audit: AuditPolicy = Field(default_factory=AuditPolicy)
 
 
 class PolicyEngine:

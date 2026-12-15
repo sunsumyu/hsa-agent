@@ -78,3 +78,11 @@ def test_human_gates_loaded_from_default_policy():
     policy = PolicyEngine().policy
     rule_ids = {r.action_id for r in policy.human_gates.rules}
     assert {"hsa_high_risk_audit", "legal_missing_evidence", "prompt_rollback", "memory_forget", "session_cleanup_or_delete"} <= rule_ids
+
+
+def test_audit_policy_loaded_from_default_yaml():
+    policy = PolicyEngine().policy
+    assert policy.audit.enabled is True
+    assert policy.audit.retention_days == 180
+    assert ("GET", "/api/audit/replay") in policy.egress.ops_plane_routes
+    assert ("GET", "/api/audit/verify") in policy.egress.ops_plane_routes

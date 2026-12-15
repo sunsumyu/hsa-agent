@@ -110,6 +110,8 @@ egress:
     - ["GET", "/api/trajectory/timeline"]
     - ["POST", "/api/trajectory/runtime-checkpoint"]
     - ["POST", "/api/governance/policy/reload"]
+    - ["GET", "/api/audit/replay"]
+    - ["GET", "/api/audit/verify"]
 
 human_gates:
   default_ttl_seconds: 300
@@ -143,3 +145,16 @@ human_gates:
       routes:
         - ["POST", "/agent/sessions/cleanup"]
         - ["DELETE", "/agent/sessions/{session_id}"]
+
+audit:
+  enabled: true
+  retention_days: 180
+  archive_dir: "data/history/audit_archive"
+  summary_max_chars: 500
+  capture_events:
+    - "auth_deny"
+    - "permission_deny"
+    - "sql_exec"
+    - "tool_call"
+    - "human_gate"
+    - "api_write"
