@@ -19,7 +19,9 @@ from app.core.observability.governance import PIISanitizer
 
 HIGH_RISK_EVENTS = frozenset({"auth_deny", "human_gate", "api_write"})
 _DEFAULT_DB_PATH = Path("data/history/audit_trail.db")
+_DEFAULT_ARCHIVE_DIR = Path("data/history/audit_archives")
 _DEFAULT_SUMMARY_MAX_CHARS = 500
+_DEFAULT_RETENTION_DAYS = 180
 
 
 class AuditEntry(BaseModel):
@@ -52,6 +54,16 @@ class ChainVerificationResult(BaseModel):
     head_hash: str = "GENESIS"
     broken_at_seq: Optional[int] = None
     reason: Optional[str] = None
+
+
+class RetentionResult(BaseModel):
+    """Result of an anchor-preserving audit archival/retention run."""
+
+    archived_count: int = 0
+    deleted_count: int = 0
+    archive_path: Optional[str] = None
+    new_anchor_seq: int = 0
+    new_anchor_hash: str = "GENESIS"
 
 
 def _compute_entry_hash(
@@ -97,6 +109,14 @@ def _resolve_audit_defaults() -> Tuple[bool, int]:
         return bool(audit_cfg.enabled), int(audit_cfg.summary_max_chars)
     except Exception:
         return True, _DEFAULT_SUMMARY_MAX_CHARS
+
+
+def _resolve_retention_days() -> int:
+    """Read audit retention_days from governance policy."""
+    try:
+        return max(0, int(get_governance_policy().audit.retention_days))
+    except Exception:
+        return _DEFAULT_RETENTION_DAYS
 
 
 class AuditTrail:
@@ -489,6 +509,112 @@ class AuditTrail:
             anchor_hash=anchor_hash,
             head_seq=head_seq,
             head_hash=head_hash,
+        )
+
+
+class AuditRetentionJob:
+    """Archive expired audit entries to JSONL and advance the Genesis Anchor."""
+
+    @classmethod
+    def run(
+        cls,
+        trail: AuditTrail,
+        *,
+        retention_days: Optional[int] = None,
+        archive_dir: Union[str, Path] = _DEFAULT_ARCHIVE_DIR,
+        now_ts: Optional[float] = None,
+    ) -> RetentionResult:
+        """Archive contiguous expired rows, advance audit_meta anchor, and delete archived rows."""
+        days = _resolve_retention_days() if retention_days is None else max(0, int(retention_days))
+        current_ts = float(now_ts if now_ts is not None else time.time())
+        cutoff_ts = current_ts - days * 86400.0
+
+        trail.flush()
+
+        with trail._write_lock:
+            meta = dict(trail._conn.execute("SELECT key, value FROM audit_meta").fetchall())
+            anchor_seq = int(meta.get("anchor_seq", "0"))
+            anchor_hash = str(meta.get("anchor_hash", "GENESIS"))
+
+            rows = trail._conn.execute(
+                """
+                SELECT seq, ts, event_type, session_id, principal_id, role, tenant_id,
+                       action, outcome, input_summary, params_sanitized, result_pointer,
+                       prev_hash, entry_hash
+                FROM audit_entries
+                ORDER BY seq ASC
+                """
+            ).fetchall()
+
+            expired_entries: List[AuditEntry] = []
+            for row in rows:
+                if float(row[1]) < cutoff_ts:
+                    expired_entries.append(trail._row_to_entry(row))
+                else:
+                    # Stop at the first non-expired row so the remaining chain stays contiguous
+                    break
+
+            if not expired_entries:
+                return RetentionResult(
+                    archived_count=0,
+                    deleted_count=0,
+                    archive_path=None,
+                    new_anchor_seq=anchor_seq,
+                    new_anchor_hash=anchor_hash,
+                )
+
+            last_entry = expired_entries[-1]
+            new_anchor_seq = last_entry.seq
+            new_anchor_hash = last_entry.entry_hash
+
+            archive_dir_path = Path(archive_dir)
+            archive_dir_path.mkdir(parents=True, exist_ok=True)
+            archive_file = (
+                archive_dir_path
+                / f"audit_archive_{expired_entries[0].seq}_{new_anchor_seq}_{int(current_ts)}.jsonl"
+            )
+
+            summary = {
+                "_type": "anchor_summary",
+                "archived_count": len(expired_entries),
+                "first_seq": expired_entries[0].seq,
+                "last_seq": new_anchor_seq,
+                "prev_anchor_seq": anchor_seq,
+                "prev_anchor_hash": anchor_hash,
+                "anchor_seq": new_anchor_seq,
+                "anchor_hash": new_anchor_hash,
+                "cutoff_ts": cutoff_ts,
+                "archived_at": current_ts,
+            }
+
+            with archive_file.open("w", encoding="utf-8") as fh:
+                for entry in expired_entries:
+                    fh.write(json.dumps(entry.model_dump(), sort_keys=True, ensure_ascii=False))
+                    fh.write("\n")
+                fh.write(json.dumps(summary, sort_keys=True, ensure_ascii=False))
+                fh.write("\n")
+                fh.flush()
+
+            trail._conn.execute(
+                "INSERT OR REPLACE INTO audit_meta (key, value) VALUES ('anchor_seq', ?)",
+                (str(new_anchor_seq),),
+            )
+            trail._conn.execute(
+                "INSERT OR REPLACE INTO audit_meta (key, value) VALUES ('anchor_hash', ?)",
+                (new_anchor_hash,),
+            )
+            trail._conn.execute(
+                "DELETE FROM audit_entries WHERE seq <= ?",
+                (new_anchor_seq,),
+            )
+            trail._conn.commit()
+
+        return RetentionResult(
+            archived_count=len(expired_entries),
+            deleted_count=len(expired_entries),
+            archive_path=str(archive_file),
+            new_anchor_seq=new_anchor_seq,
+            new_anchor_hash=new_anchor_hash,
         )
 
 
