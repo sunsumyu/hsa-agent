@@ -47,7 +47,42 @@ def _truncate_law_text(raw_text: Optional[str]) -> str:
     return text
 
 
-def _render_law_report(payload: dict, query: str, top_k: int) -> str:
+def _relax_filter_steps(filters: dict) -> list[tuple[dict, str]]:
+    """细粒度元数据过滤零命中时的降级序列：先保 doc_domain，再退回全库现行有效法规。"""
+    if not filters:
+        return []
+    steps: list[tuple[dict, str]] = []
+    if "doc_domain" in filters and len(filters) > 1:
+        domain = filters["doc_domain"]
+        steps.append(({"doc_domain": domain}, f"细粒度过滤未命中，已自动放宽至法域「{domain}」"))
+    desc = ", ".join(f"{k}={v}" for k, v in filters.items())
+    steps.append(({}, f"结构化过滤（{desc}）未命中，已自动放宽至全库现行有效法规"))
+    return steps
+
+
+def _format_hit_identity(hit: dict, source: str, page_note: str) -> str:
+    """拼装法规独立身份标签，防止多部法规相似条款的数字/比例被跨法拼接。"""
+    meta = hit.get("metadata") or {}
+    parts: list[str] = []
+    doc_title = (meta.get("doc_title") or "").strip()
+    if doc_title:
+        parts.append(f"法规: {doc_title}")
+    version_date = (meta.get("version_date") or "").strip()
+    if version_date:
+        parts.append(f"版本: {version_date}")
+    hierarchy = (meta.get("hierarchy_path") or meta.get("chapter") or "").strip()
+    if hierarchy:
+        parts.append(f"层级: {hierarchy}")
+    parts.append(f"来源: {source}{page_note}")
+    return " | ".join(parts)
+
+
+def _render_law_report(
+    payload: dict,
+    query: str,
+    top_k: int,
+    relax_note: Optional[str] = None,
+) -> str:
     """把 /api/search 响应渲染为带 [CITE:<id>] 锚点的法规条文报告（对齐 render_rag_report 风格）"""
     text_hits = payload.get("text_results") or []
     table_hits = payload.get("table_results") or []
@@ -63,14 +98,17 @@ def _render_law_report(payload: dict, query: str, top_k: int) -> str:
     from app.core.rag.citation_ledger import make_citation_id, make_content_hash
 
     lines = [f"【法规库检索报告 - 「{query}」 Top {min(top_k, len(text_hits))} 条命中】"]
+    if relax_note:
+        lines.append(f"ℹ️ [过滤降级] {relax_note}")
     for i, hit in enumerate(text_hits, 1):
         source = hit.get("source", "Unknown")
         page = hit.get("page_num")
         page_note = f" | 第{page}页" if page else ""
+        identity = _format_hit_identity(hit, source, page_note)
         content = _truncate_law_text(hit.get("text"))
         cid = make_citation_id("law_rag", source, str(page or ""), content)
         chash = make_content_hash(content)
-        lines.append(f"{i}. [CITE:{cid}] [来源: {source}{page_note}] | [哈希: {chash}]\n   条文: {content}\n")
+        lines.append(f"{i}. [CITE:{cid}] [{identity}] | [哈希: {chash}]\n   条文: {content}\n")
 
     for j, tb in enumerate(table_hits[:2], 1):
         header = (tb.get("header") or "").strip()
@@ -82,18 +120,33 @@ def _render_law_report(payload: dict, query: str, top_k: int) -> str:
         chash = make_content_hash(text)
         lines.append(f"[表{j}] [CITE:{cid}] [来源: {source}{page_note} | 表头: {header}] | [哈希: {chash}]\n   表格: {text}\n")
 
-    lines.append("（引用上述条文时请标注 [CITE:xxx] 编号、法规名称与页码，作为审计判定的政策对齐依据）")
+    lines.append(
+        "（引用上述条文时请标注 [CITE:xxx] 编号、法规名称与页码；"
+        "若命中多部法规或相似条款，请按法规名称分条独立列示各自适用条件与数字/比例/期限，严禁跨法规合并或混用数字。）"
+    )
     return "\n".join(lines)
 
 
 @tool
-async def query_law_database(query: str, top_k: int = 5, category: Optional[str] = None) -> str:
+async def query_law_database(
+    query: str,
+    top_k: int = 5,
+    category: Optional[str] = None,
+    doc_domain: Optional[str] = None,
+    doc_title: Optional[str] = None,
+    chapter: Optional[str] = None,
+    concept_tags: Optional[str] = None,
+) -> str:
     """
     [V180.0] 检索国家法律法规原文条文库（1819 部：宪法/法律/行政法规/司法解释）。
     当审计判定需要引用法律条文原文作为政策对齐依据（Policy Compliance）时必须调用此工具，
     例如：骗保处罚依据、基金使用监督管理条例条款、个人信息处理合规要求等。
     - query: 法规检索词（建议用法条术语/关键词，如"骗保 法律责任 处罚"）
     - category: 可选法规分类过滤，仅限：法律 / 行政法规 / 司法解释 / 宪法；不传则全库检索
+    - doc_domain: 可选法域过滤（如 民商合同 / 劳动社保 / 医疗医保 / 交通建设）
+    - doc_title: 可选法规名称过滤（如 城镇房屋租赁合同 / 公司法）
+    - chapter: 可选章节过滤（如 第三章 / 违约责任）
+    - concept_tags: 可选条款概念标签（如 法律责任 / 免责条款）
     - top_k: 返回条文数，默认 5
     返回带法规名称与页码的条文出处，回答中引用时必须标注来源。
     """
@@ -108,10 +161,35 @@ async def query_law_database(query: str, top_k: int = 5, category: Optional[str]
             + "。"
         )
 
+    filters: dict = {}
+    if doc_domain and doc_domain.strip():
+        filters["doc_domain"] = doc_domain.strip()
+    if doc_title and doc_title.strip():
+        filters["doc_title"] = doc_title.strip()
+    if chapter and chapter.strip():
+        filters["chapter"] = chapter.strip()
+    if concept_tags and concept_tags.strip():
+        filters["concept_tags"] = concept_tags.strip()
+    if filters:
+        body["filters"] = filters
+
+    relax_note: Optional[str] = None
     try:
         resp = await _client().post(f"{base_url}/api/search", json=body)
         resp.raise_for_status()
         payload = resp.json()
+        if filters and not (payload.get("text_results") or payload.get("table_results")):
+            for next_filters, note in _relax_filter_steps(filters):
+                retry_body = {k: v for k, v in body.items() if k != "filters"}
+                if next_filters:
+                    retry_body["filters"] = next_filters
+                retry_resp = await _client().post(f"{base_url}/api/search", json=retry_body)
+                retry_resp.raise_for_status()
+                retry_payload = retry_resp.json()
+                if retry_payload.get("text_results") or retry_payload.get("table_results"):
+                    payload = retry_payload
+                    relax_note = note
+                    break
     except Exception as e:
         logger.error(f"❌ [法规库] 检索服务调用失败: {e}")
         return (
@@ -120,7 +198,7 @@ async def query_law_database(query: str, top_k: int = 5, category: Optional[str]
             "RAG_OUTPUT_DIR/RAG_INDEX_DIR 指向法规语料目录）。"
         )
 
-    report = _render_law_report(payload, query, body["top_k"])
+    report = _render_law_report(payload, query, body["top_k"], relax_note=relax_note)
     logger.info(f"📖 [法规库] 「{query}」 命中报告已生成 ({len(report)} chars)")
     return report
 

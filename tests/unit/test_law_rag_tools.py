@@ -117,3 +117,96 @@ async def test_long_content_truncated(monkeypatch):
 
     assert "…" in report  # 截断标记
     assert report.count("很长的条文内容") * len("很长的条文内容") < len(long_text)  # 未全文回显
+
+
+@pytest.mark.unit
+async def test_structured_metadata_filters_forwarded(monkeypatch):
+    fake = _FakeClient(payload={"text_results": [_hit()], "table_results": []})
+    monkeypatch.setattr(law_rag_tools, "_client", lambda: fake)
+
+    await law_rag_tools.query_law_database.ainvoke({
+        "query": "违约金调减",
+        "category": "司法解释",
+        "doc_domain": "民商合同",
+        "doc_title": "商品房买卖合同",
+        "chapter": "第三章",
+        "concept_tags": "法律责任",
+    })
+
+    body = fake.last_body
+    assert body["source"] == "司法解释/"
+    assert body["filters"] == {
+        "doc_domain": "民商合同",
+        "doc_title": "商品房买卖合同",
+        "chapter": "第三章",
+        "concept_tags": "法律责任",
+    }
+
+
+@pytest.mark.unit
+async def test_filter_relaxation_fallback_relaxes_to_domain_then_global(monkeypatch):
+    """细粒度过滤零命中时，自动按 doc_domain -> 无过滤（仍保留服务侧现行有效）降级。"""
+    recorded_bodies = []
+
+    class _SeqClient:
+        async def post(self, url, json=None):
+            recorded_bodies.append(json)
+            # 第 1 次（细粒度 doc_title+doc_domain）空；第 2 次（仅 doc_domain）空；第 3 次（全库）命中
+            if len(recorded_bodies) < 3:
+                return _FakeResponse({"text_results": [], "table_results": []})
+            return _FakeResponse({"text_results": [_hit()], "table_results": []})
+
+    monkeypatch.setattr(law_rag_tools, "_client", lambda: _SeqClient())
+
+    report = await law_rag_tools.query_law_database.ainvoke({
+        "query": "租赁合同解除",
+        "doc_domain": "民商合同",
+        "doc_title": "不存在的法规名",
+    })
+
+    assert len(recorded_bodies) == 3
+    assert recorded_bodies[0]["filters"] == {"doc_domain": "民商合同", "doc_title": "不存在的法规名"}
+    assert recorded_bodies[1]["filters"] == {"doc_domain": "民商合同"}
+    assert "filters" not in recorded_bodies[2]
+    assert "[过滤降级]" in report
+    assert "[CITE:" in report
+
+
+@pytest.mark.unit
+async def test_cross_law_identity_badge_and_anti_stitching_instruction(monkeypatch):
+    """多部法规相似条款命中时，报告必须展示各自法规身份徽章并附带防跨法串数字声明。"""
+    hits = [
+        {
+            "text": "承租人拖欠租金累计达6个月的，出租人可以解除合同。",
+            "score": 0.91,
+            "source": "司法解释/最高法城镇房屋租赁解释.pdf",
+            "page_num": 3,
+            "metadata": {
+                "doc_title": "最高人民法院关于审理城镇房屋租赁合同纠纷案件具体应用法律若干问题的解释",
+                "version_date": "2020-12-29",
+                "hierarchy_path": "第二部分 > 合同解除",
+            },
+        },
+        {
+            "text": "承租人无正当理由未支付或者迟延支付租金的，出租人可以请求承租人在合理期限内支付；逾期不支付的，出租人可以解除合同。",
+            "score": 0.88,
+            "source": "法律/中华人民共和国民法典.pdf",
+            "page_num": 142,
+            "metadata": {
+                "doc_title": "中华人民共和国民法典",
+                "version_date": "2020-05-28",
+                "hierarchy_path": "第三编 合同 > 第十四章 租赁合同 > 第七百二十二条",
+            },
+        },
+    ]
+    fake = _FakeClient(payload={"text_results": hits, "table_results": []})
+    monkeypatch.setattr(law_rag_tools, "_client", lambda: fake)
+
+    report = await law_rag_tools.query_law_database.ainvoke({"query": "欠租解除合同"})
+
+    assert "法规: 最高人民法院关于审理城镇房屋租赁合同纠纷案件具体应用法律若干问题的解释" in report
+    assert "版本: 2020-12-29" in report
+    assert "层级: 第二部分 > 合同解除" in report
+    assert "法规: 中华人民共和国民法典" in report
+    assert "版本: 2020-05-28" in report
+    assert "严禁跨法规合并或混用数字" in report
