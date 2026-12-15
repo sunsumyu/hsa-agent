@@ -10,8 +10,15 @@ app/core/permission_manager.py
 """
 
 from enum import Enum
-from typing import Set, Dict, Any, List
+from typing import Any, FrozenSet, List, Optional, Set, Union
 from loguru import logger
+
+from app.core.context.context import principal_context
+from app.core.governance.policy_engine import RolePolicy, get_governance_policy
+
+
+class PermissionDeniedError(PermissionError):
+    """Raised when an active Principal/role is denied tool or scope access."""
 
 class AuditRole(Enum):
     JUNIOR = "junior"    # 初级稽核员：只能看常规报表，不能运行高危算法
@@ -49,13 +56,58 @@ class PermissionManager:
         if "jr" in user_id.lower(): return AuditRole.JUNIOR
         return self.default_role
 
+    def _resolve_role_name(self, user_id: str = "default") -> str:
+        principal = principal_context.get()
+        if principal is not None and getattr(principal, "role", None):
+            return str(principal.role).lower().strip()
+        return self.get_user_role(user_id).value
+
+    @staticmethod
+    def _get_role_policy(role_name: str) -> Optional[RolePolicy]:
+        try:
+            return get_governance_policy().roles.get(role_name)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_fallback_capabilities(role_name: str) -> Union[Set[str], FrozenSet[str]]:
+        try:
+            audit_role = AuditRole(role_name)
+        except ValueError:
+            return frozenset()
+        return CAPABILITIES.get(audit_role, frozenset())
+
+    def is_scope_allowed(self, scope: str, mode: str = "read") -> bool:
+        """校验当前主体是否具备指定读写域权限"""
+        mode_norm = mode.lower().strip()
+        if mode_norm not in ("read", "write"):
+            return False
+
+        role_name = self._resolve_role_name("default")
+        role_policy = self._get_role_policy(role_name)
+        if role_policy is not None:
+            scopes = role_policy.read_scope if mode_norm == "read" else role_policy.write_scope
+            return "*" in scopes or scope in scopes
+
+        return "*" in self._get_fallback_capabilities(role_name)
+
     def is_tool_allowed(self, user_id: str, tool_name: str) -> bool:
         """校验用户是否有权调用指定工具"""
-        role = self.get_user_role(user_id)
-        allowed = CAPABILITIES.get(role, set())
-        
-        if "*" in allowed: return True
+        role_name = self._resolve_role_name(user_id)
+        role_policy = self._get_role_policy(role_name)
+        allowed = role_policy.allowed_tools if role_policy is not None else self._get_fallback_capabilities(role_name)
+
+        if "*" in allowed:
+            return True
         return tool_name in allowed
+
+    def assert_tool_allowed(self, tool_name: str, user_id: str = "default") -> None:
+        """执行期二次校验：未授权时抛出 PermissionDeniedError"""
+        if not self.is_tool_allowed(user_id, tool_name):
+            role_name = self._resolve_role_name(user_id)
+            raise PermissionDeniedError(
+                f"Role '{role_name}' is not permitted to invoke tool '{tool_name}'"
+            )
 
     def filter_skills(self, user_id: str, all_skills: List[Any]) -> List[Any]:
         """为特定用户过滤可用的工具列表"""
