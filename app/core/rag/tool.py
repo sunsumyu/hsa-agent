@@ -157,7 +157,7 @@ async def retrieve_hybrid_expanded_hits(
     if callable(candidate_filter_fn):
         ranked_lists = [candidate_filter_fn(lst) for lst in ranked_lists if lst]
 
-    rrf_pool_limit = max(limit * 2, 20)
+    rrf_pool_limit = max(limit * 2, 10)
     if len(ranked_lists) == 1:
         candidates = ranked_lists[0][:rrf_pool_limit]
     else:

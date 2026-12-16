@@ -312,12 +312,15 @@ def _base_ranking_score(hit: Any, fallback_rank_idx: int) -> float:
     return raw_score if raw_score > 0.0 else max(0.0, 1.0 - fallback_rank_idx * 0.01)
 
 
+_PROCEDURAL_NOTICE_RE = re.compile(r"(?:关于调整.*条文序号的决定|关于废止部分.*的决定)")
+
+
 def apply_legal_branch_rerank_adjustment(
     hits: List[Any],
     query: str,
     registry_meta: Dict[str, Dict[str, Any]],
 ) -> List[Any]:
-    """根据提问部门法对精排结果做柔和加减分（同族微升，明显跨界软惩罚）。"""
+    """根据提问部门法对精排结果做柔和加减分（同族微升，明显跨界及程序性改号决定软惩罚）。"""
     if not hits or not registry_meta:
         return list(hits)
 
@@ -326,6 +329,7 @@ def apply_legal_branch_rerank_adjustment(
     conflicts = _CONFLICT_BRANCHES.get(query_branch or "", ())
 
     scored: List[Tuple[float, int, Any]] = []
+    has_adjustment = bool(query_branch)
     for idx, hit in enumerate(hits):
         src = _hit_source(hit)
         entry = registry_meta.get(src, {})
@@ -341,12 +345,17 @@ def apply_legal_branch_rerank_adjustment(
             elif doc_branch in conflicts:
                 delta = -0.70
 
+        canon = str(entry.get("canonical_name") or "")
+        if _PROCEDURAL_NOTICE_RE.search(src) or (canon and _PROCEDURAL_NOTICE_RE.search(canon)):
+            delta -= 0.25
+            has_adjustment = True
+
         adjusted = round(base_score + delta, 6)
         _set_item_meta_field(hit, "legal_branch", doc_branch)
         _set_item_meta_field(hit, "branch_adjusted_score", adjusted)
         scored.append((adjusted, -idx, hit))
 
-    if not query_branch:
+    if not has_adjustment:
         return list(hits)
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)

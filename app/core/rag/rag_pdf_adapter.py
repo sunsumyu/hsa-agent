@@ -122,6 +122,10 @@ class RagPdfIndexAdapter:
 
     def _ensure_registry_meta(self) -> Dict[str, Dict[str, Any]]:
         if self._registry_meta is None:
+            retriever_reg = getattr(self._retriever, "_law_registry", None) if self._retriever is not None else None
+            if isinstance(retriever_reg, dict) and retriever_reg:
+                self._registry_meta = retriever_reg
+                return self._registry_meta
             from app.core.rag.law_metadata_guard import load_or_build_law_registry_meta
 
             meta_path = self._index_dir / "law_registry_meta.json"
