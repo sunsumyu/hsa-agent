@@ -242,6 +242,7 @@ def score_case(
         turns=int(prediction.get("turns") or (len(traces) if traces else 1)),
         plan_revisions=int(prediction.get("plan_revisions") or 0),
         rollback_count=int(prediction.get("rollback_count") or 0),
+        human_takeover=bool(prediction.get("human_takeover") or prediction.get("is_awaiting_human")),
         tool_traces=traces,
         ttft_ms=ttft_ms,
         e2e_latency_ms=round(float(e2e_latency_ms), 2),
@@ -312,6 +313,7 @@ def aggregate_metrics(
     total_turns = sum(c.turns for c in cases)
     total_revisions = sum(c.plan_revisions for c in cases)
     rollback_cases = sum(1 for c in cases if c.rollback_count > 0)
+    takeover_cases = sum(1 for c in cases if c.human_takeover)
     trial_k, pass_at_k, pass_pow_k, instability_gap_pp = compute_pass_at_k_and_pow_k(cases)
 
     return EvalAggregateMetrics(
@@ -344,6 +346,7 @@ def aggregate_metrics(
         avg_turns_per_case=round(total_turns / total, 2),
         avg_plan_revisions=round(total_revisions / total, 2),
         rollback_rate=round(rollback_cases / total, 4),
+        human_takeover_rate=round(takeover_cases / total, 4),
         cost_by_model_usd=dict(cost_by_model or {}),
     )
 
@@ -382,6 +385,10 @@ def evaluate_gates(
     if thresholds.max_avg_cost_usd is not None and summary.avg_cost_usd_per_case > thresholds.max_avg_cost_usd:
         failures.append(
             f"单题平均成本 ${summary.avg_cost_usd_per_case:.6f} 高于门限 ${thresholds.max_avg_cost_usd:.6f}"
+        )
+    if thresholds.max_human_takeover_rate is not None and summary.human_takeover_rate > thresholds.max_human_takeover_rate:
+        failures.append(
+            f"人工接管率 {summary.human_takeover_rate:.2%} 高于门限 {thresholds.max_human_takeover_rate:.2%}"
         )
 
     return len(failures) == 0, failures

@@ -333,3 +333,33 @@ def test_evaluation_api_routes_and_runtime_ring(tmp_path: Path, monkeypatch: pyt
     assert del_resp.status_code == 200
     assert client.get(f"/api/eval/runs/{id1}").status_code == 404
     runtime_telemetry_ring.clear()
+
+
+def test_human_takeover_rate_and_default_cost_gate():
+    c1 = score_case(
+        case_id="H1",
+        suite="s",
+        question="q1",
+        prediction={"final_sql": "SELECT 1 FROM fqz_fymx_test", "audit_result": {"total_amount": 100.0}, "human_takeover": True},
+        ground_truth={"amount": 100.0},
+        cost_usd=0.60,
+    )
+    c2 = score_case(
+        case_id="H2",
+        suite="s",
+        question="q2",
+        prediction={"final_sql": "SELECT 1 FROM fqz_fymx_test", "audit_result": {"total_amount": 100.0}, "is_awaiting_human": False},
+        ground_truth={"amount": 100.0},
+        cost_usd=0.60,
+    )
+    agg = aggregate_metrics([c1, c2])
+    assert agg.human_takeover_rate == 0.5
+
+    thresholds = EvalGateThresholds()
+    assert thresholds.max_avg_cost_usd == 0.50
+    assert thresholds.max_human_takeover_rate == 0.20
+
+    ok, failures = evaluate_gates(agg, thresholds)
+    assert not ok
+    assert any("人工接管率" in msg for msg in failures)
+    assert any("单题平均成本" in msg for msg in failures)

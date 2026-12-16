@@ -63,6 +63,7 @@ class CaseEvalMetrics(BaseModel):
     turns: int = 0
     plan_revisions: int = 0
     rollback_count: int = 0
+    human_takeover: bool = False
     tool_traces: List[ToolCallTrace] = Field(default_factory=list)
     ttft_ms: Optional[float] = None
     e2e_latency_ms: float = 0.0
@@ -112,6 +113,7 @@ class EvalAggregateMetrics(BaseModel):
     avg_turns_per_case: float = 0.0
     avg_plan_revisions: float = 0.0
     rollback_rate: float = 0.0
+    human_takeover_rate: float = 0.0
     cost_by_model_usd: Dict[str, float] = Field(default_factory=dict)
 
 
@@ -122,7 +124,8 @@ class EvalGateThresholds(BaseModel):
     min_tool_success_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     max_hallucination_rate: Optional[float] = Field(default=0.05, ge=0.0, le=1.0)
     max_ttft_p95_ms: Optional[float] = Field(default=None, ge=0.0)
-    max_avg_cost_usd: Optional[float] = Field(default=None, ge=0.0)
+    max_avg_cost_usd: Optional[float] = Field(default=0.50, ge=0.0)
+    max_human_takeover_rate: Optional[float] = Field(default=0.20, ge=0.0, le=1.0)
 
 
 class EvalRunReport(BaseModel):
