@@ -101,6 +101,76 @@ async def _collect_hybrid_candidates(
     return dense_ranked_lists, bm25_corpus_hits, all_hits
 
 
+def _should_trigger_slow_rescue(hits: List[Any], use_rerank_api: bool, auto_slow_fallback: bool) -> bool:
+    """仅当已启用精排、Top-1 归一化得分落入 [0, threshold) 低置信区间时触发单次要素抽取自救。"""
+    if not (use_rerank_api and auto_slow_fallback and hits):
+        return False
+    from app.core.rag.rag_fusion_ranker import _get_item_metadata
+
+    raw_score = _get_item_metadata(hits[0]).get("rerank_score")
+    if raw_score is None:
+        return False
+    try:
+        score = float(raw_score)
+        threshold = float(os.getenv("RERANK_SLOW_FALLBACK_THRESHOLD", "0.15"))
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= score <= 1.0 and score < threshold
+
+
+async def _rescue_hits_with_legal_intents(
+    query: str,
+    *,
+    fast_candidates: List[Any],
+    backend: Any,
+    pool_limit: int,
+    rerank_limit: int,
+    enable_bm25: bool,
+    source_filter: Optional[str],
+    candidate_filter_fn: Optional[Callable[[List[Any]], List[Any]]],
+) -> Optional[List[Any]]:
+    from app.core.memory.rag_utils import extract_legal_search_intents
+    from app.core.rag.rag_fusion_ranker import (
+        bm25_rank_hits,
+        rerank_hits_with_api_or_fallback,
+        rrf_fuse_ranked_lists,
+    )
+
+    try:
+        intents = await extract_legal_search_intents(query)
+    except Exception as e:
+        logger.warning(f"⚠️ [RAGTool] 低分要素抽取异常，保留快轨结果: {e}")
+        return None
+    if not intents:
+        return None
+
+    rescue_lists, rescue_bm25, rescue_all = await _collect_hybrid_candidates(
+        intents[0],
+        intents,
+        backend=backend,
+        pool_limit=pool_limit,
+        enable_bm25=enable_bm25,
+        source_filter=source_filter,
+    )
+    if not rescue_all:
+        return None
+
+    merged_lists = list(rescue_lists)
+    if enable_bm25:
+        merged_lists.append(rescue_bm25 if rescue_bm25 else bm25_rank_hits(intents[0], rescue_all))
+    if fast_candidates:
+        merged_lists.append(fast_candidates)
+    if callable(candidate_filter_fn):
+        merged_lists = [candidate_filter_fn(lst) for lst in merged_lists if lst]
+
+    fused = rrf_fuse_ranked_lists(ranked_lists=merged_lists, k=60, limit=max(rerank_limit, 10))
+    if callable(candidate_filter_fn):
+        fused = candidate_filter_fn(fused)
+    if not fused:
+        return None
+    return await rerank_hits_with_api_or_fallback(query=intents[0], candidates=fused, limit=rerank_limit)
+
+
 async def retrieve_hybrid_expanded_hits(
     query: str,
     *,
@@ -114,6 +184,7 @@ async def retrieve_hybrid_expanded_hits(
     candidate_pool_multiplier: int = 3,
     source_filter: Optional[str] = None,
     use_rerank_api: bool = True,
+    auto_slow_fallback: bool = True,
     candidate_filter_fn: Optional[Callable[[List[Any]], List[Any]]] = None,
     post_rerank_fn: Optional[Callable[[List[Any]], List[Any]]] = None,
 ) -> Tuple[List[Any], int]:
@@ -171,6 +242,21 @@ async def retrieve_hybrid_expanded_hits(
         final_hits = candidates[:rerank_limit]
     else:
         final_hits = await rerank_hits_with_api_or_fallback(query=query, candidates=candidates, limit=rerank_limit)
+        if not (enable_mqe or enable_hyde) and _should_trigger_slow_rescue(
+            final_hits, use_rerank_api=use_rerank_api, auto_slow_fallback=auto_slow_fallback
+        ):
+            rescued = await _rescue_hits_with_legal_intents(
+                query,
+                fast_candidates=candidates,
+                backend=active_backend,
+                pool_limit=pool_limit,
+                rerank_limit=rerank_limit,
+                enable_bm25=enable_bm25,
+                source_filter=source_filter,
+                candidate_filter_fn=candidate_filter_fn,
+            )
+            if rescued:
+                final_hits = rescued
 
     if callable(post_rerank_fn):
         final_hits = post_rerank_fn(final_hits)

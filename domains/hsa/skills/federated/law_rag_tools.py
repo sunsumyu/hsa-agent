@@ -100,6 +100,18 @@ def _render_law_report(
     lines = [f"【法规库检索报告 - 「{query}」 Top {min(top_k, len(text_hits))} 条命中】"]
     if relax_note:
         lines.append(f"ℹ️ [过滤降级] {relax_note}")
+    top1_rerank = ((text_hits[0].get("metadata") or {}) if text_hits else {}).get("rerank_score")
+    if top1_rerank is not None:
+        try:
+            threshold = float(os.getenv("RERANK_SLOW_FALLBACK_THRESHOLD", "0.15"))
+            val = float(top1_rerank)
+            if 0.0 <= val <= 1.0 and val < threshold:
+                lines.append(
+                    f"⚠️ [低置信度: {val:.3f}] 当前全库检索匹配度较低（可能存在生活化表述或案由歧义），"
+                    "请先确认法律关系后指定 doc_title/doc_domain 精准重查，或向用户反问澄清。"
+                )
+        except (TypeError, ValueError):
+            pass
     for i, hit in enumerate(text_hits, 1):
         source = hit.get("source", "Unknown")
         page = hit.get("page_num")
@@ -148,6 +160,7 @@ async def query_law_database(
     - chapter: 可选章节过滤（如 第三章 / 违约责任）
     - concept_tags: 可选条款概念标签（如 法律责任 / 免责条款）
     - top_k: 返回条文数，默认 5
+    若问题涉及多个独立法律关系（如同时涉及未签合同、工伤与违法解除），请拆分为多个单一主题并发调用本工具。
     返回带法规名称与页码的条文出处，回答中引用时必须标注来源。
     """
     base_url = os.getenv("LAW_RAG_BASE_URL", DEFAULT_LAW_RAG_URL).rstrip("/")

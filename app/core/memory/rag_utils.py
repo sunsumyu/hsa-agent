@@ -105,3 +105,47 @@ async def generate_hyde_document(
     except Exception as e:
         logger.warning(f"HyDE 生成失败 (耗时={(time.perf_counter() - t0) * 1000:.0f}ms): {e}")
         return None
+
+
+async def extract_legal_search_intents(
+    query: str,
+    max_intents: int = 2,
+    *,
+    timeout: float = 12.0,
+    config: Optional[Any] = None,
+    state: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """低分自救：从口语化长案情中剥离生活干扰词，抽取规范法律关系与争议焦点检索词。"""
+    from app.core.llm_provider import llm_provider
+
+    t0 = time.perf_counter()
+    try:
+        prompt = [
+            (
+                "system",
+                "你是资深中国法律检索专家。当原始提问过于口语化或带有生活干扰词时，请剥离无关生活细节，严格输出 2 行：\n"
+                "第1行：核心法律关系与检索关键词（如“民间借贷 转账凭证 抗辩 举证责任”）；\n"
+                "第2行：一句模仿中国法律/司法解释正文的拟真核心条文句（如“原告仅依据金融机构转账凭证提起民间借贷诉讼，被告抗辩系其他债务的，应当提供证据证明。”，不超过 60 字）。\n"
+                "不要编号、不要解释。",
+            ),
+            ("human", f"原始提问：{query}"),
+        ]
+        response = await asyncio.wait_for(
+            llm_provider.chat(
+                role="analyst",
+                messages=prompt,
+                max_tokens=150,
+                config=config,
+                state=state,
+            ),
+            timeout=timeout,
+        )
+        lines = [_clean_mqe_line(ln) for ln in str(response.content).splitlines()]
+        result = [ln for ln in lines if ln][:max_intents]
+        logger.info(
+            f"⚖️ [LegalIntent] 低分要素抽取完成 | 耗时={(time.perf_counter() - t0) * 1000:.0f}ms | 生成={len(result)} 条"
+        )
+        return result
+    except Exception as e:
+        logger.warning(f"⚖️ [LegalIntent] 要素抽取降级跳过 (耗时={(time.perf_counter() - t0) * 1000:.0f}ms): {e}")
+        return []

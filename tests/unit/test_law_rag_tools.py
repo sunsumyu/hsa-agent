@@ -210,3 +210,17 @@ async def test_cross_law_identity_badge_and_anti_stitching_instruction(monkeypat
     assert "法规: 中华人民共和国民法典" in report
     assert "版本: 2020-05-28" in report
     assert "严禁跨法规合并或混用数字" in report
+
+
+@pytest.mark.unit
+async def test_low_rerank_score_renders_low_confidence_warning(monkeypatch):
+    """Top-1 精排分低于 0.15 时，报告必须附带低置信度提示以引导重查或反问澄清。"""
+    low_hit = _hit(text="合伙企业财产份额转让相关条款。")
+    low_hit["metadata"] = {"doc_title": "中华人民共和国合伙企业法", "rerank_score": 0.028}
+    fake = _FakeClient(payload={"text_results": [low_hit], "table_results": []})
+    monkeypatch.setattr(law_rag_tools, "_client", lambda: fake)
+
+    report = await law_rag_tools.query_law_database.ainvoke({"query": "转账记录告还钱对方说是合伙出资"})
+
+    assert "⚠️ [低置信度: 0.028]" in report
+    assert "doc_title/doc_domain" in report
