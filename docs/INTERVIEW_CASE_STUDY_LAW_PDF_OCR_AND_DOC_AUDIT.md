@@ -1,6 +1,6 @@
 # 面试实战复盘：千级法律 PDF OCR 清洗、双栏切偏根治与全仓文档治理
 
-> **更新时间**：2026-12-15 01:10 (UTC+8)  
+> **更新时间**：2026-12-17 18:25 (UTC+8)  
 > **定位**：沉淀真实工程排查与架构对齐全过程（关联项目：`argus-agent` 与 `rag-pdf-project`），聚焦 **RAG 文档预处理、OCR 版面排障、数据质量闭环与工程诚信**，适合面试深挖与 STAR 案例复述。
 
 ---
@@ -137,9 +137,41 @@
 3. **前置部门法路由 + 效力层级软加权**：轻量识别“民商/劳动/行政/刑事/程序”后再叠加部门法与效力权重（防民事执行被行政诉讼解释抢跑、防旧法压新法）。
 4. **生成后引文核验（Shepardizing / KeyCite）**：输出前扫描法名与条号核对有效性。
 
-**本仓库现状与三步演进路线**：
-* 仓库目前已具备 **第 4 层** 底座（[temporal_guard.py](file:///f:/chain/argus-agent/domains/legal/registry/temporal_guard.py) + [law_grounding.py](file:///f:/chain/argus-agent/domains/legal/registry/law_grounding.py) 引文账本与废止法条防误引守卫），且 `chunks.jsonl` 已具备 `doc_title` / `enactment_date` / `amendment_date` / `category`。
-* 后续 3 步演进：① 为 `1,819` 部法生成离线 `law_registry_meta.json`（同名多版本旧版 + 废止清单标 `is_active=False`，替换全库 `"通用"` 为精确部门法标签）；② 在共享检索管道接入默认现行过滤与部门法软惩罚；③ 将 `RERANK_TIMEOUT_S` 放宽至 `4.0~5.0s`，扩充 **50~100 题** 大评测集（含新旧法陷阱、跨部门法干扰、精确条号题）验收。
+**本仓库四层完整闭环（均已落地）**：
+* **第 4 层（生成后引文与废止核验）**：[temporal_guard.py](file:///f:/chain/argus-agent/domains/legal/registry/temporal_guard.py) + [law_grounding.py](file:///f:/chain/argus-agent/domains/legal/registry/law_grounding.py)。
+* **第 1~3 层（入库台账 + 检索前切点过滤 + 部门法软加权）**：已在 Commit `429f99c` 通过 TDD 垂直切片落地并接入唯一共享检索管道，详见 §5.5。
+
+### 5.5 法律时空与部门法守卫落地及 50 题同源实测（Commit `429f99c`）
+
+1. **摸底避坑（数据盘点先于编码）**：
+   * 实测发现 `chunks.jsonl` 的 `doc_title` 字段存在严重截断（`434` 篇被截成 `'最高人民法院'`、`74` 篇为 `'全国人民代表大会常务委员会关于'`），**绝不能按 `doc_title` 去重**。
+   * 改按文件名 `source` 正则 `^(.+?)_(\d{8})_[0-9a-fA-F]+$` 解析 `(规范法名, YYYY-MM-DD)`，精准识别 **`1,819` 份法规 → `1,642` 部独立法规**：现行 **`1,624`**、历史旧修订版 **`177`**（分布于 `158` 部多版本法，如《民事诉讼法》含 `2017/2021/2023` 三版、《民间借贷规定》含 `2015/202008/202012` 三版）、明令废止法与废止目录 **`18`**；离线生成 `law_registry_meta.json`。
+2. **TDD 垂直切片实现与共享管道集成**：
+   * 新建 [app/core/rag/law_metadata_guard.py](file:///f:/chain/argus-agent/app/core/rag/law_metadata_guard.py)（单测 [test_law_metadata_guard.py](file:///f:/chain/argus-agent/tests/unit/core/rag/test_law_metadata_guard.py)）：实现 `parse_source_identity()`、`build_law_registry_meta()` / `load_or_build_law_registry_meta()`（复用 `temporal_guard.ABOLISHED_STATUTES`）、`infer_query_legal_branch()`、`filter_active_legal_hits()`（默认仅现行、支持 `as_of_date` 历史切点回溯与空结果安全兜底）及 `apply_legal_branch_rerank_adjustment()`（同族微升 `+0.15/+0.08`，明显跨部门法碰撞如民诉遇行政诉讼软惩罚 `-0.70`）。
+   * 共享管道 [app/core/rag/tool.py](file:///f:/chain/argus-agent/app/core/rag/tool.py) 的 `retrieve_hybrid_expanded_hits()` 新增可选 `candidate_filter_fn` 与 `post_rerank_fn`（默认 `None`，**医保库零影响**；并拆分 `_expand_retrieval_queries()` 与 `_collect_hybrid_candidates()` 消除静态审计超长函数告警）。
+   * [app/core/rag/rag_pdf_adapter.py](file:///f:/chain/argus-agent/app/core/rag/rag_pdf_adapter.py) 惰性加载 `law_registry_meta.json` 并透传守卫钩子；`.env` 中 `RERANK_TIMEOUT_S` 从 `2.0` 调优至 `4.0`。
+3. **同源 Before / After 实测（`baai/bge-reranker-v2-m3`，`RERANK_TIMEOUT_S=4.0`）**：
+
+   **A. 原 12 题消融复测（`guard=OFF → ON`）**：
+
+   | 模式 | 严格口径 Hit@1 / MRR | 司法解释口径 Hit@1 / MRR | Hit@5 | Top-5 废止/旧版命中 | Case 11 排名 | 精排成功 |
+   | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+   | `Dense+TF-IDF+Rerank` | `41.7% → 66.7%` / `0.5869 → 0.7778` | `75.0% → 91.7%` / `0.8063 → 0.9375` | `91.7% → 100.0%` | **`17 → 0`** | **`7 → 1`** | `11/12` |
+   | **`+TF-IDF+HyDE+Rerank`** | **`41.7% → 66.7%`** / **`0.6132 → 0.8056`** | **`75.0% → 91.7%`** / **`0.8187 → 0.9444`** | **`91.7% → 100.0%`** | **`17 → 0`** | **`8 → 1`** | **`12/12`** |
+
+   **B. 扩充 50 题标准法律评测集（覆盖民商/劳动/民诉/行政/刑法/知产/公司/新旧法陷阱/精确条号，`Dense+TF-IDF+Rerank`）**：
+
+   | 组别 | Hit@1 | Hit@3 | Hit@5 | MRR | Top-5 废止/旧版命中 | 精排成功 | 均值耗时 |
+   | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+   | `guard=OFF` | `72.0%` | `86.0%` | `94.0%` | `0.7970` | `64` | `50/50` | `1,204.6ms` |
+   | **`guard=ON`** | **`78.0%`** (`+6.0pp`) | **`94.0%`** (`+8.0pp`) | **`94.0%`** | **`0.8467`** (`+0.0497`) | **`0`（清零）** | `50/50` | `1,194.4ms` |
+
+   *(补充：随后完成全部 `395/395` 篇高危扫描件重扫，`agg` 重建为 `59,754` 切片、`GREEN` 升至 `833`，并修复 `parse_source_identity()` 对 `法律/xxx.pdf` 带前缀和扩展名 `source` 的兼容；在全新 `59,754` 切片索引上复跑 50 题，`guard=ON` 进一步达到 **`Hit@1 = 80.0%`、`Hit@3 = 90.0%`、`MRR = 0.8495`**、`deadTop5 = 0`。)*
+
+4. **工程门禁验收**：
+   * `python scripts/code_quality_audit.py` 退出码 `0`（新改文件 `law_metadata_guard.py` / `tool.py` / `rag_pdf_adapter.py` 均为 `0 ERROR / 0 WARN`）；
+   * CI 契约 + Egress + RAG + Legal 单测 **`270 passed`**；
+   * `python scripts/run_ci_eval.py --mode legal --threshold 1.0` 达 **`78/78 = 100.00%`**。
 
 ---
 
@@ -165,3 +197,6 @@
 
 ### Q7：为什么法律 Agent 不能只靠更强的 Embedding / Rerank，而要借鉴 Shepard's / KeyCite 做四层护栏？
 > **答**：因为法律文本存在**历时盲区（Diachronic Blindness）**——《合同法_1999》和《民法典》、或者同一法条的 2012 版与现行版语义几乎一致，向量检索和精排模型天然难以靠文本相似度辨别“已废止”或“民事别串行政诉讼解释”。必须依靠**入库双时态元数据（`is_active` + 起止日期）→ 检索前切点硬过滤 → 部门法路由与效力层级软加权 → 生成后引文账本核验（如本仓 `temporal_guard.py` + `law_grounding.py`）**四层配合，才能把法律事故拦截在输出之前。
+
+### Q8：给 1,819 部法规做多版本去旧和部门法防串台时，遇到过什么真实的工程坑？最终效果如何？
+> **答**：踩过两个很真实的坑：① **元数据截断坑**——动手前摸底发现 `chunks.jsonl` 的 `doc_title` 有 `434` 篇都被截成了 `'最高人民法院'`，如果直接按 `doc_title` 去重会误杀几百部现行司法解释；我们改用文件名 `source` 正则抽取 `(规范法名, YYYY-MM-DD)`，精准识别出 `177` 份历史旧修订版和 `18` 份明令废止法/目录。② **跨部门法惩罚幅度坑**——最初冲突扣分只设 `-0.25`，压不住精排打到 `0.895` 的《行政诉讼法解释》；调整到 `-0.70` 软惩罚（同族微升 `+0.15`，且无同族候选时仍保序不置空）后，民事执行题从 Rank 8 直接纠回 Rank 1。最终在 **50 题标准评测集**上，Top-5 废止/旧版命中从 **`64` 清零到 `0`**，`Hit@1` 从 `72.0%` 升至 **`78.0%`**、`Hit@3` 从 `86.0%` 升至 **`94.0%`**、`MRR` 从 `0.7970` 升至 **`0.8467`**，同时把 `RERANK_TIMEOUT_S` 放宽到 `4.0s` 实现 `50/50` 零超时。

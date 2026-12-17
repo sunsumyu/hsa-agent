@@ -27,6 +27,7 @@ from domains.legal.gates.lpr_table import normalize_date_str
 from domains.legal.registry.temporal_guard import ABOLISHED_STATUTES
 
 _SOURCE_IDENTITY_RE = re.compile(r"^(.+?)_(\d{8})_[0-9a-fA-F]+$")
+_FILE_EXT_RE = re.compile(r"\.(?:pdf|md|docx?|txt)$", re.IGNORECASE)
 
 _HIERARCHY_LEVELS: Dict[str, int] = {
     "宪法": 1,
@@ -101,18 +102,20 @@ def hierarchy_level_from_category(category: str) -> int:
 
 
 def parse_source_identity(source: str) -> Tuple[str, Optional[str]]:
-    """从法规 source 提取 `(canonical_name, YYYY-MM-DD)`，无合法日期后缀则日期为 `None`。"""
+    """从法规 source 提取 `(canonical_name, YYYY-MM-DD)`，兼容目录前缀与文件扩展名。"""
     clean = str(source or "").strip()
     if not clean:
         return "", None
-    match = _SOURCE_IDENTITY_RE.match(clean)
+    base = clean.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    stem = _FILE_EXT_RE.sub("", base)
+    match = _SOURCE_IDENTITY_RE.match(stem)
     if not match:
-        return clean, None
+        return stem, None
     canon, raw_date = match.group(1).strip(), match.group(2)
     try:
         iso_date = datetime.strptime(raw_date, "%Y%m%d").strftime("%Y-%m-%d")
     except ValueError:
-        return clean, None
+        return stem, None
     return canon, iso_date
 
 

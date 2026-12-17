@@ -36,6 +36,10 @@ def test_parse_source_identity_extracts_canonical_name_and_iso_date():
     assert canon3 == "无效日期_20239999_abcdef12"
     assert dt3 is None
 
+    canon4, dt4 = parse_source_identity("法律/中华人民共和国合同法_19990315_2c909fdd678bf17901678bf6053a0217.pdf")
+    assert canon4 == "中华人民共和国合同法"
+    assert dt4 == "1999-03-15"
+
 
 @pytest.mark.unit
 def test_build_law_registry_meta_marks_versions_abolished_branches_and_persists(tmp_path):
