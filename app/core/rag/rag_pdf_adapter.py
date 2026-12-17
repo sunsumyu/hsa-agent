@@ -152,7 +152,7 @@ class RagPdfIndexAdapter:
         )
 
         return (
-            lambda hits: filter_active_legal_hits(hits, meta, as_of_date=as_of_date),
+            lambda hits: filter_active_legal_hits(hits, meta, as_of_date=as_of_date, query=query),
             lambda hits: apply_legal_branch_rerank_adjustment(hits, query, meta),
         )
 

@@ -106,6 +106,14 @@ def test_build_law_registry_meta_marks_versions_abolished_branches_and_persists(
     repeal_dir = meta["最高人民法院予以废止的2000年底以前发布的有关司法解释目录_20020101_fff666"]
     assert repeal_dir["is_active"] is False
 
+    # 随民法典同步废止的旧司法解释也应标为失效
+    extra_meta = build_law_registry_meta([
+        {"source": "司法解释/最高人民法院关于适用《中华人民共和国担保法》若干问题的解释_20001208_111.pdf", "category": "司法解释"},
+        {"source": "最高人民法院关于适用《中华人民共和国婚姻法》若干问题的解释（三）_20110809_222", "category": "司法解释"},
+    ])
+    assert extra_meta["司法解释/最高人民法院关于适用《中华人民共和国担保法》若干问题的解释_20001208_111.pdf"]["is_active"] is False
+    assert extra_meta["最高人民法院关于适用《中华人民共和国婚姻法》若干问题的解释（三）_20110809_222"]["is_active"] is False
+
     meta_path = tmp_path / "law_registry_meta.json"
     loaded = load_or_build_law_registry_meta(meta_path, records=records)
     assert meta_path.exists()
@@ -167,6 +175,21 @@ def test_filter_active_legal_hits_handles_current_historical_and_empty_fallback(
     all_dead = [MemoryItem(content="旧合同法", memory_type="semantic", score=0.9, metadata={"source": "中华人民共和国合同法_19990315_aaa1"})]
     assert len(filter_active_legal_hits(all_dead, reg)) == 1
 
+    # 粗排前置部门法过滤：民事上诉提问提前踢出行政诉讼法，全冲突时兜底保留
+    branch_reg = build_law_registry_meta([
+        {"source": "法律/中华人民共和国行政诉讼法_20170627_a1.pdf", "category": "法律"},
+        {"source": "法律/中华人民共和国民事诉讼法_20230901_b2.pdf", "category": "法律"},
+    ])
+    mixed = [
+        MemoryItem(content="行政诉讼上诉", memory_type="semantic", score=0.95, metadata={"source": "法律/中华人民共和国行政诉讼法_20170627_a1.pdf"}),
+        MemoryItem(content="民事诉讼上诉", memory_type="semantic", score=0.70, metadata={"source": "法律/中华人民共和国民事诉讼法_20230901_b2.pdf"}),
+    ]
+    pre_filtered = filter_active_legal_hits(mixed, branch_reg, query="对一审民事判决不服，要在收到判决书多久内提起上诉？")
+    assert [h.metadata["source"] for h in pre_filtered] == ["法律/中华人民共和国民事诉讼法_20230901_b2.pdf"]
+    # 全部为冲突部门法时安全兜底不置空
+    only_conflict = [mixed[0]]
+    assert len(filter_active_legal_hits(only_conflict, branch_reg, query="对一审民事判决不服，要在收到判决书多久内提起上诉？")) == 1
+
 
 @pytest.mark.unit
 def test_apply_legal_branch_rerank_adjustment_demotes_cross_branch_noise():
@@ -209,3 +232,25 @@ def test_apply_legal_branch_rerank_adjustment_demotes_cross_branch_noise():
     assert adjusted[0].metadata["source"] == "中华人民共和国民事诉讼法_20230901_bbb2"
     assert adjusted[0].metadata["legal_branch"] == "civil_procedure"
     assert adjusted[0].metadata["branch_adjusted_score"] > adjusted[1].metadata["branch_adjusted_score"]
+
+    # 效力层级 + 批复降权：同部门法下母法（法律）应压过得分相近的窄口径《批复》
+    hier_reg = build_law_registry_meta([
+        {"source": "最高人民法院关于已承担保证责任的保证人向其他保证人行使追偿权问题的批复_20021123_111", "category": "司法解释"},
+        {"source": "中华人民共和国民法典_20200528_222", "category": "法律"},
+    ])
+    hier_hits = [
+        MemoryItem(
+            content="追偿权批复",
+            memory_type="semantic",
+            score=0.86,
+            metadata={"source": "最高人民法院关于已承担保证责任的保证人向其他保证人行使追偿权问题的批复_20021123_111", "rerank_score": 0.86},
+        ),
+        MemoryItem(
+            content="民法典保证方式",
+            memory_type="semantic",
+            score=0.80,
+            metadata={"source": "中华人民共和国民法典_20200528_222", "rerank_score": 0.80},
+        ),
+    ]
+    hier_adjusted = apply_legal_branch_rerank_adjustment(hier_hits, "保证合同没有约定保证方式按什么算？", hier_reg)
+    assert hier_adjusted[0].metadata["source"] == "中华人民共和国民法典_20200528_222"

@@ -60,6 +60,18 @@ _DOC_DOMAIN_TO_BRANCH: Dict[str, str] = {
 
 _REPEAL_CATALOG_HINTS = ("予以废止的", "废止部分司法解释", "失效的有关司法解释")
 
+# 2021-01-01 随《民法典》同步废止的代表性旧司法解释（法释〔2020〕16号）
+_ABOLISHED_INTERP_HINTS: Tuple[Tuple[str, str], ...] = (
+    ("适用《中华人民共和国担保法》若干问题的解释", "《民法典》及担保制度司法解释"),
+    ("适用《中华人民共和国婚姻法》若干问题的解释", "《民法典》婚姻家庭编司法解释"),
+    ("适用《中华人民共和国合同法》若干问题的解释", "《民法典》合同编通则司法解释"),
+    ("适用《中华人民共和国物权法》若干问题的解释", "《民法典》物权编司法解释"),
+    ("适用《中华人民共和国继承法》若干问题的意见", "《民法典》继承编司法解释"),
+    ("贯彻执行《中华人民共和国民法通则》若干问题的意见", "《民法典》总则编司法解释"),
+    ("审理涉及夫妻债务纠纷案件适用法律有关问题的解释", "《民法典》婚姻家庭编司法解释"),
+    ("审理离婚案件处理财产分割问题的若干具体意见", "《民法典》婚姻家庭编司法解释"),
+)
+
 
 def _build_abolished_lookup() -> Dict[str, Tuple[str, str]]:
     """从 temporal_guard.ABOLISHED_STATUTES 构建去掉书名号后的废止法映射表。"""
@@ -81,6 +93,9 @@ def _match_abolished_info(canonical_name: str) -> Optional[Tuple[str, str]]:
     for k, val in _ABOLISHED_LOOKUP.items():
         if len(k) >= 4 and canonical_name.endswith(k):
             return val
+    for hint, replacement in _ABOLISHED_INTERP_HINTS:
+        if hint in canonical_name:
+            return ("2021-01-01", replacement)
     if any(hint in canonical_name for hint in _REPEAL_CATALOG_HINTS):
         return ("", "已明令废止目录")
     return None
@@ -211,7 +226,7 @@ _QUERY_BRANCH_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("criminal", ("刑事", "犯罪", "量刑", "判刑", "取保候审", "公诉", "有期徒刑", "拘役", "故意伤害")),
     ("labor", ("试用期", "劳动合同", "辞退", "双倍工资", "劳动仲裁", "工伤", "加班费", "经济补偿金")),
     ("civil_procedure", ("民事诉讼", "强制执行", "财产保全", "上诉", "起诉状", "民事判决", "判决书", "管辖权", "诉讼时效")),
-    ("civil", ("借钱", "借条", "欠款条", "民间借贷", "房租", "租赁", "买卖合同", "违约金", "离婚", "共同财产", "个人财产", "商业秘密", "侵权", "担保", "抵押")),
+    ("civil", ("借钱", "借条", "欠款条", "民间借贷", "房租", "租赁", "买卖合同", "违约金", "离婚", "共同财产", "个人财产", "商业秘密", "侵权", "担保", "保证", "抵押")),
 )
 
 # 兼容或冲突矩阵：同族互助（+0.12~+0.15），明显跨部门法扣分
@@ -277,8 +292,9 @@ def filter_active_legal_hits(
     registry_meta: Dict[str, Dict[str, Any]],
     *,
     as_of_date: Optional[str] = None,
+    query: Optional[str] = None,
 ) -> List[Any]:
-    """按现行有效或历史时间切点过滤法规切片；若过滤后为空，安全回退原列表。"""
+    """按现行有效或历史时间切点及前置部门法过滤法规切片；若过滤后为空，安全回退原列表。"""
     if not hits or not registry_meta:
         return list(hits)
 
@@ -299,7 +315,18 @@ def filter_active_legal_hits(
         if entry is None or _is_entry_active_as_of(entry, canon_latest_as_of, norm_date):
             filtered.append(hit)
 
-    return filtered if filtered else list(hits)
+    active_pool = filtered if filtered else list(hits)
+    if query:
+        q_branch = infer_query_legal_branch(query)
+        conflicts = _CONFLICT_BRANCHES.get(q_branch or "", ())
+        if conflicts:
+            branch_filtered = [
+                h for h in active_pool
+                if str(registry_meta.get(_hit_source(h), {}).get("legal_branch") or "general") not in conflicts
+            ]
+            if branch_filtered:
+                return branch_filtered
+    return active_pool
 
 
 def _base_ranking_score(hit: Any, fallback_rank_idx: int) -> float:
@@ -318,12 +345,26 @@ def _base_ranking_score(hit: Any, fallback_rank_idx: int) -> float:
 _PROCEDURAL_NOTICE_RE = re.compile(r"(?:关于调整.*条文序号的决定|关于废止部分.*的决定)")
 
 
+def _hierarchy_and_scope_delta(entry: Dict[str, Any], query: str) -> float:
+    """效力层级与窄口径文书加减分：宪法/法律微升，非海事/非批复场景下的窄口径批复与海事特别法适度降权。"""
+    canon = str(entry.get("canonical_name") or "")
+    level = int(entry.get("hierarchy_level") or 5)
+    delta = 0.0
+    if level in (1, 2):
+        delta += 0.05
+    if any(tag in canon for tag in ("批复", "复函")) and not any(tag in query for tag in ("批复", "复函")):
+        delta -= 0.08
+    if "海事" in canon and not any(tag in query for tag in ("海事", "海商", "船舶")):
+        delta -= 0.12
+    return delta
+
+
 def apply_legal_branch_rerank_adjustment(
     hits: List[Any],
     query: str,
     registry_meta: Dict[str, Dict[str, Any]],
 ) -> List[Any]:
-    """根据提问部门法对精排结果做柔和加减分（同族微升，明显跨界及程序性改号决定软惩罚）。"""
+    """根据提问部门法与效力层级对精排结果做柔和加减分（同族/母法微升，跨界/窄口径批复及程序性改号决定软惩罚）。"""
     if not hits or not registry_meta:
         return list(hits)
 
@@ -332,34 +373,29 @@ def apply_legal_branch_rerank_adjustment(
     conflicts = _CONFLICT_BRANCHES.get(query_branch or "", ())
 
     scored: List[Tuple[float, int, Any]] = []
-    has_adjustment = bool(query_branch)
     for idx, hit in enumerate(hits):
         src = _hit_source(hit)
         entry = registry_meta.get(src, {})
         doc_branch = str(entry.get("legal_branch") or _get_item_metadata(hit).get("legal_branch") or "general")
         base_score = _base_ranking_score(hit, idx)
 
-        delta = 0.0
+        delta = _hierarchy_and_scope_delta(entry, query)
         if query_branch:
             if doc_branch == query_branch:
-                delta = 0.15
+                delta += 0.15
             elif doc_branch in compatible:
-                delta = 0.08
+                delta += 0.08
             elif doc_branch in conflicts:
-                delta = -0.70
+                delta -= 0.70
 
         canon = str(entry.get("canonical_name") or "")
         if _PROCEDURAL_NOTICE_RE.search(src) or (canon and _PROCEDURAL_NOTICE_RE.search(canon)):
             delta -= 0.25
-            has_adjustment = True
 
         adjusted = round(base_score + delta, 6)
         _set_item_meta_field(hit, "legal_branch", doc_branch)
         _set_item_meta_field(hit, "branch_adjusted_score", adjusted)
         scored.append((adjusted, -idx, hit))
-
-    if not has_adjustment:
-        return list(hits)
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in scored]

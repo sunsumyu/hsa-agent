@@ -111,7 +111,7 @@ async def extract_legal_search_intents(
     query: str,
     max_intents: int = 2,
     *,
-    timeout: float = 12.0,
+    timeout: float = 3.5,
     config: Optional[Any] = None,
     state: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
@@ -132,7 +132,7 @@ async def extract_legal_search_intents(
         ]
         response = await asyncio.wait_for(
             llm_provider.chat(
-                role="analyst",
+                role="planner_light",
                 messages=prompt,
                 max_tokens=150,
                 config=config,
