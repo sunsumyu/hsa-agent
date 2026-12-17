@@ -221,3 +221,32 @@ async def test_rag_pdf_adapter_legal_guard_filters_abolished_and_cross_branch(mo
     sources = [r.metadata["source"] for r in results]
     assert "中华人民共和国合同法_19990315_aaa111" not in sources
     assert sources[0] == "中华人民共和国民事诉讼法_20230901_ccc333"
+
+
+@pytest.mark.unit
+def test_should_skip_remote_rerank_on_exact_citation_or_unanimous_rrf():
+    from app.core.rag.tool import _should_skip_remote_rerank
+
+    # 1. 精确法名+条号已在 Top-1 命中 -> 跳过远程精排
+    exact_cand = [
+        MemoryItem(
+            content="第五百七十七条 当事人一方不履行合同义务……",
+            memory_type="semantic",
+            score=0.8,
+            metadata={"source": "中华人民共和国民法典_20200528_111", "rrf_score": 0.02},
+        ),
+        MemoryItem(
+            content="其他条文",
+            memory_type="semantic",
+            score=0.7,
+            metadata={"source": "其他法规", "rrf_score": 0.015},
+        ),
+    ]
+    assert _should_skip_remote_rerank("《中华人民共和国民法典》第五百七十七条规定是什么？", exact_cand) is True
+
+    # 2. 口语化法律咨询（即使双路 RRF 较高）仍走精排保精度
+    unanimous = [
+        MemoryItem(content="内容A", memory_type="semantic", score=0.9, metadata={"source": "A", "rrf_score": 0.0328}),
+        MemoryItem(content="内容B", memory_type="semantic", score=0.8, metadata={"source": "B", "rrf_score": 0.0260}),
+    ]
+    assert _should_skip_remote_rerank("普通口语化法律咨询问题", unanimous) is False

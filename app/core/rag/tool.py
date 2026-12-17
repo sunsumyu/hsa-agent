@@ -7,10 +7,34 @@ app/core/rag/tool.py
 
 import asyncio
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from loguru import logger
 from app.core.memory import memory_hub
 from app.core.memory.rag_utils import approx_token_len
+
+_EXACT_LAW_RE = re.compile(r"《([^》]{2,40})》")
+_EXACT_ARTICLE_RE = re.compile(r"(第[一二三四五六七八九十百千万零〇0-9]+条)")
+
+
+def _should_skip_remote_rerank(query: str, candidates: List[Any]) -> bool:
+    """高置信度快轨：仅当精确法名+条号已命中 Top-1 时跳过远程 Rerank，零精度回撤。"""
+    if len(candidates) <= 1:
+        return True
+    from app.core.rag.rag_fusion_ranker import _get_item_metadata
+
+    top1 = candidates[0]
+    top1_meta = _get_item_metadata(top1)
+    top1_src = str(top1_meta.get("source") or "")
+    top1_txt = str(top1.get("content") or top1.get("text") or "" if isinstance(top1, dict) else getattr(top1, "content", "") or "")
+
+    law_m = _EXACT_LAW_RE.search(query or "")
+    art_m = _EXACT_ARTICLE_RE.search(query or "")
+    if law_m and art_m:
+        law_name = law_m.group(1).lstrip("中华人民共和国").strip() or law_m.group(1)
+        if law_name in top1_src and art_m.group(1) in top1_txt:
+            return True
+    return False
 
 
 async def _expand_retrieval_queries(
@@ -185,6 +209,7 @@ async def retrieve_hybrid_expanded_hits(
     source_filter: Optional[str] = None,
     use_rerank_api: bool = True,
     auto_slow_fallback: bool = True,
+    auto_skip_rerank: bool = True,
     candidate_filter_fn: Optional[Callable[[List[Any]], List[Any]]] = None,
     post_rerank_fn: Optional[Callable[[List[Any]], List[Any]]] = None,
 ) -> Tuple[List[Any], int]:
@@ -238,7 +263,7 @@ async def retrieve_hybrid_expanded_hits(
         candidates = candidate_filter_fn(candidates)
 
     rerank_limit = max(limit, min(len(candidates), max(limit * 2, 10))) if callable(post_rerank_fn) else limit
-    if not use_rerank_api:
+    if not use_rerank_api or (auto_skip_rerank and _should_skip_remote_rerank(query, candidates)):
         final_hits = candidates[:rerank_limit]
     else:
         final_hits = await rerank_hits_with_api_or_fallback(query=query, candidates=candidates, limit=rerank_limit)
