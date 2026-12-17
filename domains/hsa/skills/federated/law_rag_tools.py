@@ -26,6 +26,66 @@ CONTENT_MAX_CHARS = 600  # 单条条文截断，防止多命中撑爆 Agent Cont
 VALID_CATEGORIES = {"法律", "行政法规", "司法解释", "宪法"}
 
 _http_client: Optional[httpx.AsyncClient] = None
+_local_adapter: Optional[object] = None
+
+
+def _get_local_law_adapter():
+    """惰性获取共享 RagPdfIndexAdapter 单例（复用 59k 法律库 + 时空/部门法守卫）。"""
+    global _local_adapter
+    if _local_adapter is None:
+        from app.core.rag.rag_pdf_adapter import RagPdfIndexAdapter
+
+        _local_adapter = RagPdfIndexAdapter()
+    return _local_adapter
+
+
+def has_local_law_index() -> bool:
+    """检查本地 rag-pdf-project 法律向量索引是否就绪。"""
+    try:
+        adapter = _get_local_law_adapter()
+        return (adapter._index_dir / "dense.npy").exists()
+    except Exception:
+        return False
+
+
+def _memory_item_to_law_hit(item) -> dict:
+    """将 MemoryItem 转为 `_render_law_report` 所需字典格式。"""
+    meta = dict(getattr(item, "metadata", None) or {})
+    source = str(meta.get("source") or "Unknown")
+    return {
+        "text": str(getattr(item, "content", "") or ""),
+        "score": float(getattr(item, "score", 0.0) or 0.0),
+        "source": source,
+        "page_num": meta.get("page_num"),
+        "metadata": meta,
+    }
+
+
+async def query_law_via_local_adapter(
+    query: str,
+    *,
+    top_k: int = 5,
+    category: Optional[str] = None,
+) -> str:
+    """通过共享 RagPdfIndexAdapter + retrieve_hybrid_expanded_hits 执行本地法律检索。"""
+    bounded_k = max(1, min(int(top_k), 20))
+    source_filter = f"{category.strip()}/" if category and category.strip() in VALID_CATEGORIES else None
+    adapter = _get_local_law_adapter()
+    items = await adapter.search_hybrid_expanded(
+        query,
+        limit=bounded_k,
+        enable_bm25=True,
+        enable_mqe=False,
+        enable_hyde=False,
+        source_filter=source_filter,
+        use_rerank_api=True,
+        enable_legal_guard=True,
+    )
+    payload = {
+        "text_results": [_memory_item_to_law_hit(it) for it in (items or [])],
+        "table_results": [],
+    }
+    return _render_law_report(payload, query, bounded_k)
 
 
 def _client() -> httpx.AsyncClient:
@@ -148,6 +208,7 @@ async def query_law_database(
     doc_title: Optional[str] = None,
     chapter: Optional[str] = None,
     concept_tags: Optional[str] = None,
+    prefer_local: bool = False,
 ) -> str:
     """
     [V180.0] 检索国家法律法规原文条文库（1819 部：宪法/法律/行政法规/司法解释）。
@@ -163,16 +224,23 @@ async def query_law_database(
     若问题涉及多个独立法律关系（如同时涉及未签合同、工伤与违法解除），请拆分为多个单一主题并发调用本工具。
     返回带法规名称与页码的条文出处，回答中引用时必须标注来源。
     """
-    base_url = os.getenv("LAW_RAG_BASE_URL", DEFAULT_LAW_RAG_URL).rstrip("/")
-    body: dict = {"query": query, "top_k": max(1, min(int(top_k), 20)), "mode": "hybrid"}
-    if category and category.strip() in VALID_CATEGORIES:
-        body["source"] = f"{category.strip()}/"
-    elif category and category.strip():
+    if category and category.strip() and category.strip() not in VALID_CATEGORIES:
         return (
             f"⚠️ [法规库] 无效分类「{category}」。可用分类："
             + "、".join(sorted(VALID_CATEGORIES))
             + "。"
         )
+
+    backend_mode = os.getenv("LAW_RAG_BACKEND", "").strip().lower()
+    if backend_mode == "local" or (prefer_local and backend_mode != "http" and has_local_law_index()):
+        report = await query_law_via_local_adapter(query, top_k=top_k, category=category)
+        logger.info(f"📖 [法规库/Local] 「{query}」 命中报告已生成 ({len(report)} chars)")
+        return report
+
+    base_url = os.getenv("LAW_RAG_BASE_URL", DEFAULT_LAW_RAG_URL).rstrip("/")
+    body: dict = {"query": query, "top_k": max(1, min(int(top_k), 20)), "mode": "hybrid"}
+    if category and category.strip() in VALID_CATEGORIES:
+        body["source"] = f"{category.strip()}/"
 
     filters: dict = {}
     if doc_domain and doc_domain.strip():
@@ -226,4 +294,9 @@ async def get_law_rag_health() -> dict:
         return {"url": base_url, "status": "unreachable", "error": str(e)}
 
 
-__all__ = ["query_law_database", "get_law_rag_health"]
+__all__ = [
+    "query_law_database",
+    "query_law_via_local_adapter",
+    "has_local_law_index",
+    "get_law_rag_health",
+]

@@ -103,7 +103,7 @@ async def retrieve_grounded_statutes(
             from domains.hsa.skills.federated.law_rag_tools import query_law_database
 
             raw_report = await asyncio.wait_for(
-                query_law_database.ainvoke({"query": search_query, "top_k": top_k}),
+                query_law_database.ainvoke({"query": search_query, "top_k": top_k, "prefer_local": True}),
                 timeout=rag_timeout,
             )
             parsed = parse_citations_from_tool_output("query_law_database", str(raw_report or ""))

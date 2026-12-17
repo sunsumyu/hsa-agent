@@ -224,3 +224,70 @@ async def test_low_rerank_score_renders_low_confidence_warning(monkeypatch):
 
     assert "⚠️ [低置信度: 0.028]" in report
     assert "doc_title/doc_domain" in report
+
+
+@pytest.mark.unit
+async def test_query_law_via_local_adapter_and_backend_env(monkeypatch):
+    """本地 RagPdfIndexAdapter 路径应复用共享检索管道并输出标准 [CITE:xxx] 报告。"""
+    from app.core.memory.base import MemoryItem
+
+    calls = []
+
+    class _FakeLocalAdapter:
+        async def search_hybrid_expanded(self, query: str, **kwargs):
+            calls.append((query, kwargs))
+            return [
+                MemoryItem(
+                    content="第一百七十一条 当事人不服地方人民法院第一审判决的，有权在判决书送达之日起十五日内向上一级人民法院提起上诉。",
+                    memory_type="semantic",
+                    score=0.91,
+                    metadata={
+                        "source": "法律/中华人民共和国民事诉讼法_20230901_abc.pdf",
+                        "page_num": 36,
+                        "doc_title": "中华人民共和国民事诉讼法",
+                        "version_date": "2023-09-01",
+                        "hierarchy_path": "第二编 审判程序 > 第十四章 第二审程序",
+                        "rerank_score": 0.91,
+                    },
+                )
+            ]
+
+    monkeypatch.setattr(law_rag_tools, "_get_local_law_adapter", lambda: _FakeLocalAdapter())
+    report = await law_rag_tools.query_law_via_local_adapter("一审民事判决上诉期限", top_k=3, category="法律")
+    assert "[CITE:" in report
+    assert "中华人民共和国民事诉讼法" in report
+    assert "第36页" in report
+    assert calls[0][1]["limit"] == 3
+    assert calls[0][1]["source_filter"] == "法律/"
+    assert calls[0][1]["enable_legal_guard"] is True
+
+    # 通过 LAW_RAG_BACKEND=local 时 query_law_database 走本地适配器而不发 HTTP
+    monkeypatch.setenv("LAW_RAG_BACKEND", "local")
+    monkeypatch.setattr(
+        law_rag_tools,
+        "_client",
+        lambda: (_ for _ in ()).throw(AssertionError("LAW_RAG_BACKEND=local 不应走 HTTP")),
+    )
+    report2 = await law_rag_tools.query_law_database.ainvoke({"query": "上诉期限", "top_k": 2})
+    assert "中华人民共和国民事诉讼法" in report2
+
+
+@pytest.mark.unit
+async def test_law_grounding_prefers_local_adapter_when_index_available(monkeypatch):
+    """法律推理主链路 retrieve_grounded_statutes 在本地索引就绪时优先走共享适配器。"""
+    from domains.legal.registry import law_grounding
+
+    monkeypatch.setenv("LEGAL_ENABLE_LAW_RAG", "1")
+    monkeypatch.setattr(law_rag_tools, "has_local_law_index", lambda: True)
+
+    async def _fake_local(query: str, *, top_k: int = 5, category=None):
+        return (
+            "【法规库检索报告 - 「民间借贷」 Top 1 条命中】\n"
+            "1. [CITE:law_1234abcd] [法规: 最高法民间借贷规定 | 来源: 司法解释/民间借贷_20201229.pdf | 第5页] | [哈希: aabbccdd]\n"
+            "   条文: 出借人请求借款人按照合同约定利率支付利息的，人民法院应予支持，但是双方约定的利率超过合同成立时一年期贷款市场报价利率四倍的除外。\n"
+        )
+
+    monkeypatch.setattr(law_rag_tools, "query_law_via_local_adapter", _fake_local)
+    ctx, ledger = await law_grounding.retrieve_grounded_statutes("民间借贷纠纷", "利息上限多少", top_k=3)
+    assert "最高法民间借贷规定" in ctx or "一年期贷款市场报价利率四倍" in ctx
+    assert any(item.get("source_type") == "law_rag" for item in ledger)

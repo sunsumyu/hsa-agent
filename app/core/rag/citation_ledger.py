@@ -15,7 +15,7 @@ _PREFIX_MAP: Dict[str, str] = {
 }
 
 _LAW_BLOCK_RE = re.compile(
-    r"\[CITE:(?P<cid>[a-z]+_[a-f0-9]+)\]\s*\[来源:\s*(?P<src>[^|\]]+)"
+    r"\[CITE:(?P<cid>[a-z]+_[a-f0-9]+)\]\s*\[(?:[^|\]]+\|\s*)*来源:\s*(?P<src>[^|\]]+)"
     r"(?:\s*\|\s*第(?P<page>\d+)页)?"
     r"(?:\s*\|\s*哈希:\s*(?P<chash>[a-f0-9]+))?[^\]]*\]"
     r"(?:\s*\|\s*\[哈希:\s*(?P<chash2>[a-f0-9]+)\])?"
