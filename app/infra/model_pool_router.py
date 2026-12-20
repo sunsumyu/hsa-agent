@@ -145,26 +145,103 @@ class ModelPoolRouter:
         pool_id = "tier-1-chat" if require_tools else "tier-2-chat"
         return self.get_llm_from_pool(pool_id)
 
+    _DEFAULT_STICKY_HISTORY_TOKEN_THRESHOLD = 8000
+
+    def _is_endpoint_eligible(self, model_id: str, principal_role: Optional[str]) -> bool:
+        """检查指定端点是否存在、未冷却、未限流且通过白名单与 RBAC。"""
+        ep = self.pool_manager.get_endpoint_config(model_id) if hasattr(self.pool_manager, "get_endpoint_config") else None
+        if ep is None:
+            for pool in self.pool_manager.pools.values():
+                for candidate in pool.endpoints:
+                    if candidate.id == model_id or candidate.model_name == model_id:
+                        ep = candidate
+                        break
+                if ep is not None:
+                    break
+        if ep is None:
+            return False
+
+        if getattr(ep, "weight", 1) <= 0 or getattr(ep, "daily_quota", 1) <= 0:
+            return False
+
+        state = self.pool_manager.states.get(ep.id)
+        if state and state.is_cooling and time.time() < state.cooldown_until:
+            return False
+
+        try:
+            from app.infra.routing_policy import get_routing_policy
+            if not get_routing_policy().is_model_admin_allowed(ep.id, ep.model_name):
+                return False
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Admin allowlist check skipped for {ep.id}: {exc}")
+
+        if hasattr(self.pool_manager, "_is_rbac_model_allowed"):
+            if not self.pool_manager._is_rbac_model_allowed(ep, principal_role):
+                return False
+
+        is_safe, _, _, _ = self.usage_tracker.check_limit(ep.id)
+        return bool(is_safe)
+
+    def _should_keep_root_model(
+        self,
+        root_model: Optional[str],
+        *,
+        complexity: str,
+        history_tokens: int,
+        threshold: int,
+        active_rule: Any,
+        principal_role: Optional[str],
+    ) -> bool:
+        """默认保留会话根模型以保护 Prompt Cache；仅在健康失效或短历史且任务跃升为 HIGH 时切换。"""
+        if not root_model:
+            return False
+        if not self._is_endpoint_eligible(root_model, principal_role):
+            return False
+        preferred = getattr(active_rule, "preferred_endpoint", None) if active_rule else None
+        if complexity.upper() == "HIGH" and history_tokens < threshold and preferred and preferred != root_model:
+            return False
+        return True
+
     async def get_llm_by_role(
         self,
         role: str,
         retry_count: int = 0,
         config: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Any, str]:
-        """异步高可用角色路由：支持运行时 `model_override`、首试角色优先端点绑定及冷却节点最多 5 跳递归切换。"""
+        """异步高可用角色路由：支持运行时 `model_override`、会话 `root_model` 粘性保留、首试角色优先端点绑定及冷却节点最多 5 跳递归切换。"""
         model_override = None
         complexity = "MEDIUM"
+        root_model = None
+        history_tokens = 0
+        sticky_threshold = self._DEFAULT_STICKY_HISTORY_TOKEN_THRESHOLD
         if config and isinstance(config, dict):
             configurable = config.get("configurable", {})
             model_override = configurable.get("model_override")
             complexity = configurable.get("complexity") or "MEDIUM"
+            root_model = configurable.get("root_model")
+            history_tokens = int(configurable.get("history_tokens") or 0)
+            if configurable.get("sticky_history_token_threshold") is not None:
+                sticky_threshold = int(configurable["sticky_history_token_threshold"])
 
+        active_role = self._current_principal_role()
         active_rule = self._resolve_rule(role, complexity=complexity)
         rule_id = getattr(active_rule, "rule_id", "") if active_rule else ""
 
         # 1. 初始寻址
         if model_override:
             llm, m_id = self.get_adaptive_llm(model_id=model_override)
+        elif retry_count == 0 and self._should_keep_root_model(
+            root_model,
+            complexity=complexity,
+            history_tokens=history_tokens,
+            threshold=sticky_threshold,
+            active_rule=active_rule,
+            principal_role=active_role,
+        ):
+            logger.info(f"🧲 [StickyAffinity] 默认保留会话根模型: {root_model} (role={role}, complexity={complexity})")
+            if hasattr(self.usage_tracker, "record_rule_hit"):
+                self.usage_tracker.record_rule_hit("sticky.root_model_kept")
+            llm, m_id = self.get_adaptive_llm(model_id=root_model)
         else:
             role_cfg = self.pool_manager.roles.get(role)
             preferred = (
@@ -182,6 +259,8 @@ class ModelPoolRouter:
                     or (role_cfg.pool if role_cfg else "tier-1-chat")
                 )
                 llm, m_id = self.get_llm_from_pool(pool_id, role=role, rule=active_rule)
+            if retry_count == 0 and root_model and m_id != root_model and hasattr(self.usage_tracker, "record_routing_fallback"):
+                self.usage_tracker.record_routing_fallback(root_model, m_id, "root_model_switched", rule_id=rule_id)
 
         # 2. 快速冷却状态过滤
         if retry_count > 5:
