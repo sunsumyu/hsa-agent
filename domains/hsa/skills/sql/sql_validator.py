@@ -188,6 +188,26 @@ def validate_no_split_entity_like(sql: str) -> Tuple[bool, str]:
     return True, ""
 
 
+def validate_quoted_non_ascii_identifiers(sql: str) -> Tuple[bool, str]:
+    """ClickHouse 方言 AST 防线：非 ASCII（中文）别名/标识符必须使用反引号或双引号包裹。"""
+    try:
+        parsed = parse_one(sql, read="clickhouse")
+    except Exception:
+        return True, ""
+    if not parsed:
+        return True, ""
+
+    for ident in parsed.find_all(exp.Identifier):
+        name = str(ident.this or "")
+        if name and not name.isascii() and not ident.args.get("quoted"):
+            return (
+                False,
+                f"❌ [语法拦截] ClickHouse 中非 ASCII 标识符 `{name}` 必须用反引号包裹（写作 `{name}`），"
+                f"否则会触发 Code 62 Unrecognized token。建议优先使用英文别名。",
+            )
+    return True, ""
+
+
 def run_sql_linter_pipeline(sql: str) -> Tuple[bool, str]:
     """统一执行链式静态治理检查。"""
     for check_fn in (
@@ -195,6 +215,7 @@ def run_sql_linter_pipeline(sql: str) -> Tuple[bool, str]:
         validate_dynamic_governance,
         validate_join_cartesian,
         validate_no_split_entity_like,
+        validate_quoted_non_ascii_identifiers,
     ):
         ok, err = check_fn(sql)
         if not ok:
