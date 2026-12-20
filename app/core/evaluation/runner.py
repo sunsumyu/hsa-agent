@@ -287,6 +287,11 @@ class EvaluationSuiteRunner:
         for model_id, model_cost in scope.cost_by_model.items():
             cost_by_model[model_id] = round(cost_by_model.get(model_id, 0.0) + model_cost, 8)
 
+        pred = dict(pred or {})
+        pred.setdefault("routing_skip_count", scope.routing_skip_count)
+        pred.setdefault("routing_fallback_count", scope.routing_fallback_count)
+        pred.setdefault("routing_rule_hits", dict(scope.routing_rule_hits))
+
         return score_case(
             case_id=case_id,
             suite=suite_tag,
