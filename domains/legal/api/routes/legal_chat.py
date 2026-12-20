@@ -212,6 +212,16 @@ async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(..
     tenant_id, user_id = _enforce_legal_request_guard(request)
     filename = file.filename or "uploaded_document.txt"
     data = await file.read()
+    # 对 PDF / DOCX / ZIP 前置体积、魔数与反 Zip Bomb 预检（兼容中文文件名）
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext in (".pdf", ".docx", ".zip"):
+        from app.core.documents.sandbox_file_parser import validate_untrusted_upload
+        from app.core.sandbox import SandboxInputRejectedError
+
+        try:
+            validate_untrusted_upload(f"upload{ext}", data)
+        except SandboxInputRejectedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         extracted_text, page_count, ocr_meta = extract_document_with_metadata(filename, data)
     except ValueError as exc:
