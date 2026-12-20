@@ -91,7 +91,8 @@ def test_task_pool_lifecycle_approve_and_reject():
     """验证：动态任务池完整的生命周期管理（提交 -> 挂起 -> 审核通过/驳回打断）"""
     from app.core.task_pool import TaskPoolManager
 
-    pool = TaskPoolManager()
+    # 隔离本机外部 Redis 残留数据，在内存降级模式下验证完整状态机生命周期
+    pool = TaskPoolManager(redis_client=type("_NoRedis", (), {"is_connected": False})())
     thread_1 = "thread-approval-pass"
     thread_2 = "thread-rejection-cancel"
 
@@ -132,7 +133,7 @@ def test_task_pool_defensive_against_none_metadata():
     """验证：TaskPool 面对畸形状态 (例如 metadata 为 None 或 audit_findings 为 None) 的健壮性"""
     from app.core.task_pool import TaskPoolManager
 
-    pool = TaskPoolManager()
+    pool = TaskPoolManager(redis_client=type("_NoRedis", (), {"is_connected": False})())
     malformed_state = {
         "metadata": None,  # 易引发 .get('user_question') 的 AttributeError
         "audit_findings": None

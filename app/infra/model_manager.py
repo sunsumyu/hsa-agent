@@ -33,10 +33,6 @@ load_dotenv()
 class ModelManager:
     """全局模型管理与角色动态路由门面深模块"""
 
-    # 保留类属性兼容性
-    _COMPLEX_SIGNALS = ComplexityClassifier._COMPLEX_SIGNALS
-    _SIMPLE_SIGNALS = ComplexityClassifier._SIMPLE_SIGNALS
-
     def __init__(self, config_path: str = "configs/llm_providers.json"):
         self.config_path = config_path
         self.providers: Dict[str, ModelConfig] = self._load_config()

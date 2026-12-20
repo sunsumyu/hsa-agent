@@ -9,9 +9,16 @@ and logically contradictory WHERE clauses before persistence or cache reuse.
 from __future__ import annotations
 
 import re
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 TEMP_TABLE_RE = re.compile(r"\bfqz_temp_[a-zA-Z0-9_]+\b", re.IGNORECASE)
+_SQL_LINTER_FN: Optional[Callable[[str], Tuple[bool, Optional[str]]]] = None
+
+
+def register_sql_linter(fn: Callable[[str], Tuple[bool, Optional[str]]]) -> None:
+    """Register domain-specific SQL linter callback without coupling app/ to domains/*."""
+    global _SQL_LINTER_FN
+    _SQL_LINTER_FN = fn
 
 
 def validate_sql_for_consolidation(sql: str) -> Tuple[bool, Optional[str]]:
@@ -43,16 +50,11 @@ def validate_sql_for_consolidation(sql: str) -> Tuple[bool, Optional[str]]:
     if violation:
         return False, f"LOGICAL_CONTRADICTION:{violation.column}"
 
-    try:
-        from domains.hsa.skills.sql.sql_validator import run_sql_linter_pipeline
-
-        linter_ok, linter_err = run_sql_linter_pipeline(clean_sql)
+    linter_fn = _SQL_LINTER_FN
+    if linter_fn is not None:
+        linter_ok, linter_err = linter_fn(clean_sql)
         if not linter_ok:
             return False, f"SQL_LINTER_REJECTED:{linter_err}"
-    except ImportError as exc:
-        from loguru import logger
-
-        logger.debug(f"[ConsolidationGuard] Optional HSA SQL linter unavailable: {exc}")
 
     return True, None
 

@@ -23,8 +23,42 @@ from app.core.rag.rag_fusion_ranker import (
     _item_score,
     _set_item_meta_field,
 )
-from domains.legal.gates.lpr_table import normalize_date_str
-from domains.legal.registry.temporal_guard import ABOLISHED_STATUTES
+
+_DATE_RE = re.compile(r"(\d{4})[年\-\./](\d{1,2})(?:[月\-\./](\d{1,2}))?")
+
+
+def _normalize_date_str(raw: Optional[str]) -> Optional[str]:
+    """将常见中文或连字符日期（如 2023年5月、2023-5-1）规范化为 YYYY-MM-DD。"""
+    if not raw:
+        return None
+    m = _DATE_RE.search(str(raw).strip())
+    if not m:
+        return None
+    year = int(m.group(1))
+    month = min(max(int(m.group(2)), 1), 12)
+    day = min(max(int(m.group(3) or 28), 1), 28)
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+# 默认常见已废止法规兜底清单（法律域插件启动时会通过 register_abolished_statutes 覆写/扩展）
+_DEFAULT_ABOLISHED_STATUTES: Tuple[Tuple[str, str, str], ...] = (
+    ("《中华人民共和国合同法》", "2021-01-01", "《中华人民共和国民法典》合同编"),
+    ("《合同法》", "2021-01-01", "《中华人民共和国民法典》合同编"),
+    ("《中华人民共和国侵权责任法》", "2021-01-01", "《中华人民共和国民法典》侵权责任编"),
+    ("《侵权责任法》", "2021-01-01", "《中华人民共和国民法典》侵权责任编"),
+    ("《中华人民共和国物权法》", "2021-01-01", "《中华人民共和国民法典》物权编"),
+    ("《物权法》", "2021-01-01", "《中华人民共和国民法典》物权编"),
+    ("《中华人民共和国担保法》", "2021-01-01", "《中华人民共和国民法典》及担保制度司法解释"),
+    ("《担保法》", "2021-01-01", "《中华人民共和国民法典》及担保制度司法解释"),
+    ("《中华人民共和国婚姻法》", "2021-01-01", "《中华人民共和国民法典》婚姻家庭编"),
+    ("《婚姻法》", "2021-01-01", "《中华人民共和国民法典》婚姻家庭编"),
+    ("《中华人民共和国民法通则》", "2021-01-01", "《中华人民共和国民法典》总则编"),
+    ("《民法通则》", "2021-01-01", "《中华人民共和国民法典》总则编"),
+    ("《中华人民共和国民法总则》", "2021-01-01", "《中华人民共和国民法典》总则编"),
+    ("《民法总则》", "2021-01-01", "《中华人民共和国民法典》总则编"),
+    ("两线三区", "2020-08-20", "2020年修订版民间借贷司法解释（合同成立时一年期LPR四倍上限）"),
+    ("24%和36%", "2020-08-20", "2020年修订版民间借贷司法解释（一年期LPR四倍上限）"),
+)
 
 _SOURCE_IDENTITY_RE = re.compile(r"^(.+?)_(\d{8})_[0-9a-fA-F]+$")
 _FILE_EXT_RE = re.compile(r"\.(?:pdf|md|docx?|txt)$", re.IGNORECASE)
@@ -73,10 +107,12 @@ _ABOLISHED_INTERP_HINTS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _build_abolished_lookup() -> Dict[str, Tuple[str, str]]:
-    """从 temporal_guard.ABOLISHED_STATUTES 构建去掉书名号后的废止法映射表。"""
+def _build_abolished_lookup(
+    entries: Iterable[Tuple[str, str, str]] = _DEFAULT_ABOLISHED_STATUTES,
+) -> Dict[str, Tuple[str, str]]:
+    """从废止法清单构建去掉书名号后的映射表。"""
     lookup: Dict[str, Tuple[str, str]] = {}
-    for raw_name, abolished_date, replacement in ABOLISHED_STATUTES:
+    for raw_name, abolished_date, replacement in entries:
         clean_name = raw_name.strip("《》")
         if clean_name:
             lookup[clean_name] = (abolished_date, replacement)
@@ -84,6 +120,11 @@ def _build_abolished_lookup() -> Dict[str, Tuple[str, str]]:
 
 
 _ABOLISHED_LOOKUP: Dict[str, Tuple[str, str]] = _build_abolished_lookup()
+
+
+def register_abolished_statutes(entries: Iterable[Tuple[str, str, str]]) -> None:
+    """供领域插件（如 domains/legal）在启动时注册/更新废止法清单，避免核心层反向导入领域模块。"""
+    _ABOLISHED_LOOKUP.update(_build_abolished_lookup(entries))
 
 
 def _match_abolished_info(canonical_name: str) -> Optional[Tuple[str, str]]:
@@ -312,7 +353,7 @@ def filter_active_legal_hits(
         return list(hits)
 
     by_stem = {_source_stem(k): v for k, v in registry_meta.items() if k}
-    norm_date = normalize_date_str(as_of_date) if as_of_date else None
+    norm_date = _normalize_date_str(as_of_date) if as_of_date else None
     canon_latest_as_of: Dict[str, str] = {}
     if norm_date:
         for entry in registry_meta.values():

@@ -16,6 +16,8 @@ from app.api.routes.misc import router as misc_router
 from app.api.routes.chat import router as chat_router
 from app.api.envelope import register_api_exception_handlers
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture(autouse=True)
 def _no_admin_token(monkeypatch):

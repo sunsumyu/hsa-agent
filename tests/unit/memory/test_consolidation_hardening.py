@@ -84,7 +84,8 @@ def test_action_cache_search_handles_null_embeddings_and_save_blocks_unsafe_sql(
         assert mgr.save("矛盾问题", "SELECT * FROM fqz_fymx_test WHERE gend NOT LIKE '1%' AND gend NOT LIKE '2%'") is False
 
         # Safe save must not persist "embedding": None
-        mgr._engine = None
+        # engine 属性在 _engine 为 None 时会惰性加载真实引擎，这里用返回空向量的引擎模拟嵌入失败
+        mgr._engine = SimpleNamespace(embed_query=lambda _: None)
         assert mgr.save("安全问题", "SELECT psn_no FROM fqz_fymx_test") is True
 
     persisted = json.loads(cache_path.read_text(encoding="utf-8"))

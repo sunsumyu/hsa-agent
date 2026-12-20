@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import yaml
+
 from app.core.schemas import EndpointConfig, ModelConfig, PoolConfig
 from app.infra.endpoint_pool_manager import EndpointPoolManager, EndpointState
 from app.infra.model_health_governor import ModelHealthGovernor
@@ -27,7 +29,7 @@ ENABLED_PRIMARY_IDS = {
 
 def test_endpoint_pools_config_disables_all_high_cost_chat_models():
     """验证真实配置中所有对话池已彻底禁用高价模型，主力低价端点保持启用。"""
-    raw = json.loads(Path("configs/endpoint_pools.json").read_text(encoding="utf-8-sig"))
+    raw = yaml.safe_load(Path("configs/routing_policy.yaml").read_text(encoding="utf-8-sig"))
     pools = raw["pools"]
 
     seen_primary = set()

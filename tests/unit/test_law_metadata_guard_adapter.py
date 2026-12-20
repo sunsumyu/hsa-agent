@@ -143,7 +143,8 @@ async def test_low_rerank_score_triggers_single_shot_legal_intent_rescue(monkeyp
         async def recall(self, query, limit=10, source_filter=None):
             if "民间借贷" in query:
                 return [_make_hit("private_lending_2020", 0.95)]
-            return [_make_hit("partnership_law", 0.5)]
+            # 候选只有 1 条时会跳过远程精排（无得分可判断），所以快轨返回 2 条弱相关候选
+            return [_make_hit("partnership_law", 0.5), _make_hit("company_law", 0.4)]
 
     async def _fake_rerank(*, query, candidates, limit=5, **kwargs):
         for c in candidates:

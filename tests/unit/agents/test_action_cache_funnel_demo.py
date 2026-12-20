@@ -124,8 +124,8 @@ def test_l0_exact_hit(fake_redis, tmp_path):
 
     assert hit is not None and hit["sql"].startswith("SELECT")
     assert any("字典精确命中" in line for line in logs)
-    # save 时已同步写入 Redis 分布式层 (48h TTL)
-    assert "action_cache:排查男性妇科结算异常" in fake_redis.store
+    # save 时已同步写入 Redis 分布式层 (48h TTL，带租户命名空间)
+    assert "action_cache:default:排查男性妇科结算异常" in fake_redis.store
 
 
 def test_l05_canonical_fingerprint_hit(fake_redis, tmp_path):
@@ -158,7 +158,7 @@ def test_l1_redis_distributed_hit(fake_redis, tmp_path):
         "tasks": ["远端任务"],
         "prompt_version": "2.0",
     }
-    fake_redis.store["action_cache:跨进程共享的审计问题"] = json.dumps(remote_payload, ensure_ascii=False)
+    fake_redis.store["action_cache:default:跨进程共享的审计问题"] = json.dumps(remote_payload, ensure_ascii=False)
 
     with capture_logs() as logs:
         hit = mgr.search("跨进程共享的审计问题")
@@ -218,7 +218,7 @@ def test_arbitration_dirty_limit_physically_evicted(fake_redis, monkeypatch, tmp
     # 物理淘汰三验证：内存索引、磁盘 JSON、Redis 副本均已清除
     assert mgr.cache == [] and mgr.lookup == {}
     assert "LIMIT" not in (tmp_path / "action_cache.json").read_text(encoding="utf-8")
-    assert fake_redis.deleted == ["action_cache:全量排查男性妇科结算"]
+    assert fake_redis.deleted == ["action_cache:default:全量排查男性妇科结算"]
 
 
 def test_evaluate_returns_plan_on_valid_hit(fake_redis, monkeypatch, tmp_path):

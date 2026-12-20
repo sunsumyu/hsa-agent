@@ -197,6 +197,13 @@ def test_rest_api_x_user_id_isolation_and_backfill(tmp_path, monkeypatch):
     app = FastAPI()
     register_api_exception_handlers(app)
     app.include_router(sessions_route.router)
+    # DELETE /agent/sessions/{id} 受 require_human_confirm 保护；此处验证跨用户 404 隔离契约，放行该依赖
+    del_route = next(r for r in sessions_route.router.routes if getattr(r, "methods", None) and "DELETE" in r.methods and "{session_id}" in r.path)
+
+    async def _allow_human_confirm():
+        return None
+
+    app.dependency_overrides[del_route.dependencies[0].dependency] = _allow_human_confirm
     monkeypatch.setattr(sessions_route, "session_store", store)
     monkeypatch.setattr(sessions_route, "history_manager", history_mgr)
     client = TestClient(app, raise_server_exceptions=False)

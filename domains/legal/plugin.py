@@ -54,6 +54,12 @@ class LegalDomainPlugin(DomainPlugin):
             api_namespaces=("/legal",),
         )
 
+    def register_services(self) -> None:
+        from app.core.rag.law_metadata_guard import register_abolished_statutes
+        from domains.legal.registry.temporal_guard import ABOLISHED_STATUTES
+
+        register_abolished_statutes(ABOLISHED_STATUTES)
+
     def bind_checkpointer(self, saver: Any) -> None:
         from domains.legal.api.legal_stream_coordinator import legal_stream_coordinator
 

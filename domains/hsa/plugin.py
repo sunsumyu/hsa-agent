@@ -6,10 +6,45 @@ Pluggable DomainPlugin implementation for the HSA (医保合规审计) domain.
 
 from __future__ import annotations
 
-from typing import Any, AsyncGenerator, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.core.container import ServiceProvider
 from cores.domains.registry import DomainEgressSpec, DomainPlugin
+
+
+def _extract_live_eval_totals(raw_data: Any, sql: Optional[str]) -> Tuple[Optional[int], float]:
+    """从图状态 raw_data 中确定性提取 (笔数, 金额)，委托 row_totals_extractor 单一事实源。"""
+    from domains.hsa.reporting.row_totals_extractor import extract_structured_totals
+
+    totals = extract_structured_totals(raw_data, sql=sql)
+    return totals.get("record_count"), float(totals.get("total_amount") or 0.0)
+
+
+def _build_live_tool_traces(final_state: Dict[str, Any]) -> List[Any]:
+    """将执行器图状态中的 SQL 历史与重试信息映射为 ToolCallTrace 列表。"""
+    from app.core.evaluation.models import ToolCallTrace
+
+    sql_query = final_state.get("sql_query") or ""
+    sql_history = list(final_state.get("sql_history") or [])
+    if not sql_query and not sql_history:
+        return []
+
+    retry_count = int(final_state.get("retry_count") or 0)
+    has_error = bool(final_state.get("error_log"))
+    sql_validated = final_state.get("sql_validated")
+    final_ok = (not has_error) and (sql_validated is not False)
+    first_ok = final_ok and retry_count == 0
+    healed = final_ok and not first_ok
+
+    return [
+        ToolCallTrace(
+            tool_name="clickhouse_sql_query",
+            first_attempt_succeeded=first_ok,
+            final_succeeded=final_ok,
+            healed=healed,
+            error_type=str(final_state.get("error_log"))[:80] if has_error else None,
+        )
+    ]
 
 
 class HSADomainPlugin(DomainPlugin):
@@ -45,6 +80,10 @@ class HSADomainPlugin(DomainPlugin):
             "sql_validator",
             lambda: __import__("domains.hsa.skills.sql.sql_validator", fromlist=["SQLLogicValidator"]).SQLLogicValidator(),
         )
+        from app.core.memory.consolidation_guard import register_sql_linter
+        from domains.hsa.skills.sql.sql_validator import run_sql_linter_pipeline
+
+        register_sql_linter(run_sql_linter_pipeline)
         ServiceProvider.register(
             "rule_engine",
             lambda: __import__("domains.hsa.skills.rules.audit_rules", fromlist=["AuditRuleEngine"]).AuditRuleEngine(),
@@ -135,7 +174,6 @@ class HSADomainPlugin(DomainPlugin):
             import uuid
             from app.core.state_governance import build_initial_audit_state
             from domains.hsa.orchestration.agent_graph import get_graph_executor
-            from domains.hsa.reporting.row_totals_extractor import extract_authoritative_totals
 
             executor, _ = get_graph_executor()
             session_id = f"eval-{uuid.uuid4().hex[:10]}"
@@ -144,17 +182,26 @@ class HSADomainPlugin(DomainPlugin):
                 init_state,
                 config={"configurable": {"thread_id": session_id}, "recursion_limit": 50},
             )
-            raw_data = final_state.get("raw_data") or ""
-            totals = extract_authoritative_totals(raw_data) if raw_data else {}
+            structured = final_state.get("structured_totals")
+            if isinstance(structured, dict) and (structured.get("record_count") is not None or structured.get("total_amount")):
+                det_count = structured.get("record_count")
+                det_sum = float(structured.get("total_amount") or 0.0)
+            else:
+                det_count, det_sum = _extract_live_eval_totals(
+                    final_state.get("raw_data"),
+                    sql=final_state.get("sql_query"),
+                )
+            tool_traces = _build_live_tool_traces(final_state)
             messages = final_state.get("messages") or []
             response_text = str(getattr(messages[-1], "content", "") or "") if messages else ""
             return {
                 "final_sql": final_state.get("sql_query") or "",
                 "response_text": response_text,
                 "citation_ledger": final_state.get("retrieved_citations") or [],
+                "tool_traces": tool_traces,
                 "audit_result": {
-                    "total_amount": totals.get("total_amount", 0.0),
-                    "det_count": totals.get("record_count"),
+                    "total_amount": det_sum,
+                    "det_count": det_count,
                 },
                 "refused": bool(final_state.get("turn_type") == "refusal" or not final_state.get("sql_query")),
             }

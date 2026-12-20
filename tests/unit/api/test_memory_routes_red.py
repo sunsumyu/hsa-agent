@@ -47,6 +47,13 @@ def memory_client(monkeypatch):
 
     app = FastAPI()
     app.include_router(memory_router)
+    # /forget 受管理员角色 + 两步确认令牌保护；这里只验证业务参数，放行该依赖。
+    forget_route = next(r for r in memory_router.routes if r.path.endswith("/forget"))
+
+    async def _allow_human_confirm():
+        return None
+
+    app.dependency_overrides[forget_route.dependencies[0].dependency] = _allow_human_confirm
     return TestClient(app), mock_hub
 
 
@@ -69,6 +76,14 @@ def test_get_memory_summary_success(memory_client):
     assert data["ok"] is True
     assert "🧠 记忆中枢" in data["summary"]
     mock_hub.get_summary.assert_called_once()
+
+
+def test_post_forget_rejects_non_admin_without_override():
+    """不放行确认依赖时，普通身份调用 /forget 必须被 403 拒绝，且不触达记忆中枢。"""
+    app = FastAPI()
+    app.include_router(memory_router)
+    resp = TestClient(app).post("/api/memory/forget?strategy=combined")
+    assert resp.status_code == 403
 
 
 def test_post_forget_memories_valid(memory_client):

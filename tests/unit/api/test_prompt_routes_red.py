@@ -32,6 +32,13 @@ def isolated_client(tmp_path: Path, monkeypatch):
 
     app = FastAPI()
     app.include_router(router)
+    # /rollback 受管理员角色 + 两步确认令牌保护；这里只验证版本比较与回滚逻辑，放行该依赖。
+    rollback_route = next(r for r in router.routes if r.path.endswith("/rollback"))
+
+    async def _allow_human_confirm():
+        return None
+
+    app.dependency_overrides[rollback_route.dependencies[0].dependency] = _allow_human_confirm
     return TestClient(app), test_manager
 
 
@@ -114,6 +121,17 @@ def test_save_and_history(isolated_client):
     versions = [h["version"] for h in hist["history"]]
     assert "1.0.0" in versions
     assert "1.1.0" in versions
+
+
+def test_rollback_rejects_non_admin_without_override():
+    """不放行确认依赖时，普通身份调用 /rollback 必须被 403 拒绝。"""
+    app = FastAPI()
+    app.include_router(router)
+    resp = TestClient(app).post(
+        "/api/prompts/rollback",
+        json={"prompt_id": "COMPARE_P", "target_version": "1.0.0"},
+    )
+    assert resp.status_code == 403
 
 
 def test_compare_and_rollback(isolated_client):

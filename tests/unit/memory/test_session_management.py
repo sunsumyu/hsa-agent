@@ -177,6 +177,13 @@ def test_session_rest_api_endpoints_and_envelopes(tmp_path, monkeypatch):
     register_api_exception_handlers(app)
     app.state.saver = mock_saver
     app.include_router(sessions_route.router)
+    # DELETE /agent/sessions/{id} 受 require_human_confirm 保护；此处验证删除与 404 业务契约，放行该依赖
+    del_route = next(r for r in sessions_route.router.routes if getattr(r, "methods", None) and "DELETE" in r.methods and "{session_id}" in r.path)
+
+    async def _allow_human_confirm():
+        return None
+
+    app.dependency_overrides[del_route.dependencies[0].dependency] = _allow_human_confirm
 
     monkeypatch.setattr(sessions_route, "session_store", store)
     monkeypatch.setattr(sessions_route, "history_manager", history_mgr)

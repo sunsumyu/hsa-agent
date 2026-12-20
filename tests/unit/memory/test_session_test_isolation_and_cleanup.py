@@ -122,6 +122,13 @@ async def test_cleanup_api_and_clusters_endpoints(tmp_path, monkeypatch):
     app = FastAPI()
     register_api_exception_handlers(app)
     app.include_router(sessions_route.router)
+    # POST /agent/sessions/cleanup 受 require_human_confirm 保护；此处验证清理业务契约，放行该依赖
+    cleanup_route = next(r for r in sessions_route.router.routes if r.path.endswith("/cleanup"))
+
+    async def _allow_human_confirm():
+        return None
+
+    app.dependency_overrides[cleanup_route.dependencies[0].dependency] = _allow_human_confirm
     client = TestClient(app)
 
     with (
