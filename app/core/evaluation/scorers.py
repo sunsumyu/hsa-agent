@@ -252,6 +252,7 @@ def score_case(
         hallucination=halluc,
         input_tokens=int(input_tokens),
         output_tokens=int(output_tokens),
+        cached_input_tokens=int(prediction.get("cached_input_tokens") or 0),
         total_tokens=int(input_tokens) + int(output_tokens),
         cost_usd=round(float(cost_usd), 8),
         models_used=dict(models_used or {}),
@@ -340,6 +341,13 @@ def aggregate_metrics(
     tool_halluc = sum(1 for c in cases if c.hallucination.unexpected_tool_call)
 
     total_tokens = sum(c.total_tokens for c in cases)
+    total_input_tokens = sum(c.input_tokens for c in cases)
+    total_cached_input_tokens = sum(c.cached_input_tokens for c in cases)
+    prompt_cache_hit_rate = (
+        round(total_cached_input_tokens / total_input_tokens, 4)
+        if total_input_tokens > 0
+        else None
+    )
     total_cost = sum(c.cost_usd for c in cases)
     total_turns = sum(c.turns for c in cases)
     total_revisions = sum(c.plan_revisions for c in cases)
@@ -374,6 +382,8 @@ def aggregate_metrics(
         citation_hallucination_rate=round(cite_halluc / total, 4),
         tool_hallucination_rate=round(tool_halluc / total, 4),
         total_tokens=total_tokens,
+        total_cached_input_tokens=total_cached_input_tokens,
+        prompt_cache_hit_rate=prompt_cache_hit_rate,
         avg_tokens_per_case=round(total_tokens / total, 2),
         total_cost_usd=round(total_cost, 6),
         avg_cost_usd_per_case=round(total_cost / total, 6),

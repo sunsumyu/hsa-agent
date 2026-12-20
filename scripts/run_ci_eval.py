@@ -61,7 +61,10 @@ def _print_professional_scorecard(report, compare_last: bool, store) -> None:
     print(f"2. 工具成功率:   首轮 {fmt_pct(s.tool_first_pass_rate)} | 终态 {fmt_pct(s.tool_final_success_rate)} (总调用: {s.tool_calls_total})")
     print(f"3. 首 Token 耗时: P50 {fmt_ms(s.ttft_p50_ms)} | P95 {fmt_ms(s.ttft_p95_ms)} | E2E均值 {s.e2e_avg_ms:.1f}ms")
     print(f"4. 幻觉比例:     总 {s.hallucination_rate:.2%} (数值 {s.numeric_hallucination_rate:.2%}, 引文 {s.citation_hallucination_rate:.2%}, 误调 {s.tool_hallucination_rate:.2%})")
-    print(f"5. 调用成本:     总 ${s.total_cost_usd:.6f} | 单题均 ${s.avg_cost_usd_per_case:.6f} | Tokens {s.total_tokens:,}")
+    print(
+        f"5. 调用成本:     总 ${s.total_cost_usd:.6f} | 单题均 ${s.avg_cost_usd_per_case:.6f} | "
+        f"Tokens {s.total_tokens:,} | PromptCache命中率 {fmt_pct(s.prompt_cache_hit_rate)} ({s.total_cached_input_tokens:,} tok)"
+    )
     print(f"6. 路由可观察性: 跳过 {s.total_routing_skips} | 回退 {s.total_routing_fallbacks} | 规则数 {len(s.metrics_by_rule_id)}")
     for rid, rm in s.metrics_by_rule_id.items():
         print(

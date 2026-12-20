@@ -363,3 +363,27 @@ def test_human_takeover_rate_and_default_cost_gate():
     assert not ok
     assert any("人工接管率" in msg for msg in failures)
     assert any("单题平均成本" in msg for msg in failures)
+
+
+def test_prompt_cache_hit_rate_propagates_to_eval_summary(tmp_path: Path):
+    tracker = UsageTracker(stats_path=str(tmp_path / "usage_stats.json"), config_path="configs/routing_policy.yaml")
+    with eval_telemetry_scope() as scope:
+        tracker.record_usage("ppio-lightweight", input_tokens=1000, output_tokens=200, cached_input_tokens=750)
+    assert scope.cached_input_tokens == 750
+
+    case = score_case(
+        case_id="C1",
+        suite="s",
+        question="q",
+        prediction={
+            "final_sql": "SELECT 1 FROM fqz_fymx_test",
+            "audit_result": {"total_amount": 10.0},
+            "cached_input_tokens": scope.cached_input_tokens,
+        },
+        ground_truth={"amount": 10.0},
+        input_tokens=scope.input_tokens,
+        output_tokens=scope.output_tokens,
+    )
+    agg = aggregate_metrics([case])
+    assert agg.total_cached_input_tokens == 750
+    assert agg.prompt_cache_hit_rate == 0.75

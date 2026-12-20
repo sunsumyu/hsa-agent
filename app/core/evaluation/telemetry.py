@@ -28,6 +28,7 @@ class EvalTelemetryScope:
     tool_traces: List[ToolCallTrace] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0
     cost_usd: float = 0.0
     models_used: Dict[str, int] = field(default_factory=dict)
     cost_by_model: Dict[str, float] = field(default_factory=dict)
@@ -51,6 +52,7 @@ class EvalTelemetryScope:
         input_tokens: int,
         output_tokens: int,
         cost_usd: float,
+        cached_input_tokens: int = 0,
     ) -> None:
         """Accumulate real token and cost attribution per model within this case."""
         total = max(0, int(input_tokens)) + max(0, int(output_tokens))
@@ -59,6 +61,7 @@ class EvalTelemetryScope:
         with self._lock:
             self.input_tokens += max(0, int(input_tokens))
             self.output_tokens += max(0, int(output_tokens))
+            self.cached_input_tokens += max(0, int(cached_input_tokens or 0))
             self.cost_usd += safe_cost
             self.models_used[safe_model] = self.models_used.get(safe_model, 0) + total
             self.cost_by_model[safe_model] = round(
@@ -135,12 +138,19 @@ def record_active_llm_usage(
     input_tokens: int,
     output_tokens: int,
     cost_usd: float,
+    cached_input_tokens: int = 0,
 ) -> None:
     """Zero-overhead hook called from UsageTracker; accumulates tokens/cost when active."""
     scope = _active_eval_scope.get()
     if scope is None:
         return
-    scope.record_llm_usage(model_id, input_tokens, output_tokens, cost_usd)
+    scope.record_llm_usage(
+        model_id,
+        input_tokens,
+        output_tokens,
+        cost_usd,
+        cached_input_tokens=cached_input_tokens,
+    )
 
 
 def record_active_tool_call(trace: ToolCallTrace) -> None:

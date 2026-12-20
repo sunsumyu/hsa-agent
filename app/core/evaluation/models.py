@@ -73,6 +73,7 @@ class CaseEvalMetrics(BaseModel):
     hallucination: HallucinationBreakdown = Field(default_factory=HallucinationBreakdown)
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
     models_used: Dict[str, int] = Field(default_factory=dict)
@@ -110,6 +111,8 @@ class EvalAggregateMetrics(BaseModel):
     tool_hallucination_rate: float = 0.0
 
     total_tokens: int = 0
+    total_cached_input_tokens: int = 0
+    prompt_cache_hit_rate: Optional[float] = None
     avg_tokens_per_case: float = 0.0
     total_cost_usd: float = 0.0
     avg_cost_usd_per_case: float = 0.0

@@ -291,6 +291,7 @@ class EvaluationSuiteRunner:
         pred.setdefault("routing_skip_count", scope.routing_skip_count)
         pred.setdefault("routing_fallback_count", scope.routing_fallback_count)
         pred.setdefault("routing_rule_hits", dict(scope.routing_rule_hits))
+        pred.setdefault("cached_input_tokens", scope.cached_input_tokens)
 
         return score_case(
             case_id=case_id,

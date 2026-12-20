@@ -292,12 +292,13 @@ class LLMProvider:
                 prompt_text = str(last_msg)
         
         usage_tracker.record_usage(
-            model_id, 
-            in_t, 
-            out_t, 
-            prompt=prompt_text, 
+            model_id,
+            in_t,
+            out_t,
+            prompt=prompt_text,
             response_text=str(getattr(response, "content", "")),
-            latency_ms=latency_ms
+            latency_ms=latency_ms,
+            cached_input_tokens=int(cached_t or 0),
         )
 
 # Backward-compatible alias, delegates to DI container

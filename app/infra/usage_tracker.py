@@ -243,6 +243,7 @@ class UsageTracker:
         prompt: str = "",
         response_text: str = "",
         latency_ms: float = 0,
+        cached_input_tokens: int = 0,
     ):
         """核心审计指标记录 (线程安全锁保护)"""
         with self._lock:
@@ -283,7 +284,13 @@ class UsageTracker:
         from app.core.evaluation.telemetry import record_active_llm_usage
         from app.core.guardrails.run_budget_guard import record_run_budget_usage
 
-        record_active_llm_usage(model_id, input_tokens, output_tokens, total_cost)
+        record_active_llm_usage(
+            model_id,
+            input_tokens,
+            output_tokens,
+            total_cost,
+            cached_input_tokens=max(0, int(cached_input_tokens or 0)),
+        )
         record_run_budget_usage(tokens=total, cost_usd=total_cost, steps=1)
 
     def check_limit(self, model_id: str):
