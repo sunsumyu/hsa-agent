@@ -254,3 +254,30 @@ def test_apply_legal_branch_rerank_adjustment_demotes_cross_branch_noise():
     ]
     hier_adjusted = apply_legal_branch_rerank_adjustment(hier_hits, "保证合同没有约定保证方式按什么算？", hier_reg)
     assert hier_adjusted[0].metadata["source"] == "中华人民共和国民法典_20200528_222"
+
+
+@pytest.mark.unit
+def test_stem_lookup_and_explicit_cited_law_boost():
+    """台账键带目录前缀与 .pdf 后缀时，切块 bare stem 也能命中；显式《法名》精确匹配应优先于相近法规。"""
+    reg = build_law_registry_meta([
+        {"source": "法律/中华人民共和国劳动法_20181229_aaa.pdf", "category": "法律"},
+        {"source": "法律/中华人民共和国劳动合同法_20121228_bbb.pdf", "category": "法律"},
+    ])
+    hits = [
+        MemoryItem(
+            content="劳动法相关条文",
+            memory_type="semantic",
+            score=0.90,
+            metadata={"source": "中华人民共和国劳动法_20181229_aaa", "rerank_score": 0.90},
+        ),
+        MemoryItem(
+            content="第八十二条 未订立书面劳动合同的二倍工资",
+            memory_type="semantic",
+            score=0.75,
+            metadata={"source": "中华人民共和国劳动合同法_20121228_bbb", "rerank_score": 0.75},
+        ),
+    ]
+    adjusted = apply_legal_branch_rerank_adjustment(
+        hits, "《中华人民共和国劳动合同法》第八十二条未订立书面劳动合同怎么赔？", reg
+    )
+    assert adjusted[0].metadata["source"] == "中华人民共和国劳动合同法_20121228_bbb"

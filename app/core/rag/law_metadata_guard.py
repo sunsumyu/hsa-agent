@@ -287,6 +287,19 @@ def _is_entry_active_as_of(
     return True
 
 
+def _source_stem(source: str) -> str:
+    clean = str(source or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+    return _FILE_EXT_RE.sub("", clean)
+
+
+def _lookup_registry_entry(
+    registry_meta: Dict[str, Dict[str, Any]],
+    src: str,
+    by_stem: Dict[str, Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    return registry_meta.get(src) or by_stem.get(_source_stem(src))
+
+
 def filter_active_legal_hits(
     hits: List[Any],
     registry_meta: Dict[str, Dict[str, Any]],
@@ -298,6 +311,7 @@ def filter_active_legal_hits(
     if not hits or not registry_meta:
         return list(hits)
 
+    by_stem = {_source_stem(k): v for k, v in registry_meta.items() if k}
     norm_date = normalize_date_str(as_of_date) if as_of_date else None
     canon_latest_as_of: Dict[str, str] = {}
     if norm_date:
@@ -311,7 +325,7 @@ def filter_active_legal_hits(
     filtered: List[Any] = []
     for hit in hits:
         src = _hit_source(hit)
-        entry = registry_meta.get(src)
+        entry = _lookup_registry_entry(registry_meta, src, by_stem)
         if entry is None or _is_entry_active_as_of(entry, canon_latest_as_of, norm_date):
             filtered.append(hit)
 
@@ -322,7 +336,7 @@ def filter_active_legal_hits(
         if conflicts:
             branch_filtered = [
                 h for h in active_pool
-                if str(registry_meta.get(_hit_source(h), {}).get("legal_branch") or "general") not in conflicts
+                if str((_lookup_registry_entry(registry_meta, _hit_source(h), by_stem) or {}).get("legal_branch") or "general") not in conflicts
             ]
             if branch_filtered:
                 return branch_filtered
@@ -343,13 +357,23 @@ def _base_ranking_score(hit: Any, fallback_rank_idx: int) -> float:
 
 
 _PROCEDURAL_NOTICE_RE = re.compile(r"(?:关于调整.*条文序号的决定|关于废止部分.*的决定)")
+_CITED_LAW_RE = re.compile(r"《([^》]{2,40})》")
+
+
+def _strip_statute_prefix(name: str) -> str:
+    clean = str(name or "").strip()
+    return clean[len("中华人民共和国"):] if clean.startswith("中华人民共和国") else clean
 
 
 def _hierarchy_and_scope_delta(entry: Dict[str, Any], query: str) -> float:
-    """效力层级与窄口径文书加减分：宪法/法律微升，非海事/非批复场景下的窄口径批复与海事特别法适度降权。"""
+    """效力层级与窄口径文书加减分：显式《法名》精确命中加分，宪法/法律微升，非海事/非批复场景下的窄口径文书降权。"""
     canon = str(entry.get("canonical_name") or "")
     level = int(entry.get("hierarchy_level") or 5)
     delta = 0.0
+    if canon:
+        cited = {_strip_statute_prefix(m) for m in _CITED_LAW_RE.findall(query or "")}
+        if cited and _strip_statute_prefix(canon) in cited:
+            delta += 0.25
     if level in (1, 2):
         delta += 0.05
     if any(tag in canon for tag in ("批复", "复函")) and not any(tag in query for tag in ("批复", "复函")):
@@ -368,6 +392,7 @@ def apply_legal_branch_rerank_adjustment(
     if not hits or not registry_meta:
         return list(hits)
 
+    by_stem = {_source_stem(k): v for k, v in registry_meta.items() if k}
     query_branch = infer_query_legal_branch(query)
     compatible = _COMPATIBLE_BRANCHES.get(query_branch or "", ())
     conflicts = _CONFLICT_BRANCHES.get(query_branch or "", ())
@@ -375,7 +400,7 @@ def apply_legal_branch_rerank_adjustment(
     scored: List[Tuple[float, int, Any]] = []
     for idx, hit in enumerate(hits):
         src = _hit_source(hit)
-        entry = registry_meta.get(src, {})
+        entry = _lookup_registry_entry(registry_meta, src, by_stem) or {}
         doc_branch = str(entry.get("legal_branch") or _get_item_metadata(hit).get("legal_branch") or "general")
         base_score = _base_ranking_score(hit, idx)
 
