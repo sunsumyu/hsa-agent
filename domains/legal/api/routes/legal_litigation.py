@@ -65,8 +65,18 @@ async def cross_check_legal_uploaded_files(
 
     blobs: List[Tuple[str, bytes]] = []
     for item in files:
+        fname = item.filename or "uploaded.txt"
         raw = await item.read()
-        blobs.append((item.filename or "uploaded.txt", raw))
+        ext = "." + fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+        if ext in (".pdf", ".docx", ".zip"):
+            from app.core.documents.sandbox_file_parser import validate_untrusted_upload
+            from app.core.sandbox import SandboxInputRejectedError
+
+            try:
+                validate_untrusted_upload(f"upload{ext}", raw)
+            except SandboxInputRejectedError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        blobs.append((fname, raw))
 
     try:
         res, file_summaries = audit_uploaded_files(blobs, cause_of_action=cause_of_action)
