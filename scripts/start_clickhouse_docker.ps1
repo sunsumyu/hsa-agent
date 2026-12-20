@@ -1,4 +1,4 @@
-Write-Host ">>> 检查 Docker 守护进程状态..." -ForegroundColor Cyan
+﻿Write-Host ">>> 检查 Docker 守护进程状态..." -ForegroundColor Cyan
 
 docker info 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
