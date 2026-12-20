@@ -194,6 +194,22 @@ def build_router(agent) -> APIRouter:
         res["audit_hash"] = h
         return res
 
+    @router.get("/mysql/health", dependencies=[Depends(_require_admin)])
+    def mysql_health():
+        pw = (os.getenv("OPS_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 OPS_MYSQL_PASSWORD")
+        mod = _load("ops_mysql_health_mod", "mysql_health_adapter.py")
+        res = mod.inspect_mysql_health_readonly(
+            host=(os.getenv("OPS_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("OPS_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("OPS_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+        )
+        h = agent.store.record_audit("admin", "mysql_health_inspect", res["status"], f"dbs={res['database_count']};threads={res['threads_connected']}")
+        res["audit_hash"] = h
+        return res
+
     @router.get("/keep/alerts", dependencies=[Depends(_require_admin)])
     def list_keep_alerts(limit: int = 20):
         base_url = (os.getenv("KEEP_API_URL") or "").strip()

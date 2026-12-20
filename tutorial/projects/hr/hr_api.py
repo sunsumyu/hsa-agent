@@ -172,6 +172,22 @@ def build_router(agent) -> APIRouter:
         h = agent.graph._record_audit("admin", "jzo2o_staff_list", "done", f"schema={schema};count={len(staff)}")
         return {"schema": schema, "staff": staff, "audit_hash": h}
 
+    @router.get("/jzo2o/mysql-staff", dependencies=[Depends(_require_admin)])
+    def list_jzo2o_mysql_staff():
+        pw = (os.getenv("HR_JZO2O_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 HR_JZO2O_MYSQL_PASSWORD")
+        mod = _load("hr_jzo2o_staff_mysql_mod", "jzo2o_staff_mysql.py")
+        staff = mod.list_jzo2o_mysql_staff(
+            host=(os.getenv("HR_JZO2O_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("HR_JZO2O_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("HR_JZO2O_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("HR_JZO2O_MYSQL_DB") or "jzo2o-customer").strip() or "jzo2o-customer",
+        )
+        h = agent.graph._record_audit("admin", "jzo2o_mysql_staff_list", "done", f"count={len(staff)}")
+        return {"source": "jzo2o-customer(mysql)", "staff": staff, "audit_hash": h}
+
     @router.get("/horilla/employees", dependencies=[Depends(_require_admin)])
     def list_horilla_employees(page_size: int = 20):
         base_url = (os.getenv("HORILLA_API_URL") or "").strip()
