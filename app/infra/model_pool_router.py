@@ -59,12 +59,29 @@ class ModelPoolRouter:
             return None
 
     @staticmethod
-    def _resolve_rule(role: Optional[str], complexity: str = "MEDIUM") -> Any:
+    def _resolve_rule(
+        role: Optional[str],
+        complexity: str = "MEDIUM",
+        effort_level: Optional[str] = None,
+    ) -> Any:
         try:
             from app.infra.routing_policy import get_routing_policy
-            return get_routing_policy().resolve_rule(role or "*", complexity=complexity)
+            return get_routing_policy().resolve_rule(
+                role or "*",
+                complexity=complexity,
+                effort_level=effort_level,
+            )
         except Exception as exc:
             logger.debug(f"[PoolRouter] Routing policy resolution skipped: {exc}")
+            return None
+
+    @staticmethod
+    def _resolve_effort_preset(effort_level: Optional[str]) -> Any:
+        try:
+            from app.infra.routing_policy import get_routing_policy
+            return get_routing_policy().resolve_effort_level(effort_level)
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Effort preset resolution skipped: {exc}")
             return None
 
     def get_llm_from_pool(
@@ -191,14 +208,21 @@ class ModelPoolRouter:
         threshold: int,
         active_rule: Any,
         principal_role: Optional[str],
+        allow_upgrade_on_high: bool = True,
     ) -> bool:
-        """默认保留会话根模型以保护 Prompt Cache；仅在健康失效或短历史且任务跃升为 HIGH 时切换。"""
+        """默认保留会话根模型以保护 Prompt Cache；仅在健康失效或允许升级且短历史跃升 HIGH 时切换。"""
         if not root_model:
             return False
         if not self._is_endpoint_eligible(root_model, principal_role):
             return False
         preferred = getattr(active_rule, "preferred_endpoint", None) if active_rule else None
-        if complexity.upper() == "HIGH" and history_tokens < threshold and preferred and preferred != root_model:
+        if (
+            allow_upgrade_on_high
+            and complexity.upper() == "HIGH"
+            and history_tokens < threshold
+            and preferred
+            and preferred != root_model
+        ):
             return False
         return True
 
@@ -208,23 +232,37 @@ class ModelPoolRouter:
         retry_count: int = 0,
         config: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Any, str]:
-        """异步高可用角色路由：支持运行时 `model_override`、会话 `root_model` 粘性保留、首试角色优先端点绑定及冷却节点最多 5 跳递归切换。"""
+        """异步高可用角色路由：支持运行时 `model_override`、`effort_level` 三档预设、会话 `root_model` 粘性保留及冷却节点切换。"""
         model_override = None
         complexity = "MEDIUM"
         root_model = None
         history_tokens = 0
-        sticky_threshold = self._DEFAULT_STICKY_HISTORY_TOKEN_THRESHOLD
+        effort_level = None
+        explicit_threshold = None
         if config and isinstance(config, dict):
             configurable = config.get("configurable", {})
             model_override = configurable.get("model_override")
             complexity = configurable.get("complexity") or "MEDIUM"
             root_model = configurable.get("root_model")
             history_tokens = int(configurable.get("history_tokens") or 0)
+            effort_level = configurable.get("effort_level")
             if configurable.get("sticky_history_token_threshold") is not None:
-                sticky_threshold = int(configurable["sticky_history_token_threshold"])
+                explicit_threshold = int(configurable["sticky_history_token_threshold"])
+
+        preset = self._resolve_effort_preset(effort_level)
+        sticky_threshold = (
+            explicit_threshold
+            if explicit_threshold is not None
+            else (
+                preset.sticky_history_token_threshold
+                if preset is not None
+                else self._DEFAULT_STICKY_HISTORY_TOKEN_THRESHOLD
+            )
+        )
+        allow_upgrade_on_high = preset.allow_upgrade_on_high if preset is not None else True
 
         active_role = self._current_principal_role()
-        active_rule = self._resolve_rule(role, complexity=complexity)
+        active_rule = self._resolve_rule(role, complexity=complexity, effort_level=effort_level)
         rule_id = getattr(active_rule, "rule_id", "") if active_rule else ""
 
         # 1. 初始寻址
@@ -237,6 +275,7 @@ class ModelPoolRouter:
             threshold=sticky_threshold,
             active_rule=active_rule,
             principal_role=active_role,
+            allow_upgrade_on_high=allow_upgrade_on_high,
         ):
             logger.info(f"🧲 [StickyAffinity] 默认保留会话根模型: {root_model} (role={role}, complexity={complexity})")
             if hasattr(self.usage_tracker, "record_rule_hit"):

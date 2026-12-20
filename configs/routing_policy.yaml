@@ -1,4 +1,24 @@
 version: '1.0'
+default_effort_level: high
+effort_levels:
+  standard:
+    health_weight: 0.35
+    capability_weight: 0.15
+    cost_weight: 0.50
+    sticky_history_token_threshold: 4000
+    allow_upgrade_on_high: false
+  high:
+    health_weight: 0.50
+    capability_weight: 0.30
+    cost_weight: 0.20
+    sticky_history_token_threshold: 8000
+    allow_upgrade_on_high: true
+  max:
+    health_weight: 0.35
+    capability_weight: 0.55
+    cost_weight: 0.10
+    sticky_history_token_threshold: 24000
+    allow_upgrade_on_high: true
 admin_allowlist: []
 model_capabilities:
   ppio-premium:

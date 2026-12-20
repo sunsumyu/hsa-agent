@@ -85,6 +85,18 @@ class ComplexityRule(BaseModel):
     max_length: Optional[int] = None
 
 
+class EffortLevelSpec(BaseModel):
+    """Preset tuning knobs for standard / high / max effort levels."""
+
+    model_config = ConfigDict(frozen=True)
+
+    health_weight: float = Field(default=0.5, ge=0.0)
+    capability_weight: float = Field(default=0.3, ge=0.0)
+    cost_weight: float = Field(default=0.2, ge=0.0)
+    sticky_history_token_threshold: int = Field(default=8000, ge=0)
+    allow_upgrade_on_high: bool = True
+
+
 class RoutingRule(BaseModel):
     """Decision-table rule mapping (role, complexity) to pool & ranker weights."""
 
@@ -130,6 +142,8 @@ class RoutingPolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     version: str = "1.0"
+    default_effort_level: str = "high"
+    effort_levels: Dict[str, EffortLevelSpec] = Field(default_factory=dict)
     admin_allowlist: FrozenSet[str] = Field(default_factory=frozenset)
     model_capabilities: Dict[str, FrozenSet[str]] = Field(default_factory=dict)
     complexity_rules: Tuple[ComplexityRule, ...] = ()
@@ -176,6 +190,11 @@ class RoutingPolicy(BaseModel):
                 raise ValueError(
                     f"Routing rule '{rule.rule_id}' references unknown preferred_endpoint '{rule.preferred_endpoint}'"
                 )
+        if self.effort_levels and self.default_effort_level not in self.effort_levels:
+            raise ValueError(
+                f"default_effort_level '{self.default_effort_level}' not defined in effort_levels "
+                f"({sorted(self.effort_levels.keys())})"
+            )
         return self
 
     def classify_with_rule(self, text: Optional[str]) -> Tuple[str, str]:
@@ -207,8 +226,20 @@ class RoutingPolicy(BaseModel):
                 return rule.tier, rule.rule_id
         return "MEDIUM", "complexity.medium.default"
 
-    def resolve_rule(self, role: str, complexity: str = "MEDIUM") -> Optional[RoutingRule]:
-        """Resolve most specific routing rule for (role, complexity)."""
+    def resolve_effort_level(self, effort_level: Optional[str] = None) -> Optional[EffortLevelSpec]:
+        """Return EffortLevelSpec for requested name, falling back to default_effort_level."""
+        if not self.effort_levels:
+            return None
+        key = (effort_level or self.default_effort_level).strip().lower()
+        return self.effort_levels.get(key) or self.effort_levels.get(self.default_effort_level)
+
+    def resolve_rule(
+        self,
+        role: str,
+        complexity: str = "MEDIUM",
+        effort_level: Optional[str] = None,
+    ) -> Optional[RoutingRule]:
+        """Resolve most specific routing rule for (role, complexity) and apply effort weights."""
         comp = (complexity or "MEDIUM").upper()
         best: Optional[RoutingRule] = None
         best_rank = -1
@@ -223,7 +254,18 @@ class RoutingPolicy(BaseModel):
             if rank > best_rank:
                 best = rule
                 best_rank = rank
-        return best
+        if best is None or effort_level is None:
+            return best
+        preset = self.resolve_effort_level(effort_level)
+        if preset is None:
+            return best
+        return best.model_copy(
+            update={
+                "health_weight": preset.health_weight,
+                "capability_weight": preset.capability_weight,
+                "cost_weight": preset.cost_weight,
+            }
+        )
 
     def is_model_admin_allowed(self, endpoint_id: str, model_name: str = "") -> bool:
         """Check global admin allowlist; empty allowlist means all enabled endpoints allowed."""
