@@ -184,3 +184,50 @@ def test_reflection_agent_fast_forwards_deterministic_ast_linter_and_strips_tool
     assert "<tool_call>" not in patch2["error_log"]
     assert "Unknown column foo" in patch2["error_log"]
     assert "请修正列名" in patch2["error_log"]
+
+
+def test_semantic_memory_similarity_floor_versioned_key_and_write_guard(monkeypatch, tmp_path):
+    from langchain_core.documents import Document
+    from app.core.memory.semantic_memory import EXPERIENCE_CACHE_VERSION, SemanticMemory
+
+    cached_writes = []
+    added_docs = []
+    fake_redis = SimpleNamespace(
+        get_cache=lambda key: None,
+        set_cache=lambda key, value, **kw: cached_writes.append((key, value)),
+        client=SimpleNamespace(delete=lambda k: None),
+    )
+    monkeypatch.setattr("app.core.memory.semantic_memory.redis_manager", fake_redis)
+
+    # 1. Low-similarity unrelated doc (e.g. 铜仁 -> 哲觉, raw L2=1.8 => sim=0.357 < 0.45) is dropped & not cached
+    unrelated_adapter = SimpleNamespace(
+        search_with_score=lambda path, emb, query, k=4: [
+            (Document(page_content="哲觉镇中心卫生院可用 LIKE '%哲觉%' 查询", metadata={}), 1.8)
+        ],
+        add_document=lambda path, emb, doc: (added_docs.append(doc), True)[1],
+    )
+    sem = SemanticMemory(str(tmp_path / "sem_floor"), embeddings=SimpleNamespace(), adapter=unrelated_adapter)
+    docs = sem.recall_expert_knowledge("统计铜仁市妇幼保健院总费用", k=1)
+    assert docs == []
+    assert cached_writes == []
+
+    # 2. High-similarity compliant doc caches under versioned Redis key
+    relevant_adapter = SimpleNamespace(
+        search_with_score=lambda path, emb, query, k=4: [
+            (Document(page_content="铜仁市妇幼保健院使用精确等值过滤", metadata={}), 0.2)
+        ],
+        add_document=lambda path, emb, doc: (added_docs.append(doc), True)[1],
+    )
+    sem_ok = SemanticMemory(str(tmp_path / "sem_ok"), embeddings=SimpleNamespace(), adapter=relevant_adapter)
+    docs_ok = sem_ok.recall_expert_knowledge("统计铜仁市妇幼保健院总费用", k=1)
+    assert len(docs_ok) == 1
+    assert cached_writes[0][0] == f"exp_query:{EXPERIENCE_CACHE_VERSION}:统计铜仁市妇幼保健院总费用"
+
+    # 3. Write-side guard blocks non-compliant split-LIKE SQL from entering vector store or Redis
+    bad_sql = (
+        "SELECT count() FROM fqz_gz_jzsj_all_ql "
+        "WHERE TRIM(fixmedins_name) LIKE '%妇幼保健院%' AND TRIM(fixmedins_name) LIKE '%铜仁%'"
+    )
+    assert sem_ok.learn_experience("bad_topic", f"```sql\n{bad_sql}\n```") is False
+    assert added_docs == []
+    assert all("bad_topic" not in k for k, _ in cached_writes)
