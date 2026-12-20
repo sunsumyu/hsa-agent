@@ -12,11 +12,13 @@ from app.core.sandbox import (
     SandboxRequest,
     SandboxResult,
     SandboxUnavailableError,
+    configure_sandbox_executor,
 )
 from app.core.sandbox.python_analysis import (
     DEFAULT_MAX_SCRIPT_BYTES,
     run_python_analysis_in_sandbox,
 )
+from app.core.sandbox.sandbox_tool import run_sandboxed_python_analysis
 
 
 @pytest.mark.asyncio
@@ -77,3 +79,34 @@ async def test_runs_script_with_readonly_snapshot_and_parses_metrics_json():
 async def test_fails_closed_when_no_sandbox_configured():
     with pytest.raises(SandboxUnavailableError):
         await run_python_analysis_in_sandbox("print(1)")
+
+
+@pytest.mark.asyncio
+async def test_sandbox_tool_fails_closed_and_returns_structured_json():
+    configure_sandbox_executor(None)
+    raw_err = await run_sandboxed_python_analysis.ainvoke({"script_code": "print(1)"})
+    err_data = json.loads(raw_err)
+    assert err_data["ok"] is False
+    assert err_data["error_type"] == "SandboxUnavailableError"
+
+    def _handler(req: SandboxRequest) -> SandboxResult:
+        assert req.input_files["snapshot.csv"] == b"id,amt\n1,99\n"
+        return SandboxResult(
+            exit_code=0,
+            stdout="ok",
+            stderr="",
+            artifacts={"metrics.json": json.dumps({"sum": 99}).encode("utf-8")},
+            backend="fake",
+        )
+
+    configure_sandbox_executor(FakeSandboxAdapter(handler=_handler))
+    try:
+        raw_ok = await run_sandboxed_python_analysis.ainvoke(
+            {"script_code": "print('ok')", "snapshot_csv": "id,amt\n1,99\n"}
+        )
+        ok_data = json.loads(raw_ok)
+        assert ok_data["ok"] is True
+        assert ok_data["metrics"] == {"sum": 99}
+        assert ok_data["backend"] == "fake"
+    finally:
+        configure_sandbox_executor(None)
