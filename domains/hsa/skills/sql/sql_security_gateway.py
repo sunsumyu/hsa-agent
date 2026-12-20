@@ -54,7 +54,7 @@ def _safe_record_sql_exec(
             result_pointer=pointer,
         )
     except Exception as exc:
-        logger.debug("Failed to record sql_exec audit: %s", exc)
+        logger.warning("Failed to record sql_exec audit: %s", exc)
 
 
 class HSASQLSecurityGateway:

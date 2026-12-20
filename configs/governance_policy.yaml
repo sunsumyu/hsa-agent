@@ -44,6 +44,7 @@ roles:
     allowed_tools: ["*"]
 
 sql:
+  # 空列表表示不在此处额外硬编码覆盖，表白名单统一由 domains/hsa/configs/schema_registry.yaml 接管
   allowed_tables: []
   enforce_tenant_isolation: true
 
