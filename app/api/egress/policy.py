@@ -103,72 +103,11 @@ OPS_PLANE = "ops"
 API_NAMESPACES: Tuple[str, ...] = ("/agent/", "/api/", "/palace/", "/docs", "/redoc", "/openapi.json")
 PASS_THROUGH_PREFIXES: Tuple[str, ...] = ()
 
-# 用户面：稽查人员的业务功能。显式登记，方法与路径模板必须与路由注册完全一致。
-USER_PLANE_ROUTES: Tuple[Tuple[str, str], ...] = (
-    ("POST", "/agent/chat"),
-    ("POST", "/agent/feedback"),
-    ("GET", "/agent/history"),
-    ("GET", "/agent/models"),
-    ("GET", "/agent/sessions"),
-    ("GET", "/agent/sessions/clusters"),
-    ("POST", "/agent/sessions/cleanup"),
-    ("GET", "/agent/sessions/{session_id}"),
-    ("PATCH", "/agent/sessions/{session_id}"),
-    ("DELETE", "/agent/sessions/{session_id}"),
-    ("POST", "/agent/sessions/{session_id}/regenerate-title"),
-    ("POST", "/agent/sessions/{session_id}/organize"),
-    ("GET", "/agent/sessions/{session_id}/topics"),
-    ("POST", "/agent/sessions/{session_id}/split"),
-    ("POST", "/agent/update_state"),
-    ("GET", "/agent/citations/{citation_id}"),
-    ("GET", "/agent/knowledge-base/files/{filename}"),
-    ("GET", "/api/v1/streams/{stream_id}/resume"),
-)
-
-# 运维面：提示词、评测、算力治理、记忆、调试。仅管理员可达。
-OPS_PLANE_ROUTES: Tuple[Tuple[str, str], ...] = (
-    ("POST", "/agent/sessions/backfill"),
-    ("POST", "/agent/models/probe"),
-    ("GET", "/agent/statistics"),
-    ("GET", "/agent/metrics"),
-    ("GET", "/agent/trajectory"),
-    ("GET", "/agent/trace"),
-    ("POST", "/agent/fork"),
-    ("GET", "/palace/graph"),
-    ("GET", "/palace/timeline"),
-    ("GET", "/palace/conflicts"),
-    ("POST", "/palace/conflicts/resolve"),
-    ("GET", "/api/memory/stats"),
-    ("GET", "/api/memory/summary"),
-    ("POST", "/api/memory/forget"),
-    ("GET", "/api/memory/cache-stats"),
-    ("GET", "/api/usage/stats"),
-    ("GET", "/api/usage/ppio-billing"),
-    ("POST", "/api/usage/reset-blacklists"),
-    ("GET", "/api/prompts/list"),
-    ("GET", "/api/prompts/{prompt_id}/details"),
-    ("GET", "/api/prompts/{prompt_id}/history"),
-    ("POST", "/api/prompts/save"),
-    ("POST", "/api/prompts/rollback"),
-    ("GET", "/api/prompts/compare"),
-    ("GET", "/api/eval/datasets"),
-    ("GET", "/api/eval/runs"),
-    ("GET", "/api/eval/runs/{run_id}"),
-    ("DELETE", "/api/eval/runs/{run_id}"),
-    ("GET", "/api/eval/runs/{run_id}/export"),
-    ("POST", "/api/eval/runs"),
-    ("GET", "/api/eval/jobs/{job_id}"),
-    ("GET", "/api/eval/compare"),
-    ("GET", "/api/eval/runtime-telemetry"),
-    ("POST", "/api/eval/import-baseline"),
-    ("GET", "/api/capabilities"),
-    ("POST", "/api/capabilities/{capability_id}/mount"),
-    ("POST", "/api/capabilities/{capability_id}/unmount"),
-    ("POST", "/api/capabilities/{capability_id}/test-isolated"),
-    ("POST", "/api/capabilities/{capability_id}/ab-compare"),
-    ("GET", "/api/trajectory/timeline"),
-    ("POST", "/api/trajectory/runtime-checkpoint"),
-)
+# 用户面 / 运维面路由分面清单：唯一事实源为 configs/governance_policy.yaml 的 egress.*，
+# 在模块加载时由 sync_governance_egress_routes() 注入。
+# 此处保留空元组作为 fail-closed 初值：若策略配置加载失败，所有 API 路由默认归运维面（403）。
+USER_PLANE_ROUTES: Tuple[Tuple[str, str], ...] = ()
+OPS_PLANE_ROUTES: Tuple[Tuple[str, str], ...] = ()
 
 ROUTE_PLANE: Tuple[Tuple[str, str, str], ...] = tuple(
     [(method, path, USER_PLANE) for method, path in USER_PLANE_ROUTES]
@@ -262,7 +201,10 @@ def sync_governance_egress_routes() -> None:
         from app.core.governance.policy_engine import get_governance_policy
 
         cfg = get_governance_policy().egress
-    except Exception:
+    except Exception as exc:
+        from loguru import logger
+
+        logger.warning("[Egress] Failed to load governance egress routes (failing closed to OPS_PLANE): {}", exc)
         return
     if cfg.user_plane_routes or cfg.ops_plane_routes:
         USER_PLANE_ROUTES = cfg.user_plane_routes

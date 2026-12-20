@@ -1,0 +1,17 @@
+# Argus-Agent Python 复杂分析最小镜像 (python_analysis / Code Interpreter)
+# 运行期配合 DockerSandboxAdapter: --network=none --read-only --cap-drop=ALL
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONNOUSERSITE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLCONFIGDIR=/tmp/mpl
+
+# 仅预装离线分析依赖；不含 LLM SDK、ClickHouse/Neo4j 驱动
+RUN pip install --no-cache-dir numpy pandas scipy matplotlib && \
+    mkdir -p /in /out /tmp/mpl && \
+    chmod 1777 /tmp /tmp/mpl
+
+WORKDIR /tmp
+USER 65534:65534

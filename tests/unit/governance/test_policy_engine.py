@@ -99,3 +99,64 @@ def test_circuit_breaker_and_artifact_versioning_policy_loaded():
     assert ("POST", "/api/governance/circuit-breaker/reset") in policy.egress.ops_plane_routes
     assert ("GET", "/api/governance/artifacts/{artifact_type}/{artifact_id}/versions") in policy.egress.ops_plane_routes
     assert ("POST", "/api/governance/artifacts/rollback") in policy.egress.ops_plane_routes
+
+
+def test_production_env_rejects_weak_auth_policy(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ARGUS_ENV", "production")
+    weak_jwt = tmp_path / "weak_jwt.yaml"
+    weak_jwt.write_text(
+        """
+version: "1.0"
+auth:
+  require_jwt: false
+  allow_loopback_dev: false
+roles:
+  admin:
+    read_scope: ["*"]
+    write_scope: ["*"]
+    allowed_tools: ["*"]
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(PolicyValidationError, match="require_jwt=true"):
+        PolicyEngine(weak_jwt)
+
+    weak_loopback = tmp_path / "weak_loopback.yaml"
+    weak_loopback.write_text(
+        """
+version: "1.0"
+auth:
+  require_jwt: true
+  allow_loopback_dev: true
+roles:
+  admin:
+    read_scope: ["*"]
+    write_scope: ["*"]
+    allowed_tools: ["*"]
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(PolicyValidationError, match="allow_loopback_dev=false"):
+        PolicyEngine(weak_loopback)
+
+
+def test_production_env_accepts_strict_auth_policy(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ARGUS_ENV", "prod")
+    strict = tmp_path / "strict.yaml"
+    strict.write_text(
+        """
+version: "1.0"
+auth:
+  require_jwt: true
+  allow_loopback_dev: false
+roles:
+  admin:
+    read_scope: ["*"]
+    write_scope: ["*"]
+    allowed_tools: ["*"]
+""",
+        encoding="utf-8",
+    )
+    policy = PolicyEngine(strict).policy
+    assert policy.auth.require_jwt is True
+    assert policy.auth.allow_loopback_dev is False

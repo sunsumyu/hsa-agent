@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional, Tuple
@@ -111,6 +112,21 @@ class GovernancePolicy(BaseModel):
     artifact_versioning: ArtifactVersioningPolicy = Field(default_factory=ArtifactVersioningPolicy)
 
 
+def _is_production_env() -> bool:
+    env = (os.getenv("ARGUS_ENV") or os.getenv("ENV") or "").strip().lower()
+    return env in {"prod", "production"}
+
+
+def validate_production_safety(policy: GovernancePolicy) -> None:
+    """生产环境 Fail-Closed 认证底线：严禁弱认证配置上线或热重载生效。"""
+    if not _is_production_env():
+        return
+    if not policy.auth.require_jwt:
+        raise PolicyValidationError("Production policy requires auth.require_jwt=true")
+    if policy.auth.allow_loopback_dev:
+        raise PolicyValidationError("Production policy requires auth.allow_loopback_dev=false")
+
+
 class PolicyEngine:
     """Thread-safe policy loader holding an immutable GovernancePolicy snapshot."""
 
@@ -127,7 +143,11 @@ class PolicyEngine:
     def load_from_file(path: Path) -> GovernancePolicy:
         try:
             raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-            return GovernancePolicy.model_validate(raw)
+            policy = GovernancePolicy.model_validate(raw)
+            validate_production_safety(policy)
+            return policy
+        except PolicyValidationError:
+            raise
         except Exception as exc:
             raise PolicyValidationError(f"Invalid governance policy {path}: {exc}") from exc
 

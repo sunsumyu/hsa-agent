@@ -1,0 +1,16 @@
+# Argus-Agent 不可信文件解析最小镜像 (file_parse)
+# 仅包含文档解析依赖，不含 LLM SDK、ClickHouse/Neo4j 驱动或网络工具。
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONNOUSERSITE=1 \
+    PIP_NO_CACHE_DIR=1
+
+# 仅预装纯离线解析库；运行期根文件系统只读且 --network=none
+RUN pip install --no-cache-dir pypdf python-docx && \
+    mkdir -p /in /out /tmp && \
+    chmod 1777 /tmp
+
+WORKDIR /tmp
+USER 65534:65534

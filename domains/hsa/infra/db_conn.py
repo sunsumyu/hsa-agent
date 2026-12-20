@@ -191,6 +191,16 @@ def _make_http_pool():
         return None
 
 
+def build_clickhouse_settings(readonly_val: int) -> dict:
+    """统一构建 ClickHouse 会话级安全与算力硬配额（Native / WSL HTTP / Localhost HTTP 共用）。"""
+    return {
+        "readonly": int(readonly_val),
+        "max_execution_time": int(_os.getenv("CLICKHOUSE_MAX_EXECUTION_TIME", "45")),
+        "max_memory_usage": int(_os.getenv("CLICKHOUSE_MAX_MEMORY_USAGE", str(2 * 1024 * 1024 * 1024))),
+        "max_rows_to_read": int(_os.getenv("CLICKHOUSE_MAX_ROWS_TO_READ", "50000000")),
+    }
+
+
 def _try_connect_native(host: str, user: str, password: str, database: str, readonly_val: int):
     """路径 1: Native 协议 (Port 9000) 探测与连接。"""
     import socket
@@ -212,7 +222,7 @@ def _try_connect_native(host: str, user: str, password: str, database: str, read
                 database=database,
                 connect_timeout=3,
                 send_receive_timeout=5,
-                settings={"readonly": readonly_val},
+                settings=build_clickhouse_settings(readonly_val),
             )
             client.execute("SELECT 1")
             logger.success("✅ [DB_CONN] 路径 1 (Native 9000) 连接成功！")
@@ -240,7 +250,7 @@ def _try_connect_wsl_http(user: str, password: str, database: str, readonly_val:
                     database=database,
                     connect_timeout=3,
                     send_receive_timeout=60,
-                    settings={"readonly": readonly_val, "max_execution_time": 45},
+                    settings=build_clickhouse_settings(readonly_val),
                     pool_mgr=_make_http_pool(),
                 )
                 logger.success(f"✅ [DB_CONN] 路径 2 ({wsl_ip}) 连接成功！")
@@ -265,7 +275,7 @@ def _connect_localhost_http(user: str, password: str, database: str, readonly_va
             database=database,
             connect_timeout=3,
             send_receive_timeout=60,
-            settings={"readonly": readonly_val, "max_execution_time": 45},
+            settings=build_clickhouse_settings(readonly_val),
             pool_mgr=_make_http_pool(),
         )
         client.query("SELECT 1")

@@ -128,7 +128,7 @@ class AuditTrail:
         self._closed = False
         self._dropped_count = 0
 
-        self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(self._db_path), timeout=10.0, check_same_thread=False)
         self._init_schema()
         self._last_seq, self._last_hash = self._load_tail_locked()
 
@@ -145,7 +145,10 @@ class AuditTrail:
 
     def _init_schema(self) -> None:
         with self._write_lock:
-            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA busy_timeout=10000;")
+            current_mode = str(self._conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+            if current_mode != "wal":
+                self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.execute(
                 """
