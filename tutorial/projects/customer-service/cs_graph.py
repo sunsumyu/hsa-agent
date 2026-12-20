@@ -41,7 +41,7 @@ from cs_gates import (  # noqa: E402
 from policy_rag import PolicyRAGIndex  # noqa: E402
 from storage import SessionStore, SQLiteOrderAdapter, TicketStore  # noqa: E402
 
-_ORDER_ID_RE = re.compile(r"\b((?:ORD|PAY)-[A-Za-z0-9\-]+|(?:BIZ)?DEMO\d+)\b", re.IGNORECASE)
+_ORDER_ID_RE = re.compile(r"\b((?:ORD|PAY)-[A-Za-z0-9\-]+|(?:BIZ)?DEMO\d+|\d{14,20})\b", re.IGNORECASE)
 _AMOUNT_YUAN_RE = re.compile(r"(\d+(?:\.\d{1,2})?)\s*元")
 _ALLOWED_INTENTS = frozenset({"escalate", "policy_qa", "refund", "logistics", "order_query"})
 
@@ -101,7 +101,7 @@ def extract_order_id(message: str, last_order_id: str) -> str:
         return m.group(1).upper()
     if any(k in (message or "") for k in ("它", "这单", "刚才", "该订单", "这个订单")):
         return last_order_id
-    return last_order_id
+    return ""
 
 
 def extract_refund_cents(message: str, default_cents: int = 0) -> int:
@@ -150,7 +150,12 @@ class StructuredToolPlanner:
                     intent = str(parsed.get("intent") or det_intent).strip()
                     if intent not in _ALLOWED_INTENTS:
                         intent = det_intent
-                    order_id = str(parsed.get("order_id") or det_order_id).strip().upper()
+                    raw_oid = str(parsed.get("order_id") or "").strip().upper()
+                    # 防幻觉：仅当模型给出的订单号真实出现在用户消息中，或与确定性指代消解一致时才采信
+                    if raw_oid and (raw_oid in (message or "").upper() or raw_oid == det_order_id):
+                        order_id = raw_oid
+                    else:
+                        order_id = det_order_id
                     yuan = parsed.get("refund_yuan")
                     cents = int(round(float(yuan) * 100)) if isinstance(yuan, (int, float)) and yuan > 0 else det_cents
                     reason = str(parsed.get("reason_type") or det_reason).strip()
@@ -396,7 +401,7 @@ class CustomerServiceGraph:
                 "current_step": "EXECUTOR",
                 "status": "pending_human",
                 "order_id": "",
-                "raw_reply": "请先提供您的订单号（例如 ORD-1001），我再帮您查询或处理。",
+                "raw_reply": "请先提供有效的订单号（例如 201809130101000001 或 ORD-1001），我再帮您查询或处理。",
                 "trace_events": events,
             }
 

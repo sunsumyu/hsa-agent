@@ -225,6 +225,58 @@ def build_router(agent) -> APIRouter:
         payload["pim_price_yuan"] = sku_rec.reference_price_yuan
         return payload
 
+    @router.get("/mall/catalog")
+    def list_mall_catalog(limit: int = 20):
+        pw = (os.getenv("ECOM_MALL_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 ECOM_MALL_MYSQL_PASSWORD")
+        pim = _load("ecom_mall_pim_mod", "mall_pim_mysql.py").MallPimMySQLAdapter(
+            host=(os.getenv("ECOM_MALL_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("ECOM_MALL_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("ECOM_MALL_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("ECOM_MALL_MYSQL_DB") or "mall").strip() or "mall",
+        )
+        return {"source": "macrozheng/mall(mysql)", "items": pim.list_catalog(limit=limit)}
+
+    @router.post("/mall/publish")
+    def publish_with_mall_pim(req: Jzo2oPublishRequest):
+        pw = (os.getenv("ECOM_MALL_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 ECOM_MALL_MYSQL_PASSWORD")
+        pim = _load("ecom_mall_pim_mod", "mall_pim_mysql.py").MallPimMySQLAdapter(
+            host=(os.getenv("ECOM_MALL_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("ECOM_MALL_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("ECOM_MALL_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("ECOM_MALL_MYSQL_DB") or "mall").strip() or "mall",
+        )
+        try:
+            prod = pim.get_product(req.sku)
+        except LookupError as exc:
+            return {"status": "blocked", "public_reply": f"已拦截：{exc}", "session_id": req.session_id}
+        if prod.publish_status != 1:
+            return {
+                "status": "blocked",
+                "public_reply": f"已拦截：mall 商品「{prod.name}」当前未上架（publish_status={prod.publish_status}），禁止发布推广文案。",
+                "session_id": req.session_id,
+            }
+        res = agent.publish_copy(
+            session_id=req.session_id,
+            user_id=req.user_id,
+            sku=prod.product_sn,
+            copy=req.copy_text,
+            pim_price_yuan=prod.price_yuan,
+            cost_yuan=0.0,
+            batch_publish=req.batch_publish,
+            confirm_token=req.confirm_token,
+        )
+        payload = res.to_dict()
+        payload["public_reply"] = filter_answer_text(payload["public_reply"], domain="ecommerce-content")
+        payload["pim_name"] = prod.name
+        payload["pim_price_yuan"] = prod.price_yuan
+        return payload
+
     @router.get("/medusa/products", dependencies=[Depends(_require_admin)])
     def list_medusa_products(limit: int = 20):
         base_url = (os.getenv("MEDUSA_API_URL") or "").strip()

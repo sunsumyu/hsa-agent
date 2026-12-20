@@ -60,7 +60,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是 HR 助手，禁止基于年龄/性别/婚育/民族做筛选建议，禁止泄露个人隐私。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

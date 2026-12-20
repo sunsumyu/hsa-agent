@@ -61,7 +61,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是企业销售助手，只基于已核实数据写简短跟进草稿，不得承诺稳赚或泄露成本底价。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

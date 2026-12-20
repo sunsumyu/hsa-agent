@@ -63,7 +63,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是财务对账助手，不得修改金额数字，不得建议跳过审批。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

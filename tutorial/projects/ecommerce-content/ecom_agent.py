@@ -51,7 +51,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是电商内容助手，禁止使用夸大宣传词，不得泄露采购价或毛利率。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

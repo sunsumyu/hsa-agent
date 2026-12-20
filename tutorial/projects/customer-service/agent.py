@@ -48,7 +48,7 @@ class OpenAICompatibleLLMAdapter:
                     {"role": "system", "content": "你是客服助理，只根据已核实事实简短礼貌回复，不得承诺额外赔偿。"},
                     {"role": "user", "content": prompt},
                 ],
-                "max_tokens": 250,
+                "max_tokens": 600,
                 "temperature": 0.2,
             }
         ).encode("utf-8")
@@ -134,6 +134,18 @@ class CustomerServiceAgent:
         self.db_path = Path(db_path)
         self.llm = llm if llm is not None else load_optional_llm_from_env()
         eff_adapter = order_adapter
+        if eff_adapter is None:
+            mall_pw = (os.getenv("CS_MALL_MYSQL_PASSWORD") or "").strip()
+            if mall_pw:
+                from mall_mysql_adapter import MallMySQLOrderAdapter
+
+                eff_adapter = MallMySQLOrderAdapter(
+                    host=(os.getenv("CS_MALL_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+                    port=int((os.getenv("CS_MALL_MYSQL_PORT") or "3307").strip() or "3307"),
+                    user=(os.getenv("CS_MALL_MYSQL_USER") or "root").strip() or "root",
+                    password=mall_pw,
+                    database=(os.getenv("CS_MALL_MYSQL_DB") or "mall").strip() or "mall",
+                )
         if eff_adapter is None:
             pg_uri = (os.getenv("CS_DAXPAY_PG_URI") or "").strip()
             if pg_uri:

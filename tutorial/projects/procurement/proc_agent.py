@@ -52,7 +52,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是采购助手，不得泄露其他供应商报价或内部目标价。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

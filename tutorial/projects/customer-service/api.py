@@ -108,10 +108,19 @@ def build_router(agent: CustomerServiceAgent) -> APIRouter:
 
     @router.get("/health")
     def health():
+        backend = getattr(agent.orders, "backend_name", "sqlite")
+        if backend.startswith("mall_mysql"):
+            sample_user_id, sample_order_id = "test", "201809130101000001"
+        elif backend.startswith("daxpay_postgres"):
+            sample_user_id, sample_order_id = "M1999999999999", "DEMO00000001"
+        else:
+            sample_user_id, sample_order_id = "u1", "ORD-1001"
         return {
             "ok": True,
             "llm_enabled": agent.llm is not None,
-            "order_backend": getattr(agent.orders, "backend_name", "sqlite"),
+            "order_backend": backend,
+            "sample_user_id": sample_user_id,
+            "sample_order_id": sample_order_id,
             "rule_config_hash": agent.rule_engine.config_hash,
             "policy_count": len(agent.policy_rag.docs),
         }

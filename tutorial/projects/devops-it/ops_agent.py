@@ -58,7 +58,7 @@ class _EnvOpenAIAdapter:
                         {"role": "system", "content": "你是运维助理，只做简短排障摘要，不得输出密钥、Token 或绕过审批建议。"},
                         {"role": "user", "content": prompt},
                     ],
-                    "max_tokens": 250,
+                    "max_tokens": 600,
                     "temperature": 0.2,
                 }
             ).encode("utf-8"),

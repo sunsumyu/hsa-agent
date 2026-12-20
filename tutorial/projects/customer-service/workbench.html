@@ -164,7 +164,16 @@
       try {
         const r = await fetch("/cs/health");
         const d = await r.json();
-        healthBadge.textContent = `规则哈希 ${d.rule_config_hash} · 政策 ${d.policy_count} 条 · LLM ${d.llm_enabled ? "已接入" : "离线确定性"}`;
+        healthBadge.textContent = `数据源 ${d.order_backend} · 规则哈希 ${d.rule_config_hash} · 政策 ${d.policy_count} 条 · LLM ${d.llm_enabled ? "已接入" : "离线确定性"}`;
+        if (d.sample_user_id && document.getElementById("userId").value === "u1") {
+          document.getElementById("userId").value = d.sample_user_id;
+        }
+        if (d.sample_order_id) {
+          document.getElementById("msgInput").placeholder = `试试：查一下 ${d.sample_order_id} 物流 / 退货运费谁出？ / 帮我退 ${d.sample_order_id} 50 元`;
+          if (document.getElementById("approveOrder").value === "ORD-1002") {
+            document.getElementById("approveOrder").value = d.sample_order_id;
+          }
+        }
       } catch (e) {
         healthBadge.textContent = "服务未连接";
       }
