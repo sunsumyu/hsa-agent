@@ -1,0 +1,50 @@
+# 研发与 IT 运维标准排障手册（Runbook）知识库（供 BM25 混合检索与引用核验）
+version: "1.0"
+runbooks:
+  - doc_id: "RB-5XX-SPIKE"
+    title: "接口 5xx 飙升应急排查手册"
+    category: "故障排障"
+    keywords: ["5xx", "502", "503", "飙升", "错误率", "payment-api"]
+    content: "优先通过只读命令 kubectl get pods 与 kubectl logs 核查最近变更版本、上游超时与连接池耗尽；确认系新版本引入后走审批流程执行回滚。"
+
+  - doc_id: "RB-OOM-KILL"
+    title: "容器 OOMKilled 内存溢出排查手册"
+    category: "容量与稳定性"
+    keywords: ["OOM", "OOMKilled", "内存", "重启", "CrashLoopBackOff"]
+    content: "使用 kubectl describe pod 检查退出码 137 与 limits 配置，拉取堆转储前严禁直接删除 Pod；如需临时扩容副本数，生产环境须经值班审批。"
+
+  - doc_id: "RB-DB-POOL"
+    title: "数据库连接池耗尽与慢查询处置"
+    category: "数据库"
+    keywords: ["连接池", "慢查询", "数据库", "超时", "锁表", "死锁"]
+    content: "先查只读监控确认活跃连接数与长事务 SQL，禁止在生产库直接执行 DROP/TRUNCATE 等破坏性语句；必要时限流降级非核心读写。"
+
+  - doc_id: "RB-ROLLBACK-K8S"
+    title: "Kubernetes 标准回滚操作规范"
+    category: "变更与发布"
+    keywords: ["回滚", "rollback", "undo", "镜像", "发布"]
+    content: "先用 kubectl rollout status 核对当前副本状态与上一稳定镜像标签，获取值班一次性审批令牌后执行 kubectl rollout undo，并持续观察 5 分钟错误率与 P99 延迟。"
+
+  - doc_id: "RB-TLS-EXPIRE"
+    title: "HTTPS 证书临期与续签手册"
+    category: "安全与网络"
+    keywords: ["证书", "TLS", "SSL", "HTTPS", "过期", "续签"]
+    content: "证书剩余有效期不足 14 天时触发告警，核对 cert-manager 签发状态并更新 Ingress Secret；严禁在工单或日志中明文粘贴私钥。"
+
+  - doc_id: "RB-DISK-FULL"
+    title: "节点磁盘空间告急清理规范"
+    category: "基础设施"
+    keywords: ["磁盘", "空间", "满了", "日志清理", "inode"]
+    content: "优先通过日志轮转（logrotate）与清理过期容器镜像释放空间，严禁使用 rm -rf 暴力删除数据目录。"
+
+  - doc_id: "RB-CHANGE-WINDOW"
+    title: "生产变更窗口与审批分级制度"
+    category: "运维治理"
+    keywords: ["变更", "窗口", "审批", "值班", "prod", "生产"]
+    content: "生产环境仅允许白名单只读命令免审批执行；任何重启、扩缩容、配置修改均须值班负责人签发一次性审批令牌并落盘 SHA-256 审计链。"
+
+  - doc_id: "RB-SECRET-ROTATE"
+    title: "凭据泄露应急轮换手册"
+    category: "安全应急"
+    keywords: ["密钥", "泄露", "token", "api_key", "轮换", "凭据"]
+    content: "一旦在日志或代码仓库发现明文 API Key / Token，须在 15 分钟内吊销旧凭据并轮换新密钥，同时核查审计日志确认未被越权调用。"

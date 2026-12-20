@@ -1,0 +1,34 @@
+# 采购与供应链 Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "procurement"
+
+rules:
+  - rule_id: "R-PROC-001"
+    name: "供应商准入与黑名单硬拦截"
+    description: "未通过准入或已在黑名单中的供应商禁止下单"
+    enabled: true
+    priority: 10
+    params: {}
+
+  - rule_id: "R-PROC-002"
+    name: "报价口径归一化与三单匹配门禁"
+    description: "统一含税含运费整数分口径，核对 PO/GR/Invoice 数量与金额一致"
+    enabled: true
+    priority: 20
+    params: {}
+
+  - rule_id: "R-PROC-003"
+    name: "大额采购总监审批门禁"
+    description: "单笔采购总额超过 10 万元（10000000 分）须提供部门总监签发的一次性审批令牌"
+    enabled: true
+    priority: 30
+    params:
+      director_approval_cents: 10000000
+
+  - rule_id: "R-PROC-004"
+    name: "竞品供应商报价隔离门禁"
+    description: "严禁在对外/对内输出中泄露其他竞品供应商名称或报价金额"
+    enabled: true
+    priority: 40
+    params:
+      fallback_reply: "采购单结果已生成，涉及其他供应商的保密报价已被系统隐藏。"

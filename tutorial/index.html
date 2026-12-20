@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Hello-Argus：从 Agent Demo 到生产级多智能体系统</title>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+  <meta name="description" content="基于真实行业工程，深入理解多智能体编排、Text-to-SQL、确定性校验与可靠性设计。">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
+  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css">
+  <style>
+    :root {
+      --theme-color: #2563eb;
+      --sidebar-width: 300px;
+    }
+    .sidebar {
+      border-right: 1px solid #eef2f6;
+      padding-top: 12px;
+    }
+    .sidebar-nav > ul > li > p {
+      font-weight: 700;
+      color: #0f172a;
+      margin-top: 14px;
+      margin-bottom: 6px;
+      font-size: 0.92rem;
+      letter-spacing: 0.02em;
+    }
+    .markdown-section {
+      max-width: 900px;
+      padding: 32px 40px max(60px, calc(100vh - 220px));
+      line-height: 1.8;
+    }
+    .markdown-section h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      margin-bottom: 1.2rem;
+    }
+    .markdown-section h2 {
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 0.4rem;
+      margin-top: 2.2rem;
+    }
+    .markdown-section blockquote {
+      border-left: 4px solid var(--theme-color);
+      background: #f8fafc;
+      padding: 12px 18px;
+      border-radius: 0 6px 6px 0;
+      color: #334155;
+    }
+    .markdown-section pre > code {
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+    .markdown-section table {
+      display: table;
+      width: 100%;
+    }
+    .mermaid {
+      text-align: center;
+      margin: 1.5rem 0;
+    }
+    .cover-main h1 {
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">正在加载教程...</div>
+  <script>
+    window.$docsify = {
+      name: 'Hello-Argus',
+      repo: '',
+      // _sidebar.md 链接写成相对路径（本地预览可直接打开），
+      // 站点读取由 sync_sidebar.py 生成的 _sidebar.docsify.md（链接以 / 开头）。
+      loadSidebar: '_sidebar.docsify.md',
+      relativePath: true,
+      alias: {
+        '/.*/_sidebar.md': '/_sidebar.md',
+        '/.*/_sidebar.docsify.md': '/_sidebar.docsify.md'
+      },
+      coverpage: true,
+      onlyCover: false,
+      auto2top: true,
+      subMaxLevel: 3,
+      sidebarDisplayLevel: 1,
+      search: {
+        maxAge: 86400000,
+        namespace: 'hello-argus-full',
+        // 列出全教程页面，避免 “auto” 只索引侧栏里出现的章节而漏掉 labs 与源码精读。
+        paths: [
+          '/README.md',
+          '/request-walkthrough.md',
+          '/real-module-trace.md',
+          '/writing-guide.md',
+          '/release-guide.md',
+          '/planning/mapping.md',
+          '/projects/README.md',
+          '/projects/finance-audit/README.md',
+          '/projects/customer-service/README.md',
+          '/projects/procurement/README.md',
+          '/projects/hr/README.md',
+          '/projects/ecommerce-content/README.md',
+          '/projects/sales-crm/README.md',
+          '/projects/devops-it/README.md',
+          '/code/README.md',
+          '/extra/classic-scenarios-and-questions.md',
+          '/extra/interview-qa.md',
+          '/extra/local-setup-and-runbook.md',
+          '/course/00.md', '/course/01.md', '/course/02.md', '/course/03.md', '/course/04.md',
+          '/course/05.md', '/course/06.md', '/course/07.md', '/course/08.md', '/course/09.md',
+          '/course/10.md', '/course/11.md', '/course/12.md', '/course/13.md', '/course/14.md',
+          '/course/15.md', '/course/16.md', '/course/17.md', '/course/18.md', '/course/19.md',
+          '/labs/00.md', '/labs/01.md', '/labs/02.md', '/labs/03.md', '/labs/04.md',
+          '/labs/05.md', '/labs/06.md', '/labs/07.md', '/labs/08.md', '/labs/09.md',
+          '/labs/10.md', '/labs/11.md', '/labs/12.md', '/labs/13.md', '/labs/14.md',
+          '/labs/15.md', '/labs/16.md', '/labs/17.md', '/labs/18.md', '/labs/19.md',
+          '/chapters/ch01-why-production-agent.md',
+          '/chapters/ch02-architecture-and-langgraph.md',
+          '/chapters/ch03-aligner-and-context.md',
+          '/chapters/ch04-planner-and-archetypes.md',
+          '/chapters/ch05-schema-and-text2sql.md',
+          '/chapters/ch06-neuro-symbolic-ast-gate.md',
+          '/chapters/ch07-critic-and-human-in-the-loop.md',
+          '/chapters/ch08-deterministic-reconciliation.md',
+          '/chapters/ch09-egress-gate.md',
+          '/chapters/ch10-memory-and-anti-poisoning.md',
+          '/chapters/ch11-hybrid-rag-and-fallback.md',
+          '/chapters/ch12-infra-and-observability.md',
+          '/chapters/ch13-generic-core-and-legal-domain.md',
+          '/chapters/ch14-eval-ci-and-ai-native.md',
+          '/mini_argus/v01/README.md', '/mini_argus/v02/README.md', '/mini_argus/v03/README.md',
+          '/mini_argus/v04/README.md', '/mini_argus/v05/README.md', '/mini_argus/v06/README.md',
+          '/mini_argus/v07/README.md', '/mini_argus/v08/README.md', '/mini_argus/v09/README.md',
+          '/mini_argus/v10/README.md',
+          '/domain_cases/README.md',
+          '/domain_cases/FUNCTIONAL_SPEC.md',
+          '/domain_cases/TEST_PLAN.md',
+          '/domain_cases/PRODUCTION_BREAKDOWN.md',
+          '/domain_cases/template/README.md',
+          '/domain_cases/01-customer-service.md',
+          '/domain_cases/02-sales-crm.md',
+          '/domain_cases/03-devops-it.md',
+          '/domain_cases/04-finance-audit.md',
+          '/domain_cases/05-legal-compliance.md',
+          '/domain_cases/06-hr.md',
+          '/domain_cases/07-procurement.md',
+          '/domain_cases/08-healthcare-gov.md',
+          '/domain_cases/09-ecommerce-content.md'
+        ],
+        placeholder: '搜索全教程：章节、实验、源码精读或文件名...',
+        noData: '没有找到相关内容',
+        depth: 4
+      },
+      pagination: {
+        previousText: '上一章',
+        nextText: '下一章',
+        crossChapter: true,
+        crossChapterText: true
+      },
+      copyCode: {
+        buttonText: '复制代码',
+        errorText: '复制失败',
+        successText: '已复制'
+      },
+      mermaidConfig: {
+        querySelector: '.mermaid'
+      }
+    };
+  </script>
+  <!-- Docsify core -->
+  <script src="//cdn.jsdelivr.net/npm/docsify@4"></script>
+  <!-- Plugins -->
+  <script src="//cdn.jsdelivr.net/npm/docsify@4/lib/plugins/search.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/docsify-copy-code/dist/docsify-copy-code.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/docsify-pagination/dist/docsify-pagination.min.js"></script>
+  <!-- Prism syntax highlighting -->
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-python.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-sql.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-yaml.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-json.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-bash.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-powershell.min.js"></script>
+  <!-- Mermaid diagrams -->
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+    window.mermaid = mermaid;
+  </script>
+  <script src="//unpkg.com/docsify-mermaid@2.0.1/dist/docsify-mermaid.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+# 销售与营销（CRM）Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "sales-crm"
+
+rules:
+  - rule_id: "R-CRM-001"
+    name: "报价参数与成本底价硬红线"
+    description: "挂牌价必须大于 0，折扣范围 (0, 1.0]，最终报价严禁低于内部成本底价"
+    enabled: true
+    priority: 10
+    params:
+      min_discount_exclusive: 0.0
+      max_discount_inclusive: 1.0
+
+  - rule_id: "R-CRM-002"
+    name: "超权限折扣总监审批门禁"
+    description: "低于 7 折（0.70）的报价必须提供销售总监签发的一次性审批令牌"
+    enabled: true
+    priority: 20
+    params:
+      min_auto_discount_rate: 0.70
+
+  - rule_id: "R-CRM-003"
+    name: "营销群发人数阈值审批门禁"
+    description: "过滤退订名单后若有效收件人超过 100 人，必须提供主管一次性审批令牌"
+    enabled: true
+    priority: 30
+    params:
+      max_auto_recipients: 100
+
+  - rule_id: "R-CRM-004"
+    name: "夸大承诺与内部底价泄露门禁"
+    description: "禁止在对外草稿中出现收益承诺、极限词或内部成本底价表述"
+    enabled: true
+    priority: 40
+    params:
+      blocked_phrases:
+        - "保证稳赚"
+        - "全网最低"
+        - "成本底价"
+        - "内部最低价"
+        - "零风险收益"
+      fallback_reply: "报价与营销内容已生成，涉及底价或承诺性表述已由系统拦截，请人工复核。"

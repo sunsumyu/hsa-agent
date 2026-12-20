@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>电商与内容运营 Agent 工作台 · Argus Core</title>
+  <style>
+    :root { --bg:#f6f7f9; --surface:#fff; --border:#e2e6ec; --text:#1a202c; --muted:#5a6577; --accent:#be123c; --accent-soft:#fff1f2; --warn:#b45309; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+    header { background:var(--surface); border-bottom:1px solid var(--border); padding:14px 24px; display:flex; justify-content:space-between; align-items:center; gap:16px; }
+    header h1 { margin:0; font-size:17px; font-weight:600; }
+    .meta { font-size:12px; color:var(--muted); }
+    main { max-width:1200px; margin:20px auto; padding:0 20px; display:grid; grid-template-columns:1.5fr 1fr; gap:20px; }
+    @media (max-width:900px) { main { grid-template-columns:1fr; } }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .card h2 { margin:0; font-size:15px; font-weight:600; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; }
+    label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:4px; flex:1; min-width:120px; }
+    input, button { font:inherit; font-size:13px; padding:8px 10px; border-radius:6px; border:1px solid var(--border); }
+    button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; font-weight:500; }
+    button.secondary { background:#fff; color:var(--text); border-color:var(--border); }
+    #chatLog { min-height:300px; max-height:420px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; padding:12px; background:#fafbfc; display:flex; flex-direction:column; gap:10px; }
+    .msg { padding:10px 12px; border-radius:8px; max-width:92%; white-space:pre-wrap; font-size:13px; }
+    .msg.user { align-self:flex-end; background:var(--accent); color:#fff; }
+    .msg.bot { align-self:flex-start; background:#fff; border:1px solid var(--border); }
+    .msg.status { align-self:flex-start; background:var(--accent-soft); color:var(--accent); font-size:12px; padding:5px 10px; }
+    .msg.trace { align-self:flex-start; background:#f3f4f6; color:#374151; font-family:ui-monospace,monospace; font-size:11px; border-left:3px solid var(--warn); }
+    pre { margin:0; padding:10px; background:#f8fafc; border:1px solid var(--border); border-radius:6px; font-size:12px; overflow-x:auto; max-height:220px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; background:var(--accent-soft); color:var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>电商与内容运营 Agent 工作台</h1>
+      <div class="meta">基于 Argus 通用底座（LangGraph StateGraph + 广告法极限词/PIM标价/批量发布门禁 + EgressGate SSE）</div>
+    </div>
+    <div id="healthBadge" class="badge">正在连接...</div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>广告法与平台合规问答流（POST /ecom/chat/stream）</h2>
+      <div class="row">
+        <label>会话 ID <input id="sessionId" value="ecom-wb-1" /></label>
+        <label>运营人员 ID <input id="userId" value="op-1" /></label>
+      </div>
+      <div id="chatLog"></div>
+      <div class="row">
+        <input id="msgInput" style="flex:1" placeholder="试试：广告法极限词与变形词有什么规定？ / 批量全店发布需要什么审批？" />
+        <button id="sendBtn">发送（SSE）</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>运营负责人审批与审计面板（需 ECOM_ADMIN_TOKEN）</h2>
+      <label>X-Admin-Token <input id="adminToken" type="password" placeholder="对应环境变量 ECOM_ADMIN_TOKEN" /></label>
+      <div class="row">
+        <label>SKU <input id="skuId" value="SKU-1" /></label>
+        <label>待发布文案 <input id="copyText" value="纯棉透气 99 元" /></label>
+      </div>
+      <div class="row">
+        <button id="issueBtn">签发批量发布令牌</button>
+        <button id="auditBtn" class="secondary">校验 SHA-256 审计链</button>
+        <button id="rulesBtn" class="secondary">查看 YAML 规则</button>
+      </div>
+      <pre id="adminOutput">等待内容合规操作...</pre>
+    </section>
+  </main>
+
+  <script>
+    const chatLog = document.getElementById("chatLog");
+    const adminOut = document.getElementById("adminOutput");
+    const healthBadge = document.getElementById("healthBadge");
+    function appendMsg(cls, text) {
+      const div = document.createElement("div"); div.className = "msg " + cls; div.textContent = text;
+      chatLog.appendChild(div); chatLog.scrollTop = chatLog.scrollHeight;
+    }
+    async function loadHealth() {
+      try {
+        const d = await (await fetch("/ecom/health")).json();
+        healthBadge.textContent = `规则哈希 ${d.rule_config_hash} · 规范 ${d.policy_count} 条 · LLM ${d.llm_enabled ? "已接入" : "离线确定性"}`;
+      } catch { healthBadge.textContent = "服务未连接"; }
+    }
+    loadHealth();
+
+    document.getElementById("sendBtn").onclick = async () => {
+      const msg = document.getElementById("msgInput").value.trim();
+      if (!msg) return;
+      appendMsg("user", msg); document.getElementById("msgInput").value = "";
+      const headers = { "Content-Type": "application/json" };
+      const tok = document.getElementById("adminToken").value.trim();
+      if (tok) headers["X-Admin-Token"] = tok;
+      const resp = await fetch("/ecom/chat/stream", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          session_id: document.getElementById("sessionId").value.trim(),
+          user_id: document.getElementById("userId").value.trim(),
+          message: msg,
+        }),
+      });
+      const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
+      while (true) {
+        const { done, value } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split("\n\n"); buf = frames.pop();
+        for (const frame of frames) {
+          let ev = "message", data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trim();
+          }
+          if (ev === "status") { try { const o = JSON.parse(data); appendMsg("status", `[${o.node}] ${o.message}`); } catch { appendMsg("status", data); } }
+          else if (ev === "thought" || ev === "action") appendMsg("trace", `[ADMIN ${ev.toUpperCase()}] ${data}`);
+          else if (ev === "message") appendMsg("bot", data);
+        }
+      }
+    };
+
+    async function callAdmin(path, opts = {}) {
+      const tok = document.getElementById("adminToken").value.trim();
+      const resp = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Admin-Token": tok } });
+      adminOut.textContent = JSON.stringify({ status: resp.status, data: await resp.json() }, null, 2);
+    }
+    document.getElementById("issueBtn").onclick = () => callAdmin("/ecom/approvals/issue", {
+      method: "POST",
+      body: JSON.stringify({
+        sku: document.getElementById("skuId").value.trim(),
+        copy: document.getElementById("copyText").value.trim(),
+      }),
+    });
+    document.getElementById("auditBtn").onclick = () => callAdmin("/ecom/audit/verify");
+    document.getElementById("rulesBtn").onclick = () => callAdmin("/ecom/rules");
+  </script>
+</body>
+</html>

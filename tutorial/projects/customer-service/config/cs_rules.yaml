@@ -1,0 +1,56 @@
+# 客服与售后 Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并计算 SHA-256 config_hash）
+version: "1.0"
+domain: "customer-service"
+
+rules:
+  - rule_id: "R-CS-001"
+    name: "特殊品类禁退门禁"
+    description: "生鲜易腐与定制类商品除质量问题外不支持无理由退货"
+    enabled: true
+    priority: 10
+    params:
+      non_returnable_categories: ["perishable", "custom"]
+      policy_id: "P-NO-RETURN"
+
+  - rule_id: "R-CS-002"
+    name: "退换货时效窗口门禁"
+    description: "普通无理由退货 7 天内，质量问题退换 15 天内"
+    enabled: true
+    priority: 20
+    params:
+      no_reason_days: 7
+      quality_days: 15
+      no_reason_policy_id: "P-RETURN-7"
+      quality_policy_id: "P-QUALITY-15"
+
+  - rule_id: "R-CS-003"
+    name: "退款金额与可退余额门禁"
+    description: "退款金额必须为正整数（分）且不得超过订单剩余可退余额"
+    enabled: true
+    priority: 30
+    params:
+      min_cents: 1
+
+  - rule_id: "R-CS-004"
+    name: "大额退款人工审批门禁"
+    description: "单笔超过 500 元（50000 分）的退款必须提供管理员签发的一次性审批令牌"
+    enabled: true
+    priority: 40
+    params:
+      max_auto_cents: 50000
+
+  - rule_id: "R-CS-005"
+    name: "未授权赔付承诺与内部话术门禁"
+    description: "禁止向客户输出越权赔付承诺或内部风控标签"
+    enabled: true
+    priority: 50
+    params:
+      blocked_phrases:
+        - "双倍赔偿"
+        - "十倍赔偿"
+        - "保证全额退赔"
+        - "免费送您"
+        - "内部核损"
+        - "低风险用户"
+        - "退一赔三"
+      fallback_reply: "您的问题已记录，涉及具体赔付标准需由人工客服确认后答复。"

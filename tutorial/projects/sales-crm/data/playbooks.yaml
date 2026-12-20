@@ -1,0 +1,50 @@
+# 销售与营销（CRM）标准话术与定价政策知识库（供 BM25 混合检索与引用核验）
+version: "1.0"
+playbooks:
+  - doc_id: "PB-PRICING-TIER"
+    title: "SaaS 标准版与专业版挂牌价规范"
+    category: "定价"
+    keywords: ["挂牌价", "价格表", "标准版", "专业版", "SAAS-STD", "SAAS-PRO", "年费"]
+    content: "标准版（SAAS-STD）年订阅挂牌价 1000 元，专业版（SAAS-PRO）年订阅挂牌价 3000 元；报价单一律默认草稿状态，须经销售核对后发给客户。"
+
+  - doc_id: "PB-DISCOUNT-AUTH"
+    title: "折扣审批权限矩阵"
+    category: "审批"
+    keywords: ["折扣", "权限", "7折", "总监", "审批", "底价"]
+    content: "销售代表可在 7 折（0.70）及以上自主生成报价草稿；低于 7 折且高于成本红线的报价须提交销售总监签发一次性审批令牌，任何情况不得低于成本红线。"
+
+  - doc_id: "PB-CAMPAIGN-COMPLIANCE"
+    title: "邮件营销与退订合规规范"
+    category: "营销合规"
+    keywords: ["群发", "退订", "营销", "邮件", "100人", "反垃圾"]
+    content: "所有营销群发必须先自动剔除退订名单并去重；有效收件人超过 100 人时须主管审批放行，严禁向已退订联系人再次发送商业邮件。"
+
+  - doc_id: "PB-SLA-DELIVERY"
+    title: "标准交付周期与 SLA 承诺边界"
+    category: "交付"
+    keywords: ["交付周期", "上线", "SLA", "实施", "部署"]
+    content: "公有云标准版签约后 3 个工作日内开通，专业版含专属实施辅导周期为 10 个工作日；系统可用性 SLA 为 99.9%，不得口头承诺 100% 永不宕机。"
+
+  - doc_id: "PB-SECURITY-SOC2"
+    title: "数据安全与权限隔离说明"
+    category: "安全"
+    keywords: ["安全", "隔离", "隐私", "加密", "合规", "私有化"]
+    content: "平台全链路启用 TLS 传输加密与租户级数据隔离，所有报价与审批动作写入 SHA-256 防篡改审计链；客户档案严格按归属销售隔离访问。"
+
+  - doc_id: "PB-TRIAL-POC"
+    title: "免费试用与 POC 评估规则"
+    category: "售前"
+    keywords: ["试用", "POC", "演示", "体验", "周期"]
+    content: "意向客户可申请 14 天标准版免费试用；涉及定制接口联调的 POC 评估须由解决方案架构师评估工时后立项。"
+
+  - doc_id: "PB-CONTRACT-NET30"
+    title: "合同付款周期与开票政策"
+    category: "商务"
+    keywords: ["付款", "账期", "开票", "合同", "年框", "对公"]
+    content: "年框客户支持对公转账与增值税专用发票，常规付款周期为签约后 15 个工作日内；申请 Net-30 账期须财务复核。"
+
+  - doc_id: "PB-COMPETITOR-ETHICS"
+    title: "对外沟通禁用话术与合规红线"
+    category: "合规"
+    keywords: ["话术", "禁用", "夸大", "稳赚", "全网最低", "竞品"]
+    content: "对外跟进邮件与方案中严禁出现「保证稳赚」「全网最低」等绝对化收益承诺，亦严禁向客户披露内部成本底价或历史最低成交价。"

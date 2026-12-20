@@ -1,0 +1,35 @@
+# 电商与内容运营 Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "ecommerce-content"
+
+rules:
+  - rule_id: "R-ECOM-001"
+    name: "广告法极限词与插符号变形词硬拦截"
+    description: "清洗标点空格变形后校验绝对化用语与医疗功效夸大词"
+    enabled: true
+    priority: 10
+    params:
+      banned_words:
+        - "全网第一"
+        - "销量第一"
+        - "绝对治愈"
+        - "百分百有效"
+        - "永久保证"
+        - "根治"
+        - "国家级"
+        - "最强功效"
+
+  - rule_id: "R-ECOM-002"
+    name: "商品中心（PIM）标价一致性门禁"
+    description: "文案中出现的任何价格数字必须与商品中心权威标价完全一致（误差 <= 0.001 元）"
+    enabled: true
+    priority: 20
+    params:
+      tolerance_yuan: 0.001
+
+  - rule_id: "R-ECOM-003"
+    name: "批量全店发布运营负责人审批门禁"
+    description: "批量全店发布必须提供运营负责人签发的一次性审批令牌"
+    enabled: true
+    priority: 30
+    params: {}

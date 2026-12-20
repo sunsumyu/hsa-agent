@@ -1,0 +1,4 @@
+langgraph==1.2.10
+sqlglot==30.21.0
+fastapi==0.133.1
+pytest==9.1.1

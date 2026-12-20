@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>财务与审计 Agent 工作台 · Argus Core</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #e2e6ec;
+      --text: #1a202c;
+      --muted: #5a6577;
+      --accent: #7c2d12;
+      --accent-soft: #fff7ed;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+    .meta { font-size: 12px; color: var(--muted); }
+    main {
+      max-width: 1200px;
+      margin: 20px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 120px; }
+    input, button {
+      font: inherit;
+      font-size: 13px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; font-weight: 500; }
+    button.secondary { background: #fff; color: var(--text); border-color: var(--border); }
+    #chatLog {
+      min-height: 360px;
+      max-height: 480px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      background: #fafbfc;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg { padding: 10px 12px; border-radius: 8px; max-width: 92%; white-space: pre-wrap; font-size: 13px; }
+    .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+    .msg.bot { align-self: flex-start; background: #fff; border: 1px solid var(--border); }
+    .msg.status { align-self: flex-start; background: var(--accent-soft); color: var(--accent); font-size: 12px; padding: 5px 10px; }
+    .msg.trace { align-self: flex-start; background: #f3f4f6; color: #374151; font-family: ui-monospace, monospace; font-size: 11px; border-left: 3px solid var(--warn); }
+    pre {
+      margin: 0;
+      padding: 10px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+      overflow-x: auto;
+      max-height: 220px;
+    }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: var(--accent-soft); color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>财务与审计 Agent 工作台</h1>
+      <div class="meta">基于 Argus 通用底座（LangGraph StateGraph + BaseSymbolicGate + BaseRuleEngine + EgressGate SSE）</div>
+    </div>
+    <div id="healthBadge" class="badge">正在连接...</div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>确定性对账与制度问答流（POST /fin/chat/stream）</h2>
+      <div class="row">
+        <label>会话 ID <input id="sessionId" value="fin-wb-1" /></label>
+        <label>财务人员 ID <input id="userId" value="f1" /></label>
+        <label>批次 ID <input id="batchId" value="B-SAMPLE" /></label>
+        <label>审批令牌 <input id="confirmToken" placeholder="超额/缺附件批次必填" /></label>
+      </div>
+      <div id="chatLog"></div>
+      <div class="row">
+        <input id="msgInput" style="flex:1" placeholder="试试：帮我对账示例发票 / 请问报销单笔上限规则是什么？ / 校验审计哈希链" />
+        <button id="sendBtn">发送（SSE）</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>财务主管审批与内控审计面板（需 FIN_ADMIN_TOKEN）</h2>
+      <label>X-Admin-Token（填后 SSE 流将展示管理员级内部推演与工具追踪）
+        <input id="adminToken" type="password" placeholder="对应环境变量 FIN_ADMIN_TOKEN" />
+      </label>
+      <div class="row">
+        <label>待放行批次 ID <input id="approveBatch" value="B-BIG" /></label>
+      </div>
+      <div class="row">
+        <button id="issueBtn">签发一次性审批令牌</button>
+        <button id="auditBtn" class="secondary">校验 SHA-256 审计链</button>
+        <button id="rulesBtn" class="secondary">查看 YAML 规则</button>
+        <button id="daxpayBtn" class="secondary">Dax-Pay PG 渠道对账</button>
+        <button id="taBtn" class="secondary">TradingAgents 只读审计</button>
+      </div>
+      <pre id="adminOutput">等待财务内控操作...</pre>
+    </section>
+  </main>
+
+  <script>
+    const chatLog = document.getElementById("chatLog");
+    const adminOut = document.getElementById("adminOutput");
+    const healthBadge = document.getElementById("healthBadge");
+
+    function appendMsg(cls, text) {
+      const div = document.createElement("div");
+      div.className = "msg " + cls;
+      div.textContent = text;
+      chatLog.appendChild(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    async function loadHealth() {
+      try {
+        const r = await fetch("/fin/health");
+        const d = await r.json();
+        healthBadge.textContent = `规则哈希 ${d.rule_config_hash} · 制度 ${d.policy_count} 条 · LLM ${d.llm_enabled ? "已接入" : "离线确定性"}`;
+      } catch (e) {
+        healthBadge.textContent = "服务未连接";
+      }
+    }
+    loadHealth();
+
+    document.getElementById("sendBtn").onclick = async () => {
+      const msg = document.getElementById("msgInput").value.trim();
+      if (!msg) return;
+      appendMsg("user", msg);
+      document.getElementById("msgInput").value = "";
+
+      const headers = { "Content-Type": "application/json" };
+      const adminTok = document.getElementById("adminToken").value.trim();
+      if (adminTok) headers["X-Admin-Token"] = adminTok;
+
+      const resp = await fetch("/fin/chat/stream", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          session_id: document.getElementById("sessionId").value.trim(),
+          user_id: document.getElementById("userId").value.trim(),
+          message: msg,
+          batch_id: document.getElementById("batchId").value.trim(),
+          confirm_token: document.getElementById("confirmToken").value.trim(),
+        }),
+      });
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split("\n\n");
+        buf = frames.pop();
+        for (const frame of frames) {
+          let ev = "message", data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trim();
+          }
+          if (ev === "status") {
+            try { const o = JSON.parse(data); appendMsg("status", `[${o.node}] ${o.message}`); }
+            catch { appendMsg("status", data); }
+          } else if (ev === "thought" || ev === "action") {
+            appendMsg("trace", `[ADMIN ${ev.toUpperCase()}] ${data}`);
+          } else if (ev === "message") {
+            appendMsg("bot", data);
+          }
+        }
+      }
+    };
+
+    async function callAdmin(path, opts = {}) {
+      const tok = document.getElementById("adminToken").value.trim();
+      const resp = await fetch(path, {
+        ...opts,
+        headers: { "Content-Type": "application/json", "X-Admin-Token": tok, ...(opts.headers || {}) },
+      });
+      const data = await resp.json();
+      adminOut.textContent = JSON.stringify({ status: resp.status, data }, null, 2);
+      if (data.confirm_token) {
+        document.getElementById("confirmToken").value = data.confirm_token;
+      }
+    }
+
+    document.getElementById("issueBtn").onclick = () =>
+      callAdmin("/fin/approvals/issue", {
+        method: "POST",
+        body: JSON.stringify({ batch_id: document.getElementById("approveBatch").value.trim() }),
+      });
+    document.getElementById("auditBtn").onclick = () => callAdmin("/fin/audit/verify");
+    document.getElementById("rulesBtn").onclick = () => callAdmin("/fin/rules");
+    document.getElementById("daxpayBtn").onclick = () => callAdmin("/fin/daxpay/reconcile");
+    document.getElementById("taBtn").onclick = () => callAdmin("/fin/tradingagents/audit?sample_limit=200");
+  </script>
+</body>
+</html>

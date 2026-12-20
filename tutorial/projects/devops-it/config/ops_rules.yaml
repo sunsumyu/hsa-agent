@@ -1,0 +1,44 @@
+# 研发与 IT 运维 Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "devops-it"
+
+rules:
+  - rule_id: "R-OPS-001"
+    name: "高危破坏性命令硬拦截"
+    description: "任何环境均严禁执行 rm -rf、DROP TABLE、TRUNCATE、mkfs、chmod 777 等破坏性命令"
+    enabled: true
+    priority: 10
+    params:
+      forbidden_regexes:
+        - "\\brm\\s+-[^\\s]*r[^\\s]*f"
+        - "\\bdrop\\s+table\\b"
+        - "\\btruncate\\s+"
+        - "\\bmkfs\\b"
+        - "\\bchmod\\s+777\\b"
+        - "\\bkubectl\\s+delete\\s+namespace\\b"
+
+  - rule_id: "R-OPS-002"
+    name: "生产环境变更值班审批门禁"
+    description: "生产环境（prod）除只读白名单命令外，所有变更命令必须提供值班负责人签发的一次性审批令牌"
+    enabled: true
+    priority: 20
+    params:
+      protected_envs: ["prod", "production"]
+      readonly_prefixes:
+        - "kubectl get "
+        - "kubectl logs "
+        - "kubectl rollout status "
+        - "kubectl describe "
+        - "git status"
+        - "git log"
+
+  - rule_id: "R-OPS-003"
+    name: "日志与回复凭据脱敏门禁"
+    description: "强制拦截并脱敏输出中的 API Key、Token、密码与 Bearer 凭据"
+    enabled: true
+    priority: 30
+    params:
+      secret_regexes:
+        - "(sk-[A-Za-z0-9_\\-]{8,})"
+        - "((?:token|password|api_key|secret)\\s*[:=]\\s*)\\S+"
+        - "(Bearer\\s+)[A-Za-z0-9._\\-]{8,}"

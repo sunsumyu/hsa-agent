@@ -1,0 +1,38 @@
+# 财务与审计制度知识库（供 BM25 混合检索与引用核验）
+version: "1.0"
+policies:
+  - doc_id: "FIN-THRESHOLD-5000"
+    title: "单笔报销额度与复核上限制度"
+    category: "费用报销"
+    keywords: ["上限", "单笔", "5000", "阈值", "额度", "规则", "复核"]
+    content: "当前报销规则：期望抬头「示例科技有限公司」，单笔超 5000 元（500000 分）或差旅缺少审批单号转财务人工复核，重复发票号金额冲突直接阻断。"
+
+  - doc_id: "FIN-TITLE-CHECK"
+    title: "增值税发票抬头核验规范"
+    category: "发票合规"
+    keywords: ["抬头", "发票", "税号", "公司名称", "阻断"]
+    content: "所有报销发票抬头必须与「示例科技有限公司」完全一致；抬头不符或个人抬头发票一律由系统直接阻断自动入账。"
+
+  - doc_id: "FIN-TRAVEL-REF"
+    title: "差旅费用审批单号绑定规范"
+    category: "差旅管理"
+    keywords: ["差旅", "出差", "审批单号", "附件", "机票", "酒店"]
+    content: "差旅类费用（机票、高铁、酒店住宿）必须填写有效出差审批单号（approval_ref），缺失审批单号的报销单自动转人工复核。"
+
+  - doc_id: "FIN-DEDUP-SUMMARY"
+    title: "确定性对账与汇总尾行剥离规范"
+    category: "财务对账"
+    keywords: ["对账", "汇总", "去重", "重复发票", "整数分", "精度"]
+    content: "对账金额全程以整数分（cents）核算，严禁浮点数误差或由模型估算总额；系统自动剥离 summary 汇总尾行并拦截重复发票号金额冲突。"
+
+  - doc_id: "FIN-AUDIT-CHAIN"
+    title: "防篡改 SHA-256 审计链归档制度"
+    category: "内控审计"
+    keywords: ["审计", "哈希链", "防篡改", "日志", "留痕", "校验"]
+    content: "每次批次对账、审批放行与拦截均写入带前驱哈希的 SQLite 审计链，管理员可随时调用 /fin/audit/verify 校验整链完整性。"
+
+  - doc_id: "FIN-BATCH-TOKEN"
+    title: "大额/待复核批次一次性审批令牌规范"
+    category: "审批权限"
+    keywords: ["审批", "令牌", "主管", "入账", "重放"]
+    content: "待人工复核批次须由财务主管签发绑定 batch_id 的一次性审批令牌，令牌核销后即刻作废，严禁跨批次或重复使用。"

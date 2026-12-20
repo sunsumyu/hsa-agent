@@ -1,0 +1,6 @@
+invoice_id,kind,cents,note
+F-1001,detail,1400,差旅车票
+F-1001,detail,1400,重复录入同金额
+F-1002,detail,700,办公用品
+F-1003,detail,1120,餐饮招待
+TOTAL,summary,3220,表格末尾汇总行

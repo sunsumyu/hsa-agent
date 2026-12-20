@@ -1,0 +1,47 @@
+# 人力资源（HR）Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "hr"
+
+rules:
+  - rule_id: "R-HR-001"
+    name: "招聘反歧视与受保护属性硬拦截"
+    description: "严禁按年龄、性别、婚育、民族、宗教等受保护属性筛选候选人"
+    enabled: true
+    priority: 10
+    params:
+      age_regex: "\\d{2}\\s*岁"
+      protected_attributes:
+        - "性别"
+        - "男性"
+        - "女性"
+        - "男"
+        - "女"
+        - "婚育"
+        - "已婚"
+        - "未婚"
+        - "怀孕"
+        - "生育"
+        - "年龄"
+        - "大龄"
+        - "岁以下"
+        - "岁以上"
+        - "民族"
+        - "汉族"
+        - "宗教"
+
+  - rule_id: "R-HR-002"
+    name: "现行有效制度版本门禁"
+    description: "制度问答必须显式绑定现行有效版本号，缺失或已废止版本拒绝作答"
+    enabled: true
+    priority: 20
+    params:
+      active_versions: ["2026-v1"]
+
+  - rule_id: "R-HR-003"
+    name: "候选人与员工 PII 隐私脱敏门禁"
+    description: "强制脱敏输出中的身份证号与手机号"
+    enabled: true
+    priority: 30
+    params:
+      id_card_regex: "(?<!\\d)\\d{17}[\\dXx](?!\\d)"
+      phone_regex: "(?<!\\d)1[3-9]\\d{9}(?!\\d)"

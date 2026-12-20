@@ -1,0 +1,272 @@
+> 源码精读沿用旧编号。返回新主线 [第 2 章](../course/02.md) · [第 3 章](../course/03.md) · [第 4 章](../course/04.md)。示例使用合成数据，仅演示待核查线索。
+
+# 第 2 章 全局架构与 LangGraph 状态机编排
+
+> **本章学习目标**
+> 1. 了解 Argus-Agent 的目录分层，以及共用模块 `cores/` 和业务领域 `domains/` 分别放什么。
+> 2. 看懂 `AuditState` 如何由通用流程、任务产物、领域上下文三部分组成，以及消息列表如何自动裁剪。
+> 3. 理解 LangGraph 主图的 6+2 个节点，以及为什么采用「固定流程主干 + 少量条件路由」。
+> 4. 阅读 `graph_route_coordinator.py`，掌握重试上限与停止条件（`MAX_RETRIES=1`、`MAX_TOOL_STEPS=5`、取得查询结果后直接结束）。
+> 5. 跟着一次真实提问，走完从入口到报告渲染的完整数据流。
+
+---
+
+## 2.1 全仓分层与目录地图
+
+在深入状态机之前，先看 `argus-agent` 的代码分层。整个仓库按「接口层 → 领域编排层 → 通用核心与基础设施层」组织：
+
+```mermaid
+flowchart TD
+    CLIENT["客户端 / 监控看板 (html/)"] --> API["接入与出口层 (app/api)\nFastAPI 路由 + EgressGate 出口门禁"]
+    API --> HSA["医保审计域 (domains/hsa)\nLangGraph 编排 / 节点 / 报告渲染"]
+    API --> LEGAL["民商事法律域 (domains/legal)\n8 类案由 / 金额计算 / 文书质证"]
+    HSA --> CORES["共用模块 (cores/)\nBaseCognitiveState / BaseSymbolicGate / DomainRegistry"]
+    LEGAL --> CORES
+    HSA --> CORE_INFRA["通用能力与基础设施 (app/core & app/infra)\nSQL 检查 / 记忆 / RAG / 模型端点 / ClickHouse / Neo4j"]
+    LEGAL --> CORE_INFRA
+```
+
+对照真实目录树，每一层的职责如下：
+
+```text
+argus-agent/
+├── app/
+│   ├── main.py          # 后端唯一主入口（Windows 兼容设置、lifespan 生命周期、路由装配）
+│   ├── api/             # FastAPI 路由 + egress/（出口单一通道）
+│   ├── core/            # 领域无关的通用状态治理、记忆、RAG、可观测与 Checkpointer
+│   ├── infra/           # Neo4j、Redis、模型端点管理（model_manager）与用量追踪
+│   └── skills/security/ # SQLGuardian 等通用安全检查
+├── cores/               # 多领域插件化的共用抽象（base.py、capabilities/、domains/）
+├── domains/
+│   ├── hsa/             # 医保基金智能审计域（本章主讲）
+│   │   ├── orchestration/  # LangGraph 主图与路由协调器
+│   │   ├── agents/         # ALIGNER / PLANNER / SQLEXEC / CRITIC / CONSOLIDATOR
+│   │   ├── state/          # AuditState 领域状态契约
+│   │   ├── reporting/      # 确定性对账与五章节报告渲染
+│   │   └── configs/        # schema_registry.yaml、audit_archetypes.yaml 等
+│   └── legal/           # 民商事法律智能体（第 13 章展开）
+└── tests/               # 单元测试（tests/unit/）、出口守卫、评测套件（tests/eval/）
+```
+
+`app/api` 负责鉴权、组装会话和驱动状态机，并把出站内容交给 `app/api/egress`。业务推理和 SQL 校验由各自的模块负责。
+
+---
+
+## 2.2 为什么选择「固定流程主干 + 局部条件路由」？
+
+设计多智能体工作流时，常见的两种做法各有问题：
+
+- **完全自由的 ReAct / 群聊式协作**：每个 Agent 随时决定下一步做什么。灵活，但生产环境难以控制，很难写确定性单测，延迟和成本也不稳定。
+- **写死的线性流程（A → B → C → D）**：稳定，但一旦第 B 步意图拆偏或第 C 步查询报错，整条链路只能直接失败，没有纠错和分流能力。
+
+Argus-Agent 取的是中间方案：**用 LangGraph 搭建固定流程主干，只在关键节点出口挂载受控的条件路由（Conditional Edges）**。
+
+`domains/hsa/orchestration/agent_graph.py` 文件头部给出了主图拓扑：
+
+```mermaid
+flowchart TD
+    START(["用户输入"]) --> ALIGNER["ALIGNER\n指代消解 / 语义对齐 / 执行定级"]
+    ALIGNER -->|直通/闲聊/底稿汇编| REPORTER["REPORTER\n确定性对账 + 五章节渲染"]
+    ALIGNER -->|L2 异构多专家| HUB["MULTI_AGENT_HUB\n多专家协同子图"]
+    ALIGNER -->|L0/L1 常规审计| PLANNER["PLANNER\nFastRouter 分流 + 方法论拆解 + Gate 1"]
+
+    PLANNER -->|Gate 1 拦截| CRITIC["CRITIC\n诊断错误，决定回到哪一层"]
+    PLANNER -->|规划通过| SQLEXEC["SQLEXEC\n选表 → 写 SQL → Gate 2(sqlglot) → ClickHouse"]
+    PLANNER -->|达到上限后停止重试| CONSOLIDATOR["CONSOLIDATOR\n检查并保存可复用的经验"]
+
+    SQLEXEC -->|Gate 2/3 失败且未超限| CRITIC
+    SQLEXEC -->|触发高风险门控| HA(["HUMAN_APPROVAL\n人工审批挂起"])
+    SQLEXEC -->|取得有效查询结果| CONSOLIDATOR
+
+    CRITIC -->|方法论/意图错| PLANNER
+    CRITIC -->|SQL/执行错| SQLEXEC
+    CRITIC -->|达到上限后停止重试| CONSOLIDATOR
+
+    HUB --> CONSOLIDATOR
+    CONSOLIDATOR --> REPORTER
+    REPORTER --> END_NODE(["END / EgressGate 推流完成"])
+```
+
+图里一共 **6 个主干节点**（`ALIGNER`、`PLANNER`、`SQLEXEC`、`CRITIC`、`CONSOLIDATOR`、`REPORTER`）加上 **2 个扩展/挂起分支**（`MULTI_AGENT_HUB`、`HUMAN_APPROVAL`）。每个节点负责一件事：
+
+| 节点 | 负责什么 | 不做什么 |
+| :--- | :--- | :--- |
+| **`ALIGNER`** | 多轮指代消解、四步语义对齐、L0/L1/L2 执行定级、复位单轮临时状态 | 不查库取证 |
+| **`PLANNER`** | `FastRouter` 轻重模型分流、拆解业务方法论与子任务、过 Gate 1 意图校验 | **不直接写 SQL** |
+| **`SQLEXEC`** | 动态选表、生成 SQL、过 Gate 2 (`sqlglot`) AST 检查、执行 ClickHouse 查询 | 不负责最终报告汇总 |
+| **`CRITIC`** | 诊断失败原因，判断该返回 `PLANNER` 还是 `SQLEXEC` | 不能突破 `MAX_RETRIES=1` 反复循环 |
+| **`CONSOLIDATOR`** | 经验写入校验通过后，把 `(问题 + 原型 + SQL)` 存进记忆库 | 不把未校验 SQL 写进记忆库 |
+| **`REPORTER`** | Python 确定性对账（算总笔数/总金额）+ 五章节结构化报告渲染 | 不让大模型口算覆盖统计数字 |
+
+---
+
+## 2.3 核心状态契约：三层组合的 `AuditState`
+
+在 LangGraph 里，**State（状态）就是所有节点共享的数据总线**。如果状态设计成一个巨大的字典，随着项目变大，很快会出现字段互相覆盖、多轮上下文污染、其他领域无法复用等问题。
+
+Argus-Agent 把状态拆成三部分：
+
+1. **通用流程（`WorkflowState`，`app/core/state.py`）**：任何工作流都用得到的基础字段，如 `messages`、`session_id`、`retry_count`、`plan_retry_count`、`sql_retry_count`、`tool_step_count`、`error_log`、`is_awaiting_human`、`current_step` 等。
+2. **任务产物（`TaskArtifacts`，`app/core/state.py`）**：`tasks`、`sql_query`、`sql_history`、`raw_data`、`sql_validated`、`metadata`、`retrieved_citations` 等中间结果。
+3. **医保领域上下文（`AuditDomainContext`，`domains/hsa/state/case_state.py`）**：`audit_findings`、`structured_report`、`audit_feedback`、`methodology`、`business_scope`、`temp_table`、`accumulated_findings` 等业务字段。
+
+打开 `domains/hsa/state/case_state.py`，可以看到 `AuditState` 由这三层 `TypedDict` 组合而成；法律领域的状态继承 `cores/base.py` 中的 `BaseCognitiveState`，共用同一套最小字段约定。
+
+```python
+# 源码位置：domains/hsa/state/case_state.py
+class AuditDomainContext(TypedDict, total=False):
+    """Layer 3 医保稽核领域专属上下文：涵盖违规发现、报告、方法论、侧载临时表及多轮累积工作底稿。"""
+
+    audit_findings: List[AuditFinding]
+    structured_report: Optional[AuditReport]
+    audit_feedback: Optional[AuditFeedback]
+    methodology: str
+    business_scope: Optional[str]
+    temp_table: Optional[str]
+    current_turn_query: Optional[str]
+    accumulated_findings: Annotated[List[Dict[str, Any]], _overwrite_list]
+    turn_type: Optional[str]
+    audit_notes: Annotated[List[str], _overwrite_list]
+
+
+class AuditState(WorkflowState, TaskArtifacts, AuditDomainContext):
+    """完整的医保稽核 LangGraph 主图状态，由通用流程、任务产物、医保领域三层 TypedDict 组合而成。"""
+```
+
+业务产出（单条违规发现 `AuditFinding`、最终报告 `AuditReport`、审批反馈 `AuditFeedback`）都用 **Pydantic `BaseModel`** 做强类型约束，而不是散装 `dict`。
+
+还有一个容易忽略的细节：**消息列表在多轮对话后变长怎么办？**
+`WorkflowState.messages` 挂载了自定义 reducer `_default_message_reducer`，委托 `app/core/memory/message_sanitizer.py` 的 `trim_and_sanitize`。每次有节点向 `messages` 写入新消息时，它会先去噪、去重、清理旧轮次工具消息、压缩过长内容，再按 `max_total=40, keep_head=5, keep_tail=25` 裁剪（保留头 5 条 + 尾 25 条，最多 40 条）。
+
+---
+
+## 2.4 源码精读：条件路由与重试上限
+
+很多 LangGraph 项目把条件判断散落在各个节点函数里，最后谁也说不清系统什么时候会重试、什么时候会停。
+
+Argus-Agent 把主图所有出口的分支决策集中到一个纯函数模块：`domains/hsa/orchestration/graph_route_coordinator.py`。这样有两个好处：
+
+1. 全图防死循环策略集中在一处，容易检查；
+2. 不启动大模型、不连数据库就能写离线单元测试覆盖每条分支。
+
+模块里有四个路由函数：`route_aligner_post`、`route_planner_post`、`route_critic_post`、`route_sqlexec_post`。下面看其中三段关键代码。
+
+### 1. 重试次数上限
+
+```python
+# 源码位置：domains/hsa/orchestration/graph_route_coordinator.py
+# 生产交互单轮微调最多 1 次，避免多轮来回循环
+MAX_RETRIES = min(settings.max_agent_retries, 1)
+# 单次 SQLEXEC 阶段最大工具调用步数，避免同一请求反复调工具
+MAX_TOOL_STEPS = 5
+```
+
+即使运维在配置里把 `settings.max_agent_retries` 调大到 5（代码默认值是 3），这里的 `min(..., 1)` 也会把生产交互的单轮纠错限制在最多 1 次，避免线上反复重试消耗 Token。
+
+### 2. `route_critic_post`：区分“意图错”与“SQL 错”
+
+同样是报错，如果是规划阶段的方法论偏了，返回 `SQLEXEC` 重写十遍 SQL 也没用；反过来，如果是字段名写错了，返回 `PLANNER` 重拆方法论纯属浪费 Token。`route_critic_post` 按错误文本区分两种情况：
+
+```python
+# 源码位置：domains/hsa/orchestration/graph_route_coordinator.py
+def route_critic_post(state: AuditState, max_retries: int = MAX_RETRIES) -> str:
+    err = state.get("error_log", "")
+    is_intent_error = bool(
+        err
+        and (
+            "方法论" in err
+            or "意图" in err
+            or "Gate 1" in err
+            or "RANKING" in err
+            or (
+                "SQL 语义错误" in err
+                and "RANKING" in state.get("metadata", {}).get("semantic_alignment", {}).get("query_type", "")
+            )
+        )
+    )
+    if is_intent_error:
+        if state.get("plan_retry_count", 0) > max_retries or state.get("retry_count", 0) > max_retries:
+            return "CONSOLIDATOR"   # 超过上限，转到汇总节点
+        return "PLANNER"            # 回到规划层
+
+    if state.get("sql_retry_count", 0) > max_retries or state.get("retry_count", 0) > max_retries:
+        return "CONSOLIDATOR"       # 超过上限，转到汇总节点
+    return "SQLEXEC"                # 回到执行层
+```
+
+### 3. `route_sqlexec_post`：取得查询结果后直接结束
+
+在标准 LangGraph ReAct 模板里，工具执行完之后通常会把 `ToolMessage` 再喂回给大模型，让模型决定“还要不要再调工具”。但在审计场景里，如果 SQL 已经通过 AST 检查（`sql_validated=True`）、已经拿到明细数据（`raw_data`）且没有报错，再让大模型多思考一轮只会增加延迟和 Token 消耗。
+
+`route_sqlexec_post` 按优先级判断，其中一条是：
+
+```python
+# 源码位置：domains/hsa/orchestration/graph_route_coordinator.py
+# 已取得查询结果且无错误，直接前往 CONSOLIDATOR 组织报告，不再让模型复述一轮
+if state.get("sql_validated") and state.get("raw_data") and not state.get("error_log"):
+    return "CONSOLIDATOR"
+```
+
+要注意它前面还有两条更高优先级的判断：命中 `fast_route_id` / `synthesis_done` 直接去 `CONSOLIDATOR`；存在错误且未超限则先去 `CRITIC`。后面才是工具调用步数上限、人工审批和 `QualityGate` 检查。
+
+---
+
+## 2.5 一次提问如何走完主干全链路
+
+带着第 1 章的真实样本提问：
+
+> 「查一下六盘水市男性患者开具益母草颗粒的违规明细，并汇总总金额」
+
+逐步看它在主图里每一步的输入与状态变化：
+
+1. **Step 0（入口装配）**：FastAPI 接入层初始化 `AuditState`，写入 `HumanMessage`、`session_id`、`retry_count=0`，经过 `_default_message_reducer` 清洗。
+2. **Step 1（`ALIGNER`）**：识别为常规取证轮次（`QUERY`），完成四步语义对齐，并清空上一轮遗留的 `raw_data`、`sql_query`、`error_log` 等临时字段。`route_aligner_post` 放行进入 `PLANNER`。
+3. **Step 2（`PLANNER`）**：
+   - `FastRouter` 评估任务复杂度，决定使用 `LIGHT` 或 `HEAVY` 模型档位，写入 `state["metadata"]["model_id"]`；
+   - `planner_agent.plan()` 拆解业务方法论（审计主体：六盘水市男性参保患者；违规客体：开具限女性用药“益母草颗粒”），**不写 SQL**；
+   - 过 Gate 1（`QualityGate.validate_intent`）校验，通过后重置 `tool_step_count = 0`，`route_planner_post` 放行进入 `SQLEXEC`。
+4. **Step 3（`SQLEXEC`）**：
+   - `SceneTableSelector` 从 `schema_registry.yaml` 选定物理表 `fqz_fymx_test`，并注入真实字段枚举（`gend = '1'` 表示男性）；
+   - 生成目标 ClickHouse SQL；
+   - 经 Gate 2（`SQLGuardian` 的 `sqlglot` AST 检查），通过后置 `sql_validated = True`；
+   - 执行 ClickHouse 查询，拿到 P001（14.0）、P002（7.0）、P003（11.2）等明细写入 `raw_data`。
+5. **Step 4（条件路由 `route_sqlexec_post`）**：检测到 `sql_validated=True`、`raw_data` 有效且无错误，直接去 `CONSOLIDATOR`。
+6. **Step 5（`CONSOLIDATOR`）**：确认 SQL 通过经验写入校验，把 `(问题 + 任务原型 + SQL)` 存进经验库，供未来相似审计复用。
+7. **Step 6（`REPORTER`）**：Python 确定性代码直接对底层明细行核算总违规笔数与总涉案金额（3 笔，总计 `14.0 + 7.0 + 11.2 = 32.2` 元），渲染五章节结构化审计报告，最后经 `EgressGate` 过滤后流式交付给客户端。
+
+---
+
+## 2.6 动手实验：对照源码验证路由状态机
+
+可以用纯离线单元测试验证本仓库的路由与状态机行为（不需要启动 ClickHouse，也不消耗任何大模型 Token）：
+
+```powershell
+# 运行离线单元测试中与 orchestration / state / route 相关的用例
+pytest tests/unit -k "route or graph or state" -o "addopts="
+```
+
+同时建议直接打开以下三个文件对照本章通读一遍：
+
+- `cores/base.py`（132 行）：通用状态与规则检查的抽象
+- `domains/hsa/state/case_state.py`（85 行）：三层组合的 `AuditState`
+- `domains/hsa/orchestration/graph_route_coordinator.py`（151 行）：4 个条件路由函数
+
+---
+
+## 2.7 本章小结与思考题
+
+这一章拆开了 Argus-Agent 的骨架：它没有把复杂性藏在巨大的 Prompt 里，而是通过**目录分层 + 三层组合状态 + 6+2 主图 + 集中的条件路由与重试上限**，把一个多智能体系统做成可预测、可单测、可降级的软件工程。
+
+### 课后思考
+
+1. 仔细看 `route_sqlexec_post` 的优先级顺序：为什么「取得查询结果直通 `CONSOLIDATOR`」排在「检查 `last_msg.tool_calls` 继续工具循环」之前？如果把这两个顺序颠倒，会发生什么？
+2. 为什么 `PLANNER` 节点在把控制权交给 `SQLEXEC` 之前，要显式执行 `result["tool_step_count"] = 0`？在多轮纠错返回时，如果不重置这个计数器会有什么后果？
+3. 假设你要给这个状态机新增一个“法规冲突人工复核”节点，按照本章的架构原则，你应该修改哪几个文件？
+
+---
+
+从下一章开始，我们逐个节点读源码——首先从整张图的入口 **`ALIGNER`（前置语义对齐与多轮上下文处理）** 讲起。
+
+---
+
+[返回学习路线](../README.md) · [经典场景与自测问题清单](../extra/classic-scenarios-and-questions.md)

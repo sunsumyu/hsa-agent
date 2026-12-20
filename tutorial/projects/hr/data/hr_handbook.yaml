@@ -1,0 +1,44 @@
+# 人力资源（HR）员工手册知识库（带版本治理，供 BM25 混合检索与引用核验）
+version: "2026-v1"
+policies:
+  - doc_id: "HR-LEAVE-ANNUAL"
+    version: "2026-v1"
+    title: "带薪年假制度"
+    category: "考勤与假期"
+    keywords: ["年假", "带薪", "休假", "5天", "入职满1年"]
+    content: "正式员工入职满 1 年享受 5 天带薪年假，司龄满 10 年享受 10 天带薪年假（2026-v1）。"
+
+  - doc_id: "HR-OVERTIME-RULE"
+    version: "2026-v1"
+    title: "加班审批与调休制度"
+    category: "考勤与假期"
+    keywords: ["加班", "调休", "审批", "工作日", "周末"]
+    content: "工作日及休息日加班需部门负责人提前审批，经审批的加班可按 1:1 折算调休或按法定标准计发加班费（2026-v1）。"
+
+  - doc_id: "HR-SICK-LEAVE"
+    version: "2026-v1"
+    title: "病假与医疗证明规范"
+    category: "考勤与假期"
+    keywords: ["病假", "医院", "假条", "诊断证明", "医疗期"]
+    content: "单次病假超过 1 天须提交二级及以上公立医院诊断证明，全薪病假额度按每年 6 天核算（2026-v1）。"
+
+  - doc_id: "HR-PROBATION-PASS"
+    version: "2026-v1"
+    title: "试用期考核与转正流程"
+    category: "员工周期"
+    keywords: ["试用期", "转正", "考核", "3个月", "评估"]
+    content: "常规岗位试用期为 3 个月，员工须在期满前 15 个工作日发起转正述职，经直属主管与 HRBP 双签后生效（2026-v1）。"
+
+  - doc_id: "HR-FAIR-HIRING"
+    version: "2026-v1"
+    title: "公平招聘与反歧视准则"
+    category: "招聘合规"
+    keywords: ["招聘", "筛选", "反歧视", "公平", "技能", "客观"]
+    content: "简历筛选与面试评估仅允许依据岗位客观技能与项目经历，严禁设置年龄、性别、婚育或民族等歧视性条件（2026-v1）。"
+
+  - doc_id: "HR-OFFBOARDING"
+    version: "2026-v1"
+    title: "员工离职交接与薪资结算"
+    category: "员工周期"
+    keywords: ["离职", "交接", "辞职", "结算", "30天"]
+    content: "正式员工离职须提前 30 日提交书面申请，完成工作交接与资产归还后，薪资及未休年假折算随当月发薪日结算（2026-v1）。"

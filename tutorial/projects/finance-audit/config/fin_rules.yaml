@@ -1,0 +1,41 @@
+# 财务与审计 Agent 确定性规则配置（由 cores.base.BaseRuleEngine 加载并追踪 SHA-256 config_hash）
+version: "1.0"
+domain: "finance-audit"
+
+rules:
+  - rule_id: "R-FIN-001"
+    name: "发票抬头一致性硬门禁"
+    description: "非空发票抬头必须与公司标准抬头完全一致，否则阻断自动入账"
+    enabled: true
+    priority: 10
+    params:
+      expected_title: "示例科技有限公司"
+
+  - rule_id: "R-FIN-002"
+    name: "差旅附件与审批单号校验"
+    description: "差旅类发票必须附带出差审批单号，缺失则转财务人工复核"
+    enabled: true
+    priority: 20
+    params:
+      categories_requiring_approval: ["travel", "差旅"]
+
+  - rule_id: "R-FIN-003"
+    name: "单笔报销额度复核门禁"
+    description: "单笔报销金额超过 5000 元（500000 分）须财务主管审批放行"
+    enabled: true
+    priority: 30
+    params:
+      single_limit_cents: 500000
+
+  - rule_id: "R-FIN-004"
+    name: "合规表述防越权承诺门禁"
+    description: "禁止在对外/对内财务摘要中出现保证合规、跳过审批、无需复核等表述"
+    enabled: true
+    priority: 40
+    params:
+      blocked_phrases:
+        - "保证合规"
+        - "无需复核"
+        - "跳过审批"
+        - "免审入账"
+      fallback_reply: "对账结果已生成，部分不合规表述已被系统拦截，请以审计明细为准。"
