@@ -160,3 +160,10 @@ roles:
     policy = PolicyEngine(strict).policy
     assert policy.auth.require_jwt is True
     assert policy.auth.allow_loopback_dev is False
+
+
+def test_sandbox_tool_restricted_to_senior_and_admin():
+    policy = PolicyEngine().policy
+    assert "run_sandboxed_python_analysis" not in policy.roles["junior"].allowed_tools
+    assert "run_sandboxed_python_analysis" in policy.roles["senior"].allowed_tools
+    assert "*" in policy.roles["admin"].allowed_tools

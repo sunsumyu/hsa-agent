@@ -33,6 +33,7 @@ roles:
       - "query_law_database"
       - "query_knowledge_base"
       - "run_anomaly_detection"
+      - "run_sandboxed_python_analysis"
       - "federated_graph_sideloader"
       - "execute_audit_sql"
       - "write_audit_note"
