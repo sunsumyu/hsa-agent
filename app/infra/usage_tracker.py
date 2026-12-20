@@ -24,6 +24,7 @@ from app.core.schemas import ModelConfig, UsageStats, RoleConfigV2
 from app.infra.usage_window_tracker import UsageWindowTracker
 from app.infra.model_health_governor import ModelHealthGovernor
 from app.infra.routing_observability import RoutingObservabilityTracker
+from app.infra.usage_reporter import build_governance_snapshot, build_realtime_metrics
 
 
 class UsageTracker:
@@ -415,113 +416,43 @@ class UsageTracker:
 
     def get_governance_snapshot(self) -> Dict[str, Any]:
         """实时算力消耗与治理快照数据"""
-        nodes = []
-        total_tokens = 0
-        total_cost = 0.0
-
-        # 锁内取共享 dict 快照, 重计算在锁外; 避免迭代期间被写路径并发改写
         with self._lock:
             usage_snapshot = dict(self.stats.daily_usage)
             requests_snapshot = dict(self.stats.daily_requests)
             total_snapshot = dict(self.stats.total_usage)
             blacklist_snapshot = dict(self.stats.blacklist_expiry)
-
-        for model_id, cfg in self.model_configs.items():
-            daily_tokens = usage_snapshot.get(model_id, 0)
-            daily_requests = requests_snapshot.get(model_id, 0)
-            total_tokens_all = total_snapshot.get(model_id, 0)
-            stability = self.get_stability_score(model_id)
-            avg_latency = self.get_avg_latency(model_id)
-
-            i_tokens = int(daily_tokens * 0.6)
-            o_tokens = daily_tokens - i_tokens
-            cost = (i_tokens / 1000) * cfg.input_cost_1k + (o_tokens / 1000) * cfg.output_cost_1k
-
-            is_blacklisted = not cfg.is_active or (
-                model_id in blacklist_snapshot and time.time() < blacklist_snapshot.get(model_id, 0)
-            )
-            status = "BLACKLISTED" if is_blacklisted else ("ACTIVE" if daily_requests > 0 else "STANDBY")
-
-            nodes.append({
-                "id": model_id,
-                "provider": self.infer_provider(model_id, getattr(cfg, "api_key_env", "")),
-                "tier": cfg.priority if hasattr(cfg, "priority") else 1,
-                "weight": getattr(cfg, "weight", 100),
-                "status": status,
-                "daily_tokens": daily_tokens,
-                "daily_requests": daily_requests,
-                "total_tokens": total_tokens_all,
-                "daily_quota": cfg.daily_quota,
-                "quota_pct": round(daily_tokens / cfg.daily_quota * 100, 1) if cfg.daily_quota else 0,
-                "cost_usd": round(cost, 4),
-                "stability": round(stability * 100),
-                "avg_latency_ms": round(avg_latency),
-                "burnout_rounds": self.get_burnout_prediction(model_id),
-                "last_error": cfg.last_error,
-            })
-            total_tokens += daily_tokens
-            total_cost += cost
-
-        nodes.sort(key=lambda x: x["daily_tokens"], reverse=True)
-
-        return {
-            "timestamp": datetime.now().isoformat(),
-            "today": self.stats.today,
-            "total_daily_tokens": total_tokens,
-            "total_daily_cost_usd": round(total_cost, 4),
-            "active_nodes": sum(1 for n in nodes if n["status"] == "ACTIVE"),
-            "blacklisted_nodes": sum(1 for n in nodes if n["status"] == "BLACKLISTED"),
-            "nodes": nodes,
-            "routing_observability": self.get_routing_observability_snapshot(),
-        }
+            routing_obs = self._routing_obs.snapshot()
+        return build_governance_snapshot(
+            today=self.stats.today,
+            model_configs=self.model_configs,
+            usage_snapshot=usage_snapshot,
+            requests_snapshot=requests_snapshot,
+            total_snapshot=total_snapshot,
+            blacklist_snapshot=blacklist_snapshot,
+            routing_observability=routing_obs,
+            infer_provider=self.infer_provider,
+            get_stability_score=self.get_stability_score,
+            get_avg_latency=self.get_avg_latency,
+            get_burnout_prediction=self.get_burnout_prediction,
+        )
 
     def get_realtime_metrics(self) -> Dict[str, Any]:
         """实时 Token 消耗与成本细分指标"""
-        # 锁内取共享 dict 快照, 避免末尾 sum(values()) 迭代期间被写路径并发改写
         with self._lock:
             daily = dict(self.stats.daily_usage)
             total = dict(self.stats.total_usage)
             requests_snapshot = dict(self.stats.daily_requests)
-        current_min = self._get_current_minute()
-
-        models_detail = []
-        for model_id, cfg in self.model_configs.items():
-            current = daily.get(model_id, 0)
-            rpd = self.stats.daily_requests.get(model_id, 0)
-            rpm = self._window_tracker.get_rpm(model_id, current_min)
-            tpm = self._window_tracker.get_tpm(model_id, current_min)
-
-            quota = cfg.daily_quota
-            i_cost_rate = cfg.input_cost_1k
-            o_cost_rate = cfg.output_cost_1k
-            est_cost = (current / 1000) * (i_cost_rate * 0.75 + o_cost_rate * 0.25)
-
-            models_detail.append({
-                "id": model_id,
-                "name": cfg.model_name,
-                "provider": cfg.provider,
-                "daily_used": current,
-                "daily_quota": quota,
-                "daily_requests": rpd,
-                "rpd_limit": cfg.rpd_limit,
-                "current_rpm": rpm,
-                "rpm_limit": cfg.rpm_limit,
-                "current_tpm": tpm,
-                "tpm_limit": cfg.tpm_limit,
-                "usage_pct": round(current / max(quota, 1) * 100, 1),
-                "estimated_cost": round(est_cost, 4),
-                "lifetime_tokens": total.get(model_id, 0),
-                "remaining_tokens": self.cloud_remaining_tokens.get(model_id),
-            })
-
-        return {
-            "date": self.stats.today,
-            "current_minute": current_min,
-            "models": models_detail,
-            "total_daily_tokens": sum(daily.values()),
-            "total_lifetime_tokens": sum(total.values()),
-            "total_daily_requests": sum(requests_snapshot.values()),
-        }
+        return build_realtime_metrics(
+            today=self.stats.today,
+            current_min=self._get_current_minute(),
+            model_configs=self.model_configs,
+            daily=daily,
+            total=total,
+            requests_snapshot=requests_snapshot,
+            cloud_remaining_tokens=self.cloud_remaining_tokens,
+            get_rpm=self._window_tracker.get_rpm,
+            get_tpm=self._window_tracker.get_tpm,
+        )
 
 
 # 模块级单例代理 (通过 DI 容器延迟加载)

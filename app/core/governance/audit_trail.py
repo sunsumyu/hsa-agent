@@ -60,34 +60,17 @@ class ChainVerificationResult(BaseModel):
 
 def _compute_entry_hash(
     *,
-    seq: int,
-    ts: float,
-    event_type: str,
-    session_id: Optional[str],
-    principal_id: str,
-    role: str,
-    tenant_id: Optional[str],
-    action: str,
-    outcome: str,
-    input_summary: str,
-    params_sanitized: Dict[str, Any],
-    result_pointer: Dict[str, Any],
-    prev_hash: str,
+    seq: int, ts: float, event_type: str, session_id: Optional[str],
+    principal_id: str, role: str, tenant_id: Optional[str], action: str,
+    outcome: str, input_summary: str, params_sanitized: Dict[str, Any],
+    result_pointer: Dict[str, Any], prev_hash: str,
 ) -> str:
     """Compute canonical SHA-256 hash over all entry fields and prev_hash."""
     payload = {
-        "seq": seq,
-        "ts": ts,
-        "event_type": event_type,
-        "session_id": session_id,
-        "principal_id": principal_id,
-        "role": role,
-        "tenant_id": tenant_id,
-        "action": action,
-        "outcome": outcome,
-        "input_summary": input_summary,
-        "params_sanitized": params_sanitized,
-        "result_pointer": result_pointer,
+        "seq": seq, "ts": ts, "event_type": event_type, "session_id": session_id,
+        "principal_id": principal_id, "role": role, "tenant_id": tenant_id,
+        "action": action, "outcome": outcome, "input_summary": input_summary,
+        "params_sanitized": params_sanitized, "result_pointer": result_pointer,
         "prev_hash": prev_hash,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
