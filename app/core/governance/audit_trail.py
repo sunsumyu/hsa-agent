@@ -264,40 +264,58 @@ class AuditTrail:
                     pending["event_type"],
                 )
 
+    def _refresh_chain_head_locked(self) -> None:
+        """Reload the latest (seq, entry_hash) from SQLite after a cross-instance collision."""
+        row = self._conn.execute(
+            "SELECT seq, entry_hash FROM audit_entries ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        if row is not None:
+            self._last_seq = int(row[0])
+            self._last_hash = str(row[1])
+
     def _write_entry_locked(self, pending: Dict[str, Any]) -> None:
         if self._closed:
             return
-        next_seq = self._last_seq + 1
-        prev_hash = self._last_hash
-        entry_hash = _compute_entry_hash(
-            seq=next_seq,
-            ts=pending["ts"],
-            event_type=pending["event_type"],
-            session_id=pending["session_id"],
-            principal_id=pending["principal_id"],
-            role=pending["role"],
-            tenant_id=pending["tenant_id"],
-            action=pending["action"],
-            outcome=pending["outcome"],
-            input_summary=pending["input_summary"],
-            params_sanitized=pending["params_sanitized"],
-            result_pointer=pending["result_pointer"],
-            prev_hash=prev_hash,
-        )
-        self._conn.execute(
-            "INSERT INTO audit_entries (" + _ENTRY_COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                next_seq, pending["ts"], pending["event_type"], pending["session_id"],
-                pending["principal_id"], pending["role"], pending["tenant_id"],
-                pending["action"], pending["outcome"], pending["input_summary"],
-                json.dumps(pending["params_sanitized"], sort_keys=True, ensure_ascii=False),
-                json.dumps(pending["result_pointer"], sort_keys=True, ensure_ascii=False),
-                prev_hash, entry_hash,
-            ),
-        )
-        self._conn.commit()
-        self._last_seq = next_seq
-        self._last_hash = entry_hash
+        max_attempts = 5
+        for attempt in range(max_attempts):
+            next_seq = self._last_seq + 1
+            prev_hash = self._last_hash
+            entry_hash = _compute_entry_hash(
+                seq=next_seq,
+                ts=pending["ts"],
+                event_type=pending["event_type"],
+                session_id=pending["session_id"],
+                principal_id=pending["principal_id"],
+                role=pending["role"],
+                tenant_id=pending["tenant_id"],
+                action=pending["action"],
+                outcome=pending["outcome"],
+                input_summary=pending["input_summary"],
+                params_sanitized=pending["params_sanitized"],
+                result_pointer=pending["result_pointer"],
+                prev_hash=prev_hash,
+            )
+            try:
+                self._conn.execute(
+                    "INSERT INTO audit_entries (" + _ENTRY_COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        next_seq, pending["ts"], pending["event_type"], pending["session_id"],
+                        pending["principal_id"], pending["role"], pending["tenant_id"],
+                        pending["action"], pending["outcome"], pending["input_summary"],
+                        json.dumps(pending["params_sanitized"], sort_keys=True, ensure_ascii=False),
+                        json.dumps(pending["result_pointer"], sort_keys=True, ensure_ascii=False),
+                        prev_hash, entry_hash,
+                    ),
+                )
+                self._conn.commit()
+                self._last_seq = next_seq
+                self._last_hash = entry_hash
+                return
+            except sqlite3.IntegrityError:
+                self._conn.rollback()
+                self._refresh_chain_head_locked()
+                if attempt >= max_attempts - 1:
+                    raise
 
     def _writer_loop(self) -> None:
         while True:

@@ -230,3 +230,25 @@ def test_get_audit_trail_singleton() -> None:
     t1 = get_audit_trail()
     t2 = get_audit_trail()
     assert t1 is t2
+
+
+def test_cross_instance_seq_collision_recovers_and_preserves_chain(tmp_path: Path) -> None:
+    db_path = tmp_path / "audit_collision.db"
+    t1 = AuditTrail(db_path=db_path)
+    t2 = AuditTrail(db_path=db_path)
+    try:
+        t1.record(event_type="sql_exec", session_id="s-col", action="t1-first", outcome="ok")
+        t1.flush()
+
+        # t2 still has stale _last_seq == 0; recording should hit IntegrityError,
+        # refresh chain head from SQLite, and append at seq=2 cleanly.
+        t2.record(event_type="sql_exec", session_id="s-col", action="t2-second", outcome="ok")
+        t2.flush()
+
+        entries = t2.query_session("s-col", limit=10)
+        assert [e.action for e in entries] == ["t1-first", "t2-second"]
+        assert [e.seq for e in entries] == [1, 2]
+        assert t2.verify_chain().valid is True
+    finally:
+        t1.close()
+        t2.close()
