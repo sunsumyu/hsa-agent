@@ -123,6 +123,34 @@ def validate_untrusted_upload(
     return suffix
 
 
+# 注入沙盒容器内执行的真实纯离线解析脚本（输出写至 /out/parsed.txt）
+_PARSER_SCRIPT = r"""
+import pathlib, sys, zipfile
+
+in_path = pathlib.Path(sys.argv[1])
+out_path = pathlib.Path('/out/parsed.txt')
+ext = in_path.suffix.lower()
+
+if ext == '.pdf':
+    from pypdf import PdfReader
+    reader = PdfReader(str(in_path))
+    parts = [(page.extract_text() or '').strip() for page in reader.pages]
+    text = '\n\n'.join(p for p in parts if p)
+elif ext == '.docx':
+    from docx import Document
+    doc = Document(str(in_path))
+    text = '\n'.join(p.text for p in doc.paragraphs if p.text.strip())
+elif ext == '.zip':
+    with zipfile.ZipFile(str(in_path), 'r') as zf:
+        names = [info.filename for info in zf.infolist() if not info.is_dir()]
+    text = '\n'.join(names)
+else:
+    raise ValueError(f'unsupported extension: {ext}')
+
+out_path.write_text(text, encoding='utf-8')
+"""
+
+
 async def parse_untrusted_file_in_sandbox(
     filename: str,
     data: bytes,
@@ -138,7 +166,7 @@ async def parse_untrusted_file_in_sandbox(
     sbx = executor if executor is not None else get_sandbox_executor()
     req = SandboxRequest(
         kind="file_parse",
-        command=("python", "-c", f"import pathlib; print(pathlib.Path('/in/{safe_name}').name)"),
+        command=("python", "-c", _PARSER_SCRIPT, f"/in/{safe_name}"),
         input_files={safe_name: data},
         timeout_s=timeout_s,
         memory_mb=memory_mb,
