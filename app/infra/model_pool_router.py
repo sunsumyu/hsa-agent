@@ -84,6 +84,15 @@ class ModelPoolRouter:
             logger.debug(f"[PoolRouter] Effort preset resolution skipped: {exc}")
             return None
 
+    @staticmethod
+    def _current_effort_level() -> Optional[str]:
+        try:
+            from app.core.context.context import effort_level_context
+            return effort_level_context.get()
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Could not read effort_level_context: {exc}")
+            return None
+
     def resolve_workflow_pattern(
         self,
         role: str,
@@ -96,6 +105,8 @@ class ModelPoolRouter:
             configurable = config.get("configurable", {})
             complexity = configurable.get("complexity") or "MEDIUM"
             effort_level = configurable.get("effort_level")
+        if not effort_level:
+            effort_level = self._current_effort_level()
         try:
             from app.infra.routing_policy import get_routing_policy
             return get_routing_policy().resolve_workflow_pattern(
@@ -271,6 +282,8 @@ class ModelPoolRouter:
             effort_level = configurable.get("effort_level")
             if configurable.get("sticky_history_token_threshold") is not None:
                 explicit_threshold = int(configurable["sticky_history_token_threshold"])
+        if not effort_level:
+            effort_level = self._current_effort_level()
 
         preset = self._resolve_effort_preset(effort_level)
         sticky_threshold = (

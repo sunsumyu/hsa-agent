@@ -58,6 +58,34 @@ async def parse_chat_request(request) -> Tuple[str, Optional[str], str]:
     return message, model_id, session_id
 
 
+async def extract_chat_effort_level(request) -> Optional[str]:
+    """提取并校验可选 effort_level（支持 JSON effort_level/effortLevel、Query 参数或 X-Effort-Level 请求头）。"""
+    raw_val: Optional[str] = None
+    try:
+        body = await request.body()
+        if body:
+            data = json.loads(body.decode("utf-8"))
+            if isinstance(data, dict):
+                cand = data.get("effort_level") if data.get("effort_level") is not None else data.get("effortLevel")
+                if cand is not None:
+                    raw_val = str(cand)
+    except Exception as exc:
+        logger.debug(f"[ChatStream] Non-JSON body when extracting effort_level: {exc}")
+
+    if not raw_val:
+        raw_val = request.query_params.get("effort_level") or request.headers.get("X-Effort-Level")
+    if raw_val is None or not str(raw_val).strip():
+        return None
+
+    normalized = str(raw_val).strip().lower()
+    from app.infra.routing_policy import get_routing_policy
+
+    allowed = set(get_routing_policy().effort_levels.keys()) or {"standard", "high", "max"}
+    if normalized not in allowed:
+        raise ValueError(f"Unsupported effort_level '{raw_val}'; allowed: {sorted(allowed)}")
+    return normalized
+
+
 from app.api.stream_protocol_renderer import (
     stream_protocol_renderer,
     _NODE_DISPLAY_NAMES,

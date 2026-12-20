@@ -116,11 +116,20 @@ class AuditReflectionAgent:
         retry = state.get("retry_count", 0)
         logger.warning(f"🕵️ [ReflectionAgent] 正在诊断执行偏差... (尝试 {retry}/{self.max_retries})")
 
+        original_error = str(state.get("error_log") or "").strip()
+
         if self.policy.is_escape_hatch_triggered(retry):
             response = self.policy.generate_escape_hatch_message()
             feedback = str(response.content)
+        elif "【SQL 逻辑审查拦截】" in original_error:
+            from langchain_core.messages import AIMessage
+
+            logger.info("⚡ [ReflectionAgent] 命中确定性 AST 逻辑审查拦截，0ms 原样直传精确纠偏指令（免除冗余 Critic LLM 税）")
+            feedback = original_error
+            response = AIMessage(content=f"[CRITIC 反馈] {feedback}")
         else:
             from app.core.llm_provider import llm_provider
+            import re
 
             messages = self.assembler.assemble_critic_messages(state)
             response = await llm_provider.chat(
@@ -129,7 +138,12 @@ class AuditReflectionAgent:
                 config=config,
                 state=state,
             )
-            feedback = str(response.content)
+            cleaned = re.sub(r"<tool_call>[\s\S]*?(?:</tool_call>|$)", "", str(response.content or "")).strip()
+            if original_error and original_error not in cleaned:
+                feedback = f"{original_error}\n{cleaned}".strip() if cleaned else original_error
+            else:
+                feedback = cleaned or original_error
+            response.content = feedback
         if hasattr(response, "additional_kwargs") and isinstance(response.additional_kwargs, dict):
             response.additional_kwargs["is_critic_feedback"] = True
 

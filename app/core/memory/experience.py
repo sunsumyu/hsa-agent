@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 from langchain_core.documents import Document
 
-from app.core.memory.consolidation_guard import validate_sql_for_consolidation
+from app.core.memory.consolidation_guard import is_sql_safe_for_consolidation, validate_sql_for_consolidation
 from app.core.memory.faiss_vector_adapter import faiss_vector_adapter, FaissVectorAdapter
 from app.core.memory.vector_adapter_factory import get_vector_adapter
 
@@ -202,25 +202,36 @@ class ExperienceManager:
 
         self._stats["queries"] += 1
         try:
+            k_fetch = max(k * 3, 3)
             # 兼容外部测试 monkeypatch 了 _get_vector_store 的场景
             if self._is_vector_store_overridden():
                 vs = self._get_vector_store()
                 if vs is not None and hasattr(vs, "similarity_search"):
-                    results = vs.similarity_search(task_str, k=k)
+                    results = vs.similarity_search(task_str, k=k_fetch)
                 else:
                     results = []
             else:
                 self._sync_index_from_pool_if_needed()
-                results = self._adapter.search(INDEX_PATH, get_embeddings(), task_str, k=k)
+                results = self._adapter.search(INDEX_PATH, get_embeddings(), task_str, k=k_fetch)
 
-            if not results:
+            valid_results = []
+            for res in results or []:
+                golden_sql = str((res.metadata or {}).get("golden_sql") or "").strip()
+                if golden_sql and not is_sql_safe_for_consolidation(golden_sql):
+                    logger.warning(f"🧹 [经验库] 读取侧跳过不合规历史 SQL 范例: {golden_sql[:40]}...")
+                    continue
+                valid_results.append(res)
+                if len(valid_results) >= k:
+                    break
+
+            if not valid_results:
                 self._stats["misses"] += 1
                 return ""
 
             self._stats["hits"] += 1
             matched_intents = []
             formatted = []
-            for res in results:
+            for res in valid_results:
                 meta = res.metadata
                 if meta.get("intent"):
                     matched_intents.append(meta["intent"])

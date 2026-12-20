@@ -69,6 +69,16 @@ def judge_semantic_alignment(sql: str, report_text: str) -> Tuple[bool, str]:
     if not suspect_keywords:
         return True, ""
 
+    # single_model 模式保留阶段 1 硬规则拦截，跳过阶段 3 二次 LLM 语义裁判
+    try:
+        from app.infra.model_pool_router import ModelPoolRouter
+
+        if ModelPoolRouter().resolve_workflow_pattern("judge") == "single_model":
+            logger.info("⚡ [SemanticJudge] single_model 模式跳过阶段 3 LLM 语义裁判（阶段 1 硬规则已通过）")
+            return True, ""
+    except Exception as exc:
+        logger.debug(f"[SemanticJudge] workflow_pattern check fallback to cascade: {exc}")
+
     # ── 阶段 3：LLM 上下文裁判 ──
     try:
         report_snippet = report_text[:600]

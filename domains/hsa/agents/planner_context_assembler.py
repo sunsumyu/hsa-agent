@@ -75,6 +75,17 @@ async def assemble_planner_hints(role: str, user_input_enriched: str) -> Tuple[s
         schema_hint = f"{schema_hint}\n\n{avoidance_guide}"
 
     episodes = await memory_hub.episodic.recall_experience(user_input_enriched, limit=2)
+    from app.core.memory.consolidation_guard import is_sql_safe_for_consolidation
+
+    episodes = [
+        ep
+        for ep in (episodes or [])
+        if not (
+            isinstance(getattr(ep, "content", None), dict)
+            and ep.content.get("sql")
+            and not is_sql_safe_for_consolidation(str(ep.content.get("sql")))
+        )
+    ]
     experience_hint = memory_hub.episodic.format_experience_for_prompt(episodes)
 
     return schema_hint, experience_hint

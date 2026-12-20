@@ -42,10 +42,39 @@ def validate_sql_for_consolidation(sql: str) -> Tuple[bool, Optional[str]]:
     violation = ContradictionDetector.detect(clean_sql)
     if violation:
         return False, f"LOGICAL_CONTRADICTION:{violation.column}"
+
+    try:
+        from domains.hsa.skills.sql.sql_validator import run_sql_linter_pipeline
+
+        linter_ok, linter_err = run_sql_linter_pipeline(clean_sql)
+        if not linter_ok:
+            return False, f"SQL_LINTER_REJECTED:{linter_err}"
+    except ImportError as exc:
+        from loguru import logger
+
+        logger.debug(f"[ConsolidationGuard] Optional HSA SQL linter unavailable: {exc}")
+
     return True, None
+
+
+_FENCED_SQL_RE = re.compile(r"```sql\s*([\s\S]*?)```", re.IGNORECASE)
+_RAW_SQL_START_RE = re.compile(r"^\s*(?:SELECT|WITH)\b", re.IGNORECASE)
 
 
 def is_sql_safe_for_consolidation(sql: str) -> bool:
     """Boolean convenience wrapper around validate_sql_for_consolidation."""
     ok, _ = validate_sql_for_consolidation(sql)
     return ok
+
+
+def is_experience_text_compliant(text: str) -> bool:
+    """Verify any SQL embedded in recalled experience text still passes current AST & linter gates."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    fenced = _FENCED_SQL_RE.findall(raw)
+    if fenced:
+        return all(is_sql_safe_for_consolidation(block) for block in fenced if block.strip())
+    if _RAW_SQL_START_RE.match(raw):
+        return is_sql_safe_for_consolidation(raw)
+    return True

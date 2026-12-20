@@ -94,6 +94,15 @@ class LLMProvider:
             except Exception as exc:
                 logger.debug(f"[LLMProvider] Complexity classify skipped: {exc}")
 
+        if not conf.get("effort_level"):
+            try:
+                from app.core.context.context import effort_level_context
+                ctx_effort = effort_level_context.get()
+                if ctx_effort:
+                    conf["effort_level"] = ctx_effort
+            except Exception as exc:
+                logger.debug(f"[LLMProvider] effort_level_context lookup skipped: {exc}")
+
         base["configurable"] = conf
         return base
 

@@ -11,12 +11,13 @@ app/routes/chat.py
 
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
-from app.api.chat_stream import parse_chat_request
+from app.api.chat_stream import extract_chat_effort_level, parse_chat_request
 from app.api.chat_stream_coordinator import chat_stream_coordinator
+from app.core.context.context import effort_level_context
 from app.core.container import ServiceProvider
 
 router = APIRouter()
@@ -56,6 +57,19 @@ def _attach_sse_replay(
     )
 
 
+async def _bind_effort_stream(stream_gen: Any, effort_level: Optional[str]):
+    if not effort_level:
+        async for chunk in stream_gen:
+            yield chunk
+        return
+    token = effort_level_context.set(effort_level)
+    try:
+        async for chunk in stream_gen:
+            yield chunk
+    finally:
+        effort_level_context.reset(token)
+
+
 @router.post("/agent/chat")
 async def chat(request: Request, background_tasks: BackgroundTasks):
     """
@@ -65,7 +79,13 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
     3. 支持会话自动寻回与中继恢复。
     """
     message, model_id, session_id = await parse_chat_request(request)
-    logger.info(f"收到请求 [Session: {session_id}][Model: {model_id}]: {message}")
+    try:
+        effort_level = await extract_chat_effort_level(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    logger.info(
+        f"收到请求 [Session: {session_id}][Model: {model_id}][Effort: {effort_level or 'default'}]: {message}"
+    )
 
     # [Matt Deep Module] 双轨内容协商 (Content Negotiation): 自动协商标准 SSE 与历史带内暗号
     accept_hdr = request.headers.get("accept", "")
@@ -73,13 +93,16 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
     is_sse = ("text/event-stream" in accept_hdr) or (query_fmt == "sse")
     stream_format = "sse" if is_sse else "legacy"
 
-    stream_gen = chat_stream_coordinator.coordinate_stream(
-        request=request,
-        background_tasks=background_tasks,
-        session_id=session_id,
-        model_id=model_id,
-        message=message,
-        stream_format=stream_format,
+    stream_gen = _bind_effort_stream(
+        chat_stream_coordinator.coordinate_stream(
+            request=request,
+            background_tasks=background_tasks,
+            session_id=session_id,
+            model_id=model_id,
+            message=message,
+            stream_format=stream_format,
+        ),
+        effort_level,
     )
 
     resp_headers = {
@@ -89,17 +112,24 @@ async def chat(request: Request, background_tasks: BackgroundTasks):
         "X-Stream-Protocol": "typed-sse-v2" if is_sse else "legacy-inband-v1",
         "X-Session-Id": session_id,
     }
+    if effort_level:
+        resp_headers["X-Effort-Level"] = effort_level
     if is_sse:
         from cores.domains.registry import DomainRegistry
 
         matched = DomainRegistry.match_chat_plugin(model_id, message)
-        stream_gen = _attach_sse_replay(
-            request,
-            stream_gen,
-            session_id,
-            resp_headers,
-            domain=matched.name if matched else "generic",
-        )
+        token = effort_level_context.set(effort_level) if effort_level else None
+        try:
+            stream_gen = _attach_sse_replay(
+                request,
+                stream_gen,
+                session_id,
+                resp_headers,
+                domain=matched.name if matched else "generic",
+            )
+        finally:
+            if token is not None:
+                effort_level_context.reset(token)
 
     media_type = "text/event-stream" if is_sse else "text/plain"
 

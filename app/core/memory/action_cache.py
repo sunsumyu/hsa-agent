@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
-from app.core.memory.consolidation_guard import validate_sql_for_consolidation
+from app.core.memory.consolidation_guard import is_sql_safe_for_consolidation, validate_sql_for_consolidation
 from app.infra.redis_client import redis_manager
 
 
@@ -341,13 +341,37 @@ class ActionCacheManager:
 
         return ""
 
+    def _is_cached_item_compliant(
+        self,
+        item: Dict[str, Any],
+        *,
+        q_strip: str = "",
+        canon_q: str = "",
+        t_id: str = "default",
+    ) -> bool:
+        """读取侧防污染门禁：自动剔除并驱逐不符合最新 AST 与静态 Linter 规则的陈旧 SQL 缓存。"""
+        sql = str(item.get("sql") or "").strip()
+        if sql and is_sql_safe_for_consolidation(sql):
+            return True
+        logger.warning(f"🧹 [Action Cache] 读取侧拦截并驱逐不合规旧 SQL 缓存: {(q_strip or sql)[:30]}...")
+        if q_strip and self.lookup.get(q_strip) is item:
+            self.lookup.pop(q_strip, None)
+        if canon_q and self.canonical_lookup.get(canon_q) is item:
+            self.canonical_lookup.pop(canon_q, None)
+        if q_strip:
+            try:
+                redis_manager.client.delete(f"argus:cache:{self._redis_key(q_strip, t_id)}")
+            except Exception as exc:
+                logger.debug(f"[Action Cache] Redis stale key eviction skipped: {exc}")
+        return False
+
     def search(
         self,
         question: str,
         threshold: float = 0.85,
         tenant_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """[V159.0] 高性能语义搜索：返回完整的动作链载荷（含租户隔离、时间槽位校验与模型一致性检查）。"""
+        """[V159.0] 高性能语义搜索：返回完整的动作链载荷（含租户隔离、时间槽位校验与读取侧合规防污染过滤）。"""
         self._stats["queries"] += 1
         if not self.cache:
             self._stats["misses"] += 1
@@ -355,32 +379,36 @@ class ActionCacheManager:
 
         q_strip = question.strip()
         t_id = self._resolve_tenant_id(tenant_id)
+        canon_q = self.normalize_question(q_strip)
+
         # A. 内存字典精确匹配 (L0)
         if q_strip in self.lookup and self.lookup[q_strip].get("tenant_id", "default") == t_id:
-            logger.success(f"⚡ [Action Cache] 字典精确命中: {question[:15]}...")
             item = self.lookup[q_strip]
-            self._record_hit(item, "L0")
-            return item
+            if self._is_cached_item_compliant(item, q_strip=q_strip, canon_q=canon_q, t_id=t_id):
+                logger.success(f"⚡ [Action Cache] 字典精确命中: {question[:15]}...")
+                self._record_hit(item, "L0")
+                return item
 
         # A.1 规范化意图匹配 (L0.5 极速语义命中，免除向量与网络计算)
-        canon_q = self.normalize_question(q_strip)
         if (
             canon_q
             and canon_q in self.canonical_lookup
             and self.canonical_lookup[canon_q].get("tenant_id", "default") == t_id
         ):
-            logger.success(f"🎯 [Action Cache] 规范化意图直通命中 ({canon_q[:15]}...): {question[:15]}...")
             item = self.canonical_lookup[canon_q]
-            self._record_hit(item, "L0.5")
-            return item
+            if self._is_cached_item_compliant(item, q_strip=q_strip, canon_q=canon_q, t_id=t_id):
+                logger.success(f"🎯 [Action Cache] 规范化意图直通命中 ({canon_q[:15]}...): {question[:15]}...")
+                self._record_hit(item, "L0.5")
+                return item
 
         # B. Redis 分布式缓存匹配 (L1)
         cached_json = redis_manager.get_cache(self._redis_key(q_strip, t_id))
         if cached_json:
-            logger.success(f"🚀 [REDIS] 动作链缓存命中: {question[:15]}...")
             item = json.loads(cached_json)
-            self._record_hit(item, "L1")
-            return item
+            if self._is_cached_item_compliant(item, q_strip=q_strip, canon_q=canon_q, t_id=t_id):
+                logger.success(f"🚀 [REDIS] 动作链缓存命中: {question[:15]}...")
+                self._record_hit(item, "L1")
+                return item
 
         # C. 语义相似度匹配 (L2)
         if not self.engine:
@@ -425,7 +453,7 @@ class ActionCacheManager:
             target_norm = np.linalg.norm(target_emb)
             score = dot_product / (query_norm * target_norm) if (query_norm * target_norm) != 0 else 0.0
 
-            if score > best_score:
+            if score > best_score and self._is_cached_item_compliant(item, t_id=t_id):
                 best_score = score
                 best_item = item
 

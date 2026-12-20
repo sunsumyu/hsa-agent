@@ -7,6 +7,7 @@ effort_levels:
     cost_weight: 0.50
     sticky_history_token_threshold: 4000
     allow_upgrade_on_high: false
+    workflow_pattern: single_model
   high:
     health_weight: 0.50
     capability_weight: 0.30

@@ -144,8 +144,23 @@ def route_sqlexec_post(
     if QualityGate.should_trigger_human_approval(state):
         return "HUMAN_APPROVAL"
 
-    # 2. 增强门控：检查错误日志或元数据信心值
+    # 2. 增强门控：检查错误日志或元数据信心值（single_model 模式跳过非硬错误的推测性 CRITIC 复核）
     if QualityGate.should_trigger_critic(state) and state.get("retry_count", 0) < max_retries:
+        try:
+            from app.infra.model_pool_router import ModelPoolRouter
+            query_text = str(state.get("current_turn_query") or (state.get("metadata") or {}).get("user_question") or "")
+            from app.infra.complexity_classifier import ComplexityClassifier
+            comp = ComplexityClassifier.classify(query_text) if query_text else "MEDIUM"
+            pattern = ModelPoolRouter().resolve_workflow_pattern(
+                "critic",
+                config={"configurable": {"complexity": comp}},
+            )
+        except Exception as exc:
+            logger.debug(f"[Graph Route] workflow_pattern lookup fallback to cascade: {exc}")
+            pattern = "cascade"
+        if pattern == "single_model":
+            logger.info("⚡ [Graph Route] single_model 模式跳过推测性 CRITIC 复核，直达 CONSOLIDATOR。")
+            return "CONSOLIDATOR"
         return "CRITIC"
         
     return "CONSOLIDATOR"

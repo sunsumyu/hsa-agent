@@ -52,6 +52,10 @@ class LegalChatRequest(BaseModel):
     cause_of_action: str = Field(default="民间借贷纠纷", description="案由名称")
     active_focus_id: Optional[str] = Field(default=None, description="定向钻取的争议焦点ID")
     enable_hitl: bool = Field(default=False, description="是否启用缺证挂起人工补证(HITL)")
+    effort_level: Optional[Literal["standard", "high", "max"]] = Field(
+        default=None,
+        description="推理工作量档位 (standard/high/max)",
+    )
 
 def _log_legal_audit(action: str, *, tenant_id: Optional[str] = None, user_id: Optional[str] = None,
                      session_id: str = "", cause: str = "", status: str = "OK", detail: str = "") -> None:
@@ -92,8 +96,12 @@ def _enforce_legal_request_guard(
 async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: BackgroundTasks, request: Request):
     """法律辩法多轮流式对话接口"""
     from app.api.stream_replay_buffer import stream_replay_buffer
+    from app.core.context.context import effort_level_context
 
     tenant_id, user_id = _enforce_legal_request_guard(request, session_id=req.thread_id)
+    req_effort = req.effort_level or (request.headers.get("X-Effort-Level") or "").strip().lower() or None
+    if req_effort and req_effort not in ("standard", "high", "max"):
+        raise HTTPException(status_code=422, detail=f"Unsupported effort_level '{req_effort}'")
     app_state = getattr(getattr(request, "app", None), "state", None)
     checkpointer = getattr(app_state, "saver", None)
     if checkpointer is None:
@@ -108,13 +116,18 @@ async def legal_chat_endpoint(req: LegalChatRequest, background_tasks: Backgroun
         tenant_id=tenant_id,
         audience=resolve_audience(request),
     )
-    handle = stream_replay_buffer.start_stream(
-        source_gen,
-        session_id=req.thread_id,
-        tenant_id=tenant_id,
-        user_id=user_id,
-        domain="legal",
-    )
+    token = effort_level_context.set(req_effort) if req_effort else None
+    try:
+        handle = stream_replay_buffer.start_stream(
+            source_gen,
+            session_id=req.thread_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            domain="legal",
+        )
+    finally:
+        if token is not None:
+            effort_level_context.reset(token)
     return StreamingResponse(
         stream_replay_buffer.subscribe(
             handle.stream_id,

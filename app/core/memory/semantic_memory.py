@@ -120,12 +120,20 @@ class SemanticMemory:
         redis_manager.set_cache(f"exp:{topic}", content, expire_hours=72)
 
     def recall_expert_knowledge(self, query: str, k: int = 2, decay_rate: float = 0.05) -> List[Document]:
-        """[V153.0] 专家经验召回：集成时间衰减因子 (Recency Bias)"""
+        """[V153.0] 专家经验召回：集成时间衰减因子与读取侧 SQL 合规防污染过滤"""
+        from app.core.memory.consolidation_guard import is_experience_text_compliant
+
         # 1. 优先尝试 Redis 快速路径
         cached = redis_manager.get_cache(f"exp_query:{query}")
         if cached:
-            logger.success(f"⚡ [REDIS] 命中专家经验缓存: {query[:15]}...")
-            return [Document(page_content=cached)]
+            if is_experience_text_compliant(cached):
+                logger.success(f"⚡ [REDIS] 命中专家经验缓存: {query[:15]}...")
+                return [Document(page_content=cached)]
+            logger.warning(f"🧹 [SemanticMemory] 驱逐不合规 Redis 专家经验缓存: {query[:15]}...")
+            try:
+                redis_manager.client.delete(f"argus:cache:exp_query:{query}")
+            except Exception as exc:
+                logger.debug(f"[SemanticMemory] Redis stale cache delete skipped: {exc}")
 
         # 2. 向量检索与时间衰减评分
         results_with_score = self._adapter.search_with_score(
@@ -137,6 +145,9 @@ class SemanticMemory:
         now = datetime.now()
         scored_docs = []
         for doc, raw_score in results_with_score:
+            if not is_experience_text_compliant(doc.page_content):
+                logger.warning(f"🧹 [SemanticMemory] 跳过向量库中不合规旧经验条目: {str(doc.page_content)[:30]}...")
+                continue
             ts = doc.metadata.get("timestamp")
             final_score = compute_decayed_score(
                 raw_l2_score=raw_score,

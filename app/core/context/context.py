@@ -20,3 +20,6 @@ trace_context: ContextVar[Optional[str]] = ContextVar("trace_id", default=None)
 
 # 身份主体上下文 (不可变 Principal)
 principal_context: ContextVar[Optional[Any]] = ContextVar("principal", default=None)
+
+# 推理工作量级别上下文 (standard | high | max)
+effort_level_context: ContextVar[Optional[str]] = ContextVar("effort_level", default=None)
