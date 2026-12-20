@@ -23,6 +23,7 @@ from loguru import logger
 from app.core.schemas import ModelConfig, UsageStats, RoleConfigV2
 from app.infra.usage_window_tracker import UsageWindowTracker
 from app.infra.model_health_governor import ModelHealthGovernor
+from app.infra.routing_observability import RoutingObservabilityTracker
 
 
 class UsageTracker:
@@ -58,6 +59,8 @@ class UsageTracker:
             blacklist_expiry=self.stats.blacklist_expiry,
             stability_scores=self.stats.stability_scores,
         )
+        # 组合专职深模块：路由跳过、回退与规则命中可观察性
+        self._routing_obs = RoutingObservabilityTracker(self.stats)
 
     @property
     def model_configs(self) -> Dict[str, ModelConfig]:
@@ -359,64 +362,24 @@ class UsageTracker:
             self._governor.reset_blacklists(on_persist=self._save_stats)
 
     def record_routing_skip(self, model_id: str, reason: str, rule_id: str = "") -> None:
-        """记录被路由跳过的候选模型及原因，并同步当前评测作用域。"""
-        safe_reason = reason or "unknown"
-        safe_model = model_id or "unknown"
+        """委托路由可观察性模块记录跳过原因。"""
         with self._lock:
-            self.stats.routing_skips_by_reason[safe_reason] = (
-                self.stats.routing_skips_by_reason.get(safe_reason, 0) + 1
-            )
-            self.stats.routing_skips_by_model[safe_model] = (
-                self.stats.routing_skips_by_model.get(safe_model, 0) + 1
-            )
-        from app.core.evaluation.telemetry import record_active_routing_skip
-        record_active_routing_skip(safe_reason)
+            self._routing_obs.record_skip(model_id, reason, rule_id=rule_id)
 
-    def record_routing_fallback(
-        self,
-        from_id: str,
-        to_id: str,
-        reason: str,
-        rule_id: str = "",
-    ) -> None:
-        """记录路由回退事件，并同步当前评测作用域。"""
-        safe_reason = reason or "unknown"
+    def record_routing_fallback(self, from_id: str, to_id: str, reason: str, rule_id: str = "") -> None:
+        """委托路由可观察性模块记录回退事件。"""
         with self._lock:
-            self.stats.routing_fallbacks_by_reason[safe_reason] = (
-                self.stats.routing_fallbacks_by_reason.get(safe_reason, 0) + 1
-            )
-        logger.info(
-            f"🔀 [RoutingFallback] {from_id} -> {to_id} | reason={safe_reason} | rule={rule_id}"
-        )
-        from app.core.evaluation.telemetry import record_active_routing_fallback
-        record_active_routing_fallback(safe_reason)
+            self._routing_obs.record_fallback(from_id, to_id, reason, rule_id=rule_id)
 
     def record_rule_hit(self, rule_id: str) -> None:
-        """记录命中的路由规则 ID，并同步当前评测作用域。"""
-        if not rule_id:
-            return
+        """委托路由可观察性模块记录命中的规则 ID。"""
         with self._lock:
-            self.stats.routing_rule_hits[rule_id] = (
-                self.stats.routing_rule_hits.get(rule_id, 0) + 1
-            )
-        from app.core.evaluation.telemetry import record_active_rule_hit
-        record_active_rule_hit(rule_id)
+            self._routing_obs.record_rule_hit(rule_id)
 
     def get_routing_observability_snapshot(self) -> Dict[str, Any]:
         """返回路由跳过、回退与规则命中的可观察性快照。"""
         with self._lock:
-            skips_by_reason = dict(self.stats.routing_skips_by_reason)
-            skips_by_model = dict(self.stats.routing_skips_by_model)
-            fallbacks_by_reason = dict(self.stats.routing_fallbacks_by_reason)
-            rule_hits = dict(self.stats.routing_rule_hits)
-        return {
-            "total_skips": sum(skips_by_reason.values()),
-            "total_fallbacks": sum(fallbacks_by_reason.values()),
-            "skips_by_reason": skips_by_reason,
-            "skips_by_model": skips_by_model,
-            "fallbacks_by_reason": fallbacks_by_reason,
-            "rule_hits": rule_hits,
-        }
+            return self._routing_obs.snapshot()
 
     def get_usage_report(self) -> str:
         """生成今日算力消耗报告 (锁内取共享 dict 快照, 迭代在锁外)"""
