@@ -147,8 +147,9 @@ def test_tool_evidence_fingerprint_determinism():
 
 def test_task_pool_multiple_approval_idempotency():
     """验证：对已完成审批的审计任务，重复提交任意审批动作均被幂等拦截，时间戳与审核状态不可被改写"""
+    import uuid
     pool = TaskPoolManager()
-    thread_id = "task-audit-idempotent-check"
+    thread_id = f"task-audit-idempotent-check-{uuid.uuid4().hex[:8]}"
 
     state = {
         "metadata": {"user_question": "排查超量开药", "risk_score": 0.85},
