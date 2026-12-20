@@ -364,6 +364,40 @@ def _get_sync_rerank_client(httpx_mod: Any) -> Any:
     return client
 
 
+def _score_pairs_local(query: str, texts: List[str], model_name: Optional[str] = None) -> List[float]:
+    from app.core.rag.local_reranker import score_pairs_local
+
+    return score_pairs_local(query, texts, model_name=model_name)
+
+
+def _should_use_local_rerank(api_url: Optional[str]) -> bool:
+    backend = os.getenv("RERANK_BACKEND", "api").strip().lower()
+    if backend == "local":
+        return True
+    if backend == "auto":
+        return not (api_url if api_url is not None else os.getenv("RERANK_API_URL", "")).strip()
+    return False
+
+
+def _rerank_local_sync(query: str, candidates: List[Any], limit: int, model: Optional[str] = None) -> List[Any]:
+    pool = list(candidates[: max(limit, 12)])
+    texts = [_item_text(it) for it in pool]
+    try:
+        scores = _score_pairs_local(query, texts, model_name=model)
+        if len(scores) != len(pool):
+            return candidates[:limit]
+        scored = []
+        for idx, (item, sc) in enumerate(zip(pool, scores)):
+            _set_item_meta_field(item, "rerank_score", round(float(sc), 6))
+            _set_item_meta_field(item, "rerank_backend", "local")
+            scored.append((float(sc), -idx, item))
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return [x[2] for x in scored[:limit]]
+    except Exception as e:
+        logger.warning(f"⚠️ [LocalRerank] 本地精排异常 ({e})，自动降级至原排序")
+        return candidates[:limit]
+
+
 async def rerank_hits_with_api_or_fallback(
     query: str,
     candidates: List[Any],
@@ -374,10 +408,15 @@ async def rerank_hits_with_api_or_fallback(
     timeout: Optional[float] = None,
 ) -> List[Any]:
     """
-    精排阶段：优先调用线上 Cross-Encoder Rerank API；未配置或超时/异常时平滑降级为 RRF 顺序。
+    精排阶段：支持本地 Cross-Encoder（`RERANK_BACKEND=local`）或线上 API，异常时平滑降级为 RRF 顺序。
     """
     if not candidates or limit <= 0:
         return []
+
+    if _should_use_local_rerank(api_url):
+        import asyncio
+
+        return await asyncio.to_thread(_rerank_local_sync, query, candidates, limit, model)
 
     config = _rerank_target_config(api_url, api_key, model)
     if config is None:
@@ -423,6 +462,9 @@ def rerank_hits_with_api_or_fallback_sync(
     """
     if not candidates or limit <= 0:
         return []
+
+    if _should_use_local_rerank(api_url):
+        return _rerank_local_sync(query, candidates, limit, model)
 
     config = _rerank_target_config(api_url, api_key, model)
     if config is None:

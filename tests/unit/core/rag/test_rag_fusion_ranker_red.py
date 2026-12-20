@@ -345,3 +345,37 @@ class TestCrossEncoderSyncRerank:
         assert url == "https://api.ppio.com/openai/v1/rerank"
         assert model == "baai/bge-reranker-v2-m3"
         assert headers["Authorization"] == "Bearer sk-ppio-test"
+
+    @pytest.mark.asyncio
+    async def test_rerank_hits_local_backend_orders_and_falls_back(self, monkeypatch):
+        from app.core.rag import rag_fusion_ranker
+
+        monkeypatch.setenv("RERANK_BACKEND", "local")
+        monkeypatch.delenv("RERANK_API_URL", raising=False)
+        docs = [
+            SimpleNamespace(content="普通条文", metadata={"heading_path": "1"}),
+            SimpleNamespace(content="高度匹配条文", metadata={"heading_path": "2"}),
+            SimpleNamespace(content="无关条文", metadata={"heading_path": "3"}),
+        ]
+
+        monkeypatch.setattr(
+            rag_fusion_ranker,
+            "_score_pairs_local",
+            lambda query, texts, model_name=None: [0.12, 0.94, 0.03],
+        )
+        ranked = await rerank_hits_with_api_or_fallback("查询", docs, limit=2)
+        assert [d.content for d in ranked] == ["高度匹配条文", "普通条文"]
+        assert ranked[0].metadata["rerank_score"] == pytest.approx(0.94)
+        assert ranked[0].metadata["rerank_backend"] == "local"
+
+        # 同步接口同样走本地后端
+        ranked_sync = rerank_hits_with_api_or_fallback_sync("查询", docs, limit=2)
+        assert [d.content for d in ranked_sync] == ["高度匹配条文", "普通条文"]
+
+        # 本地推理异常时优雅降级到原顺序
+        def _boom(*a, **kw):
+            raise RuntimeError("local model unavailable")
+
+        monkeypatch.setattr(rag_fusion_ranker, "_score_pairs_local", _boom)
+        fallback = await rerank_hits_with_api_or_fallback("查询", docs, limit=2)
+        assert [d.content for d in fallback] == ["普通条文", "高度匹配条文"]
