@@ -19,6 +19,7 @@ from app.core.sandbox import (
     build_sandbox_env,
     collect_safe_artifacts,
     configure_sandbox_executor,
+    configure_sandbox_from_env,
     get_sandbox_executor,
 )
 
@@ -276,3 +277,21 @@ async def test_docker_adapter_flags_oom_and_timeout():
     )
     assert to_res.timed_out is True
     assert to_res.oom_killed is False
+
+
+def test_configure_sandbox_from_env_modes(monkeypatch):
+    monkeypatch.delenv("ARGUS_SANDBOX_BACKEND", raising=False)
+    assert configure_sandbox_from_env() is None
+    with pytest.raises(SandboxUnavailableError):
+        get_sandbox_executor()
+
+    monkeypatch.setenv("ARGUS_SANDBOX_BACKEND", "disabled")
+    assert configure_sandbox_from_env() is None
+
+    monkeypatch.setenv("ARGUS_SANDBOX_BACKEND", "docker")
+    assert configure_sandbox_from_env() == "docker"
+    assert isinstance(get_sandbox_executor(), DockerSandboxAdapter)
+
+    monkeypatch.setenv("ARGUS_SANDBOX_BACKEND", "unsafe-subprocess")
+    with pytest.raises(SandboxUnavailableError, match="Unsupported ARGUS_SANDBOX_BACKEND"):
+        configure_sandbox_from_env()

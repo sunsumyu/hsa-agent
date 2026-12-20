@@ -58,6 +58,10 @@ async def lifespan(app: FastAPI):
     """
     # [V211.0] Register all services into the DI container before anything else
     register_services()
+    from app.core.sandbox import configure_sandbox_from_env
+
+    _sandbox_backend = configure_sandbox_from_env()
+    logger.info(f">>> [Sandbox] 强隔离沙盒后端: {_sandbox_backend or 'disabled (fail-closed)'}")
     try:
         from app.core.memory.history import history_manager
         from app.core.memory.session_backfill import backfill_legacy_history

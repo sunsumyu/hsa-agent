@@ -9,6 +9,7 @@ Fail-Closed 沙盒执行器工厂。
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from app.core.sandbox.contracts import SandboxExecutor, SandboxUnavailableError
@@ -21,6 +22,27 @@ def configure_sandbox_executor(executor: Optional[SandboxExecutor]) -> None:
     """注入全局沙盒执行器（测试或启动装配用；传 None 可恢复默认未配置态）。"""
     global _CONFIGURED_EXECUTOR
     _CONFIGURED_EXECUTOR = executor
+
+
+def configure_sandbox_from_env() -> Optional[str]:
+    """按环境变量 ARGUS_SANDBOX_BACKEND 装配沙盒后端（默认空/disabled 保持 Fail-Closed）。
+
+    - "" / "disabled" / "none": 不装配，调用 get_sandbox_executor() 时直接抛 SandboxUnavailableError；
+    - "docker": 装配 DockerSandboxAdapter；
+    - 其它未知值: 直接抛 SandboxUnavailableError（拒绝静默忽略或降级）。
+    """
+    backend = (os.getenv("ARGUS_SANDBOX_BACKEND") or "").strip().lower()
+    if backend in ("", "disabled", "none"):
+        configure_sandbox_executor(None)
+        return None
+    if backend == "docker":
+        from app.core.sandbox.docker_adapter import DockerSandboxAdapter
+
+        configure_sandbox_executor(DockerSandboxAdapter())
+        return "docker"
+    raise SandboxUnavailableError(
+        f"Unsupported ARGUS_SANDBOX_BACKEND={backend!r}. Expected 'docker' or 'disabled'."
+    )
 
 
 def get_sandbox_executor(*, allow_fake: bool = False) -> SandboxExecutor:

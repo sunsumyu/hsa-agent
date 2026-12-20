@@ -15,7 +15,11 @@ from app.core.sandbox.docker_adapter import (
     DockerSandboxConfig,
     build_docker_command,
 )
-from app.core.sandbox.factory import configure_sandbox_executor, get_sandbox_executor
+from app.core.sandbox.factory import (
+    configure_sandbox_executor,
+    configure_sandbox_from_env,
+    get_sandbox_executor,
+)
 from app.core.sandbox.fake_adapter import FakeSandboxAdapter
 from app.core.sandbox.input_guard import (
     BASE_SANDBOX_ENV,
@@ -48,6 +52,7 @@ __all__ = [
     "build_sandbox_env",
     "collect_safe_artifacts",
     "configure_sandbox_executor",
+    "configure_sandbox_from_env",
     "get_sandbox_executor",
     "run_python_analysis_in_sandbox",
     "truncate_text_bytes",
