@@ -187,6 +187,23 @@ def build_router(agent) -> APIRouter:
         res["audit_hash"] = h
         return res
 
+    @router.get("/mall/reconcile", dependencies=[Depends(_require_admin)])
+    def reconcile_mall():
+        pw = (os.getenv("FIN_MALL_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 FIN_MALL_MYSQL_PASSWORD")
+        mod = _load("fin_mall_reconcile_mod", "mall_reconcile_mysql.py")
+        res = mod.reconcile_mall_mysql(
+            host=(os.getenv("FIN_MALL_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("FIN_MALL_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("FIN_MALL_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("FIN_MALL_MYSQL_DB") or "mall").strip() or "mall",
+        )
+        h = fin_audit_log.append_audit_entry(agent.db_path, "mall:mysql", res["status"], res["public_reply"])
+        res["audit_hash"] = h
+        return res
+
     @router.get("/tradingagents/audit", dependencies=[Depends(_require_admin)])
     def audit_tradingagents(sample_limit: int = 200):
         ta_mod = _load("fin_ta_audit_mod", "tradingagents_audit_pg.py")

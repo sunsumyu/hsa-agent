@@ -186,6 +186,21 @@ def build_router(agent) -> APIRouter:
             "rules": [r.model_dump() for r in agent.rule_engine.list_rules(enabled_only=False)],
         }
 
+    @router.get("/jzo2o/mysql-vendors")
+    def list_jzo2o_mysql_vendors(limit: int = 20):
+        pw = (os.getenv("PROC_JZO2O_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 PROC_JZO2O_MYSQL_PASSWORD")
+        mod = _load("proc_jzo2o_vendor_mysql_mod", "jzo2o_vendor_mysql.py")
+        return mod.list_jzo2o_mysql_vendors(
+            host=(os.getenv("PROC_JZO2O_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("PROC_JZO2O_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("PROC_JZO2O_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("PROC_JZO2O_MYSQL_DB") or "jzo2o-customer").strip() or "jzo2o-customer",
+            limit=limit,
+        )
+
     @router.get("/jzo2o/vendors")
     def list_jzo2o_vendors():
         pg_uri = (os.getenv("PROC_JZO2O_PG_URI") or os.getenv("POSTGRES_URI") or "").strip()

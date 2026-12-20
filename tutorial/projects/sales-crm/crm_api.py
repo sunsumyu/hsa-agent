@@ -187,6 +187,22 @@ def build_router(agent) -> APIRouter:
             "rules": [r.model_dump() for r in agent.rule_engine.list_rules(enabled_only=False)],
         }
 
+    @router.get("/mall/members")
+    def list_mall_members(limit: int = 20):
+        pw = (os.getenv("CRM_MALL_MYSQL_PASSWORD") or "").strip()
+        if not pw:
+            raise HTTPException(status_code=503, detail="未配置 CRM_MALL_MYSQL_PASSWORD")
+        mod = _load("crm_mall_mysql_mod", "mall_crm_mysql.py")
+        members = mod.list_mall_members(
+            host=(os.getenv("CRM_MALL_MYSQL_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=int((os.getenv("CRM_MALL_MYSQL_PORT") or "3307").strip() or "3307"),
+            user=(os.getenv("CRM_MALL_MYSQL_USER") or "root").strip() or "root",
+            password=pw,
+            database=(os.getenv("CRM_MALL_MYSQL_DB") or "mall").strip() or "mall",
+            limit=limit,
+        )
+        return {"source": "macrozheng/mall(mysql)", "members": members}
+
     @router.get("/jzo2o/providers")
     def list_jzo2o_providers():
         pg_uri = (os.getenv("CRM_JZO2O_PG_URI") or os.getenv("POSTGRES_URI") or "").strip()
