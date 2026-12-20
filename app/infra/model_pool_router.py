@@ -48,17 +48,62 @@ class ModelPoolRouter:
             self._llm_factory = LLMFactory()
         return self._llm_factory
 
-    def get_llm_from_pool(self, pool_id: str, _visited: Optional[set] = None) -> Tuple[Any, str]:
+    @staticmethod
+    def _current_principal_role() -> Optional[str]:
+        try:
+            from app.core.context.context import principal_context
+            principal = principal_context.get()
+            return getattr(principal, "role", None) if principal else None
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Could not read principal_context: {exc}")
+            return None
+
+    @staticmethod
+    def _resolve_rule(role: Optional[str], complexity: str = "MEDIUM") -> Any:
+        try:
+            from app.infra.routing_policy import get_routing_policy
+            return get_routing_policy().resolve_rule(role or "*", complexity=complexity)
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Routing policy resolution skipped: {exc}")
+            return None
+
+    def get_llm_from_pool(
+        self,
+        pool_id: str,
+        _visited: Optional[set] = None,
+        *,
+        role: Optional[str] = None,
+        rule: Any = None,
+        principal_role: Optional[str] = None,
+    ) -> Tuple[Any, str]:
         """从指定算力池选出最优主节点，并将其余健康备选节点挂载为 `with_fallbacks` 降级链。"""
         visited = set(_visited or ())
         visited.add(pool_id)
-        selected_ep = self.pool_manager.select_best_endpoint(pool_id)
+        active_role = principal_role if principal_role is not None else self._current_principal_role()
+        active_rule = rule if rule is not None else self._resolve_rule(role)
+        rule_id = getattr(active_rule, "rule_id", "") if active_rule else ""
+        if rule_id and hasattr(self.usage_tracker, "record_rule_hit"):
+            self.usage_tracker.record_rule_hit(rule_id)
+
+        selected_ep = self.pool_manager.select_best_endpoint(
+            pool_id,
+            principal_role=active_role,
+            rule=active_rule,
+        )
         if not selected_ep:
             pool_cfg = self.pool_manager.pools.get(pool_id)
             fb_pool = getattr(pool_cfg, "fallback_pool", None) if pool_cfg else None
             if fb_pool and fb_pool not in visited:
                 logger.info(f"🔀 [PoolRouter] 池 {pool_id} 无可用端点，自动切换至 fallback_pool={fb_pool}")
-                return self.get_llm_from_pool(fb_pool, _visited=visited)
+                if hasattr(self.usage_tracker, "record_routing_fallback"):
+                    self.usage_tracker.record_routing_fallback(pool_id, fb_pool, "pool_exhausted", rule_id=rule_id)
+                return self.get_llm_from_pool(
+                    fb_pool,
+                    _visited=visited,
+                    role=role,
+                    rule=active_rule,
+                    principal_role=active_role,
+                )
             raise ValueError(f"!!! [算力枯竭] 池 {pool_id} 及其降级链已全部失效。")
 
         main_llm = self.llm_factory.create_llm(selected_ep.id, selected_ep)
@@ -69,14 +114,19 @@ class ModelPoolRouter:
                 if ep.id != selected_ep.id:
                     if getattr(ep, "weight", 1) <= 0 or getattr(ep, "daily_quota", 1) <= 0:
                         continue
-                    is_safe, _, _, _ = self.usage_tracker.check_limit(ep.id)
+                    is_safe, _, _, msg = self.usage_tracker.check_limit(ep.id)
                     if is_safe:
                         f_llm = self.llm_factory.create_llm(ep.id, ep)
                         if f_llm:
                             fallback_objects.append(f_llm)
+                    elif hasattr(self.usage_tracker, "record_routing_skip"):
+                        reason = "rate_limit" if ("RPM" in msg or "TPM" in msg) else "quota"
+                        self.usage_tracker.record_routing_skip(ep.id, reason, rule_id=rule_id)
 
         if main_llm is None:
             if fallback_objects:
+                if hasattr(self.usage_tracker, "record_routing_fallback"):
+                    self.usage_tracker.record_routing_fallback(selected_ep.id, "fallback_chain", "create_failed", rule_id=rule_id)
                 main_llm = fallback_objects.pop(0)
             else:
                 raise ValueError(f"!!! [算力枯竭] 节点 {selected_ep.id} 及备选节点均未能成功创建 LLM。")
@@ -103,20 +153,35 @@ class ModelPoolRouter:
     ) -> Tuple[Any, str]:
         """异步高可用角色路由：支持运行时 `model_override`、首试角色优先端点绑定及冷却节点最多 5 跳递归切换。"""
         model_override = None
+        complexity = "MEDIUM"
         if config and isinstance(config, dict):
-            model_override = config.get("configurable", {}).get("model_override")
+            configurable = config.get("configurable", {})
+            model_override = configurable.get("model_override")
+            complexity = configurable.get("complexity") or "MEDIUM"
+
+        active_rule = self._resolve_rule(role, complexity=complexity)
+        rule_id = getattr(active_rule, "rule_id", "") if active_rule else ""
 
         # 1. 初始寻址
         if model_override:
             llm, m_id = self.get_adaptive_llm(model_id=model_override)
         else:
             role_cfg = self.pool_manager.roles.get(role)
-            if role_cfg and hasattr(role_cfg, "preferred_endpoint") and role_cfg.preferred_endpoint and retry_count == 0:
-                logger.info(f"📍 [Role-Binding] 角色 {role} 优先绑定端点: {role_cfg.preferred_endpoint}")
-                llm, m_id = self.get_adaptive_llm(model_id=role_cfg.preferred_endpoint)
+            preferred = (
+                getattr(active_rule, "preferred_endpoint", None)
+                or (getattr(role_cfg, "preferred_endpoint", None) if role_cfg else None)
+            )
+            if preferred and retry_count == 0:
+                logger.info(f"📍 [Role-Binding] 角色 {role} 优先绑定端点: {preferred} (rule={rule_id})")
+                if rule_id and hasattr(self.usage_tracker, "record_rule_hit"):
+                    self.usage_tracker.record_rule_hit(rule_id)
+                llm, m_id = self.get_adaptive_llm(model_id=preferred)
             else:
-                pool_id = role_cfg.pool if role_cfg else "tier-1-chat"
-                llm, m_id = self.get_llm_from_pool(pool_id)
+                pool_id = (
+                    getattr(active_rule, "pool", None)
+                    or (role_cfg.pool if role_cfg else "tier-1-chat")
+                )
+                llm, m_id = self.get_llm_from_pool(pool_id, role=role, rule=active_rule)
 
         # 2. 快速冷却状态过滤
         if retry_count > 5:
@@ -125,7 +190,11 @@ class ModelPoolRouter:
         state = self.pool_manager.states.get(m_id)
         if state and state.is_cooling and time.time() < state.cooldown_until:
             logger.warning(f"[FastCheck] Node {m_id} still in cooldown, switching.")
+            if hasattr(self.usage_tracker, "record_routing_skip"):
+                self.usage_tracker.record_routing_skip(m_id, "cooling", rule_id=rule_id)
+            if hasattr(self.usage_tracker, "record_routing_fallback"):
+                self.usage_tracker.record_routing_fallback(m_id, role, "cooldown", rule_id=rule_id)
             return await self.get_llm_by_role(role, retry_count + 1, config)
 
-        logger.debug(f"[FastCheck] Node {m_id} is ready.")
+        logger.debug(f"[FastCheck] Node {m_id} is ready (rule={rule_id}).")
         return llm, m_id

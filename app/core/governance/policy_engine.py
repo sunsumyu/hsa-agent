@@ -28,6 +28,7 @@ class RolePolicy(BaseModel):
     read_scope: FrozenSet[str] = Field(default_factory=frozenset)
     write_scope: FrozenSet[str] = Field(default_factory=frozenset)
     allowed_tools: FrozenSet[str] = Field(default_factory=frozenset)
+    allowed_models: FrozenSet[str] = Field(default_factory=lambda: frozenset({"*"}))
 
 
 class SQLPolicy(BaseModel):

@@ -26,7 +26,7 @@ from app.core.governance.policy_engine import (
 
 logger = logging.getLogger(__name__)
 
-VALID_ARTIFACT_TYPES = frozenset({"governance_policy", "prompt", "experience_memory"})
+VALID_ARTIFACT_TYPES = frozenset({"governance_policy", "routing_policy", "prompt", "experience_memory"})
 _DEFAULT_SNAPSHOT_DIR = Path("data/history/artifact_snapshots")
 _DEFAULT_MAX_VERSIONS = 30
 _SAFE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -318,6 +318,37 @@ class ArtifactVersionRegistry:
             raise
         except Exception as exc:
             raise PolicyValidationError(f"Invalid governance policy snapshot {target_version}: {exc}") from exc
+
+        target_path = Path(policy_path)
+        _atomic_write_bytes(target_path, yaml_text.encode("utf-8"))
+        return engine.reload(target_path)
+
+    def rollback_routing_policy(
+        self,
+        target_version: str,
+        policy_path: Path | str,
+        engine: Any,
+        *,
+        artifact_id: str = "default",
+    ) -> Any:
+        """Verify snapshot SHA-256, validate via RoutingPolicy, atomically write & reload."""
+        from app.infra.routing_policy import RoutingPolicy, RoutingPolicyValidationError
+
+        content = self.load_snapshot_for_rollback("routing_policy", artifact_id, target_version)
+        try:
+            if isinstance(content, str):
+                parsed = yaml.safe_load(content) or {}
+                yaml_text = content
+            elif isinstance(content, dict):
+                parsed = content
+                yaml_text = yaml.safe_dump(content, sort_keys=False, allow_unicode=True)
+            else:
+                raise RoutingPolicyValidationError("Routing policy snapshot must be YAML string or mapping")
+            RoutingPolicy.model_validate(parsed)
+        except RoutingPolicyValidationError:
+            raise
+        except Exception as exc:
+            raise RoutingPolicyValidationError(f"Invalid routing policy snapshot {target_version}: {exc}") from exc
 
         target_path = Path(policy_path)
         _atomic_write_bytes(target_path, yaml_text.encode("utf-8"))

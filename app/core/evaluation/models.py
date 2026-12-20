@@ -64,6 +64,9 @@ class CaseEvalMetrics(BaseModel):
     plan_revisions: int = 0
     rollback_count: int = 0
     human_takeover: bool = False
+    routing_skip_count: int = 0
+    routing_fallback_count: int = 0
+    routing_rule_hits: Dict[str, int] = Field(default_factory=dict)
     tool_traces: List[ToolCallTrace] = Field(default_factory=list)
     ttft_ms: Optional[float] = None
     e2e_latency_ms: float = 0.0
@@ -114,6 +117,10 @@ class EvalAggregateMetrics(BaseModel):
     avg_plan_revisions: float = 0.0
     rollback_rate: float = 0.0
     human_takeover_rate: float = 0.0
+    total_routing_skips: int = 0
+    total_routing_fallbacks: int = 0
+    avg_routing_fallbacks_per_case: float = 0.0
+    metrics_by_rule_id: Dict[str, Dict[str, float]] = Field(default_factory=dict)
     cost_by_model_usd: Dict[str, float] = Field(default_factory=dict)
 
 
@@ -126,6 +133,7 @@ class EvalGateThresholds(BaseModel):
     max_ttft_p95_ms: Optional[float] = Field(default=None, ge=0.0)
     max_avg_cost_usd: Optional[float] = Field(default=0.50, ge=0.0)
     max_human_takeover_rate: Optional[float] = Field(default=0.20, ge=0.0, le=1.0)
+    max_routing_fallback_count: Optional[int] = Field(default=None, ge=0)
 
 
 class EvalRunReport(BaseModel):

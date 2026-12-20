@@ -31,6 +31,11 @@ class EvalTelemetryScope:
     cost_usd: float = 0.0
     models_used: Dict[str, int] = field(default_factory=dict)
     cost_by_model: Dict[str, float] = field(default_factory=dict)
+    routing_skip_count: int = 0
+    routing_fallback_count: int = 0
+    routing_skips_by_reason: Dict[str, int] = field(default_factory=dict)
+    routing_fallbacks_by_reason: Dict[str, int] = field(default_factory=dict)
+    routing_rule_hits: Dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def mark_first_token(self) -> Optional[float]:
@@ -64,6 +69,32 @@ class EvalTelemetryScope:
         """Append a structured tool execution trace."""
         with self._lock:
             self.tool_traces.append(trace)
+
+    def record_routing_skip(self, reason: str) -> None:
+        """Accumulate a routing skip event inside this evaluation case."""
+        safe_reason = str(reason or "unknown")
+        with self._lock:
+            self.routing_skip_count += 1
+            self.routing_skips_by_reason[safe_reason] = (
+                self.routing_skips_by_reason.get(safe_reason, 0) + 1
+            )
+
+    def record_routing_fallback(self, reason: str) -> None:
+        """Accumulate a routing fallback event inside this evaluation case."""
+        safe_reason = str(reason or "unknown")
+        with self._lock:
+            self.routing_fallback_count += 1
+            self.routing_fallbacks_by_reason[safe_reason] = (
+                self.routing_fallbacks_by_reason.get(safe_reason, 0) + 1
+            )
+
+    def record_rule_hit(self, rule_id: str) -> None:
+        """Accumulate a routing rule hit inside this evaluation case."""
+        safe_rule = str(rule_id or "").strip()
+        if not safe_rule:
+            return
+        with self._lock:
+            self.routing_rule_hits[safe_rule] = self.routing_rule_hits.get(safe_rule, 0) + 1
 
     def elapsed_ms(self) -> float:
         """Return elapsed wall-clock latency in milliseconds."""
@@ -118,6 +149,30 @@ def record_active_tool_call(trace: ToolCallTrace) -> None:
     if scope is None:
         return
     scope.record_tool_call(trace)
+
+
+def record_active_routing_skip(reason: str) -> None:
+    """Zero-overhead hook called from UsageTracker; records routing skip when active."""
+    scope = _active_eval_scope.get()
+    if scope is None:
+        return
+    scope.record_routing_skip(reason)
+
+
+def record_active_routing_fallback(reason: str) -> None:
+    """Zero-overhead hook called from UsageTracker; records routing fallback when active."""
+    scope = _active_eval_scope.get()
+    if scope is None:
+        return
+    scope.record_routing_fallback(reason)
+
+
+def record_active_rule_hit(rule_id: str) -> None:
+    """Zero-overhead hook called from UsageTracker; records routing rule hit when active."""
+    scope = _active_eval_scope.get()
+    if scope is None:
+        return
+    scope.record_rule_hit(rule_id)
 
 
 class RuntimeTelemetryRing:

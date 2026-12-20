@@ -22,8 +22,8 @@ class EndpointState:
         self.stability = usage_tracker.get_stability_score(self.id)
 
 class EndpointPoolManager:
-    def __init__(self, pool_config_path="configs/endpoint_pools.json", 
-                       role_config_path="configs/role_configs.json"):
+    def __init__(self, pool_config_path="configs/routing_policy.yaml",
+                       role_config_path: Optional[str] = None):
         self.pool_config_path = pool_config_path
         self.role_config_path = role_config_path
         self.pools: Dict[str, PoolConfig] = {}
@@ -32,55 +32,65 @@ class EndpointPoolManager:
         self._load_all_configs()
 
     def _load_all_configs(self):
-        """加载池化配置并执行增量数据库同步 [V178.9]"""
+        """加载池化配置并执行增量数据库同步 [V178.9]（优先 configs/routing_policy.yaml 单一事实源）"""
         try:
             import hashlib
             from datetime import datetime
             from app.core.memory.manager import memory_hub
             
             # 1. 加载并同步池配置
-            if os.path.exists(self.pool_config_path):
+            if self.pool_config_path and os.path.exists(self.pool_config_path):
                 with open(self.pool_config_path, 'r', encoding='utf-8-sig') as f:
                     raw_content = f.read()
+                if self.pool_config_path.lower().endswith((".yaml", ".yml")):
+                    import yaml
+                    from app.infra.routing_policy import RoutingPolicy
+                    parsed = yaml.safe_load(raw_content) or {}
+                    policy = RoutingPolicy.model_validate(parsed)
+                    data = {"pools": policy.to_raw_pools_dict(), "roles": policy.to_raw_roles_dict()}
+                else:
                     data = json.loads(raw_content)
                     
-                    # 增量哈希校验
-                    current_hash = hashlib.md5(raw_content.encode()).hexdigest()
-                    db = memory_hub.relational_storage
-                    
-                    need_sync = True
+                # 增量哈希校验
+                current_hash = hashlib.md5(raw_content.encode()).hexdigest()
+                db = memory_hub.relational_storage
+                
+                need_sync = True
+                with sqlite3.connect(db.db_path) as conn:
+                    res = conn.execute("SELECT last_hash FROM config_meta WHERE config_name='endpoint_pools'").fetchone()
+                    if res and res[0] == current_hash:
+                        need_sync = False
+                
+                for p_id, p_cfg in (data.get("pools") or {}).items():
+                    pool = PoolConfig(**p_cfg)
+                    self.pools[p_id] = pool
+                    for ep in pool.endpoints:
+                        if ep.id not in self.states:
+                            self.states[ep.id] = EndpointState(ep)
+                        
+                        # 执行增量数据库同步
+                        if need_sync:
+                            with sqlite3.connect(db.db_path) as conn:
+                                conn.execute("""
+                                    INSERT OR REPLACE INTO endpoint_configs 
+                                    (id, pool_id, platform, model_name, weight, status, last_sync)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                """, (ep.id, p_id, ep.platform, ep.model_name, ep.weight, "ACTIVE", datetime.now().isoformat()))
+                
+                if need_sync:
                     with sqlite3.connect(db.db_path) as conn:
-                        res = conn.execute("SELECT last_hash FROM config_meta WHERE config_name='endpoint_pools'").fetchone()
-                        if res and res[0] == current_hash:
-                            need_sync = False
-                    
-                    for p_id, p_cfg in data.get("pools", {}).items():
-                        pool = PoolConfig(**p_cfg)
-                        self.pools[p_id] = pool
-                        for ep in pool.endpoints:
-                            if ep.id not in self.states:
-                                self.states[ep.id] = EndpointState(ep)
-                            
-                            # 执行增量数据库同步
-                            if need_sync:
-                                with sqlite3.connect(db.db_path) as conn:
-                                    conn.execute("""
-                                        INSERT OR REPLACE INTO endpoint_configs 
-                                        (id, pool_id, platform, model_name, weight, status, last_sync)
-                                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                                    """, (ep.id, p_id, ep.platform, ep.model_name, ep.weight, "ACTIVE", datetime.now().isoformat()))
-                    
-                    if need_sync:
-                        with sqlite3.connect(db.db_path) as conn:
-                            conn.execute("INSERT OR REPLACE INTO config_meta VALUES (?, ?, ?)", 
-                                       ("endpoint_pools", current_hash, datetime.now().isoformat()))
-                        logger.info("📡 [Sync] 配置已发生变更，已完成数据库增量同步。")
+                        conn.execute("INSERT OR REPLACE INTO config_meta VALUES (?, ?, ?)", 
+                                   ("endpoint_pools", current_hash, datetime.now().isoformat()))
+                    logger.info("📡 [Sync] 配置已发生变更，已完成数据库增量同步。")
+
+                if not self.role_config_path and isinstance(data.get("roles"), dict):
+                    self.roles = {k: RoleConfigV2(**v) for k, v in data["roles"].items()}
             
             # [V200.0] 动态同步云端推理接入点配置
             self.sync_volcengine_endpoints()
             
-            # 2. 加载角色配置
-            if os.path.exists(self.role_config_path):
+            # 2. 兼容独立角色 JSON 配置
+            if self.role_config_path and os.path.exists(self.role_config_path):
                 with open(self.role_config_path, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
                     self.roles = {k: RoleConfigV2(**v) for k, v in data.items()}
@@ -89,71 +99,176 @@ class EndpointPoolManager:
         except Exception as e:
             logger.error(f"加载池化配置失败: {e}")
 
-    def select_best_endpoint(self, pool_id: str) -> Optional[EndpointConfig]:
-        """[V66.0] 企业级路由：家族优先 + 跨平台调度 + 额度平滑"""
+    @staticmethod
+    def _is_rbac_model_allowed(ep: EndpointConfig, principal_role: Optional[str]) -> bool:
+        """检查当前主体角色是否被 GovernancePolicy.roles.*.allowed_models 允许访问该模型。"""
+        if not principal_role:
+            return True
+        try:
+            from app.core.governance.policy_engine import get_governance_policy
+            role_policy = get_governance_policy().roles.get(principal_role)
+            if role_policy is None:
+                return True
+            allowed = role_policy.allowed_models
+            if not allowed or "*" in allowed:
+                return True
+            return ep.id in allowed or ep.model_name in allowed
+        except Exception as exc:
+            logger.debug(f"[EndpointPoolManager] RBAC model check fallback open for {principal_role}: {exc}")
+            return True
+
+    def _skip(self, model_id: str, reason: str, rule_id: str, record_skips: bool) -> None:
+        if record_skips:
+            usage_tracker.record_routing_skip(model_id, reason, rule_id=rule_id)
+
+    def _score_endpoint(
+        self,
+        ep: EndpointConfig,
+        effective_stability: float,
+        quota_factor: float,
+        max_cost: float,
+        rule: Any,
+        routing_policy: Any,
+    ) -> float:
+        """综合健康度、任务能力匹配度与归一化成本计算排序分。"""
+        if rule is None:
+            return ep.weight * effective_stability * quota_factor
+
+        req_caps = set(getattr(rule, "required_capabilities", ()) or ())
+        ep_caps = set(routing_policy.get_capabilities(ep.id)) if routing_policy else set()
+        cap_match = (len(req_caps & ep_caps) / len(req_caps)) if req_caps else 1.0
+
+        unit_cost = max(0.0, float(getattr(ep, "input_cost_1k", 0.0)) + float(getattr(ep, "output_cost_1k", 0.0)))
+        cost_score = 1.0 - (unit_cost / max_cost) if max_cost > 0 else 1.0
+
+        blended = (
+            float(getattr(rule, "health_weight", 0.5)) * effective_stability
+            + float(getattr(rule, "capability_weight", 0.3)) * cap_match
+            + float(getattr(rule, "cost_weight", 0.2)) * cost_score
+        )
+        return max(0.01, blended) * ep.weight * quota_factor
+
+    def rank_candidates(
+        self,
+        pool_id: str,
+        *,
+        principal_role: Optional[str] = None,
+        rule: Any = None,
+        record_skips: bool = True,
+    ) -> List[Tuple[EndpointConfig, float]]:
+        """筛选健康且有权限的候选端点，并按「健康度 × 能力 × 成本」综合降序排列。"""
         pool = self.pools.get(pool_id)
-        if not pool: return None
+        if not pool:
+            return []
 
         now = time.time()
-        
-        # 1. 筛选可用节点并按家族分组
-        family_groups: Dict[str, List[Tuple[EndpointConfig, float]]] = {}
+        rule_id = getattr(rule, "rule_id", "") if rule else ""
+        try:
+            from app.infra.routing_policy import get_routing_policy
+            routing_policy = get_routing_policy()
+        except Exception as exc:
+            logger.debug(f"[EndpointPoolManager] Routing policy unavailable: {exc}")
+            routing_policy = None
+
+        max_cost = max(
+            (max(0.0, float(ep.input_cost_1k) + float(ep.output_cost_1k)) for ep in pool.endpoints),
+            default=0.0,
+        )
+
+        ranked: List[Tuple[EndpointConfig, float]] = []
         for ep in pool.endpoints:
             if getattr(ep, "weight", 1) <= 0 or getattr(ep, "daily_quota", 1) <= 0:
+                self._skip(ep.id, "disabled", rule_id, record_skips)
+                continue
+
+            if routing_policy and not routing_policy.is_model_admin_allowed(ep.id, ep.model_name):
+                self._skip(ep.id, "admin_allowlist_denied", rule_id, record_skips)
+                continue
+
+            if not self._is_rbac_model_allowed(ep, principal_role):
+                self._skip(ep.id, "rbac_denied", rule_id, record_skips)
                 continue
 
             state = self.states.get(ep.id)
             if not state or (state.is_cooling and now < state.cooldown_until):
+                self._skip(ep.id, "cooling", rule_id, record_skips)
                 continue
-            
-            # [Fast Filter] 凭据不存在的节点直接旁路，绝不派发
+
             api_key = os.getenv(ep.api_key_env) if ep.api_key_env else None
             if not api_key:
                 api_key = os.getenv("LLM_API_KEY")
             if not api_key:
+                self._skip(ep.id, "missing_key", rule_id, record_skips)
                 continue
 
-            is_safe, usage, quota, _ = usage_tracker.check_limit(ep.id)
-            if not is_safe: continue
+            is_safe, usage, quota, msg = usage_tracker.check_limit(ep.id)
+            if not is_safe:
+                reason = "rate_limit" if ("RPM" in msg or "TPM" in msg) else ("quota" if "额度" in msg or "RPD" in msg else "unhealthy")
+                self._skip(ep.id, reason, rule_id, record_skips)
+                continue
 
-            # 计算得分 (权重 * 健康度 * 额度系数)
             state.refresh_stability()
             effective_stability = max(state.stability, 0.05)
             remaining_ratio = 1.0 - (usage / quota) if quota > 0 else 0
             quota_factor = 0.3 if remaining_ratio < 0.2 else (0.05 if remaining_ratio < 0.05 else 1.0)
-            score = ep.weight * effective_stability * quota_factor
-            
+            score = self._score_endpoint(ep, effective_stability, quota_factor, max_cost, rule, routing_policy)
             if score > 0:
-                fam = ep.family or "default"
-                if fam not in family_groups: family_groups[fam] = []
-                family_groups[fam].append((ep, score))
+                ranked.append((ep, score))
 
-        if not family_groups:
-            if pool.fallback_pool:
-                logger.warning(f"⚠️ [池化降级] 池 {pool_id} 家族全灭，转向 {pool.fallback_pool}")
-                return self.select_best_endpoint(pool.fallback_pool)
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked
+
+    def select_best_endpoint(
+        self,
+        pool_id: str,
+        *,
+        principal_role: Optional[str] = None,
+        rule: Any = None,
+        _visited: Optional[set] = None,
+    ) -> Optional[EndpointConfig]:
+        """[V66.0] 企业级路由：家族优先 + RBAC/白名单过滤 + 健康/能力/成本综合排序 + 额度平滑"""
+        pool = self.pools.get(pool_id)
+        if not pool:
             return None
 
-        # 2. 策略：优先选择权重总和最高的家族 (保证“平台切换优先于模型切换”)
-        # 找出平均权重最高的家族
+        visited = set(_visited or ())
+        visited.add(pool_id)
+        rule_id = getattr(rule, "rule_id", "") if rule else ""
+
+        ranked = self.rank_candidates(pool_id, principal_role=principal_role, rule=rule, record_skips=True)
+        if not ranked:
+            if pool.fallback_pool and pool.fallback_pool not in visited:
+                logger.warning(f"⚠️ [池化降级] 池 {pool_id} 家族全灭，转向 {pool.fallback_pool}")
+                usage_tracker.record_routing_fallback(pool_id, pool.fallback_pool, "pool_exhausted", rule_id=rule_id)
+                return self.select_best_endpoint(
+                    pool.fallback_pool,
+                    principal_role=principal_role,
+                    rule=rule,
+                    _visited=visited,
+                )
+            return None
+
+        family_groups: Dict[str, List[Tuple[EndpointConfig, float]]] = {}
+        for ep, score in ranked:
+            fam = ep.family or "default"
+            family_groups.setdefault(fam, []).append((ep, score))
+
         best_family = max(family_groups.keys(), key=lambda f: sum(c[1] for c in family_groups[f]))
         candidates = family_groups[best_family]
 
-        # 3. 选择逻辑：默认随机，开启稳定路由后则选择最高分
-        if os.getenv("AUDIT_STABLE_ROUTING", "false").lower() == "true":
+        if os.getenv("AUDIT_STABLE_ROUTING", "false").lower() == "true" or rule is not None:
             best_ep = max(candidates, key=lambda c: c[1])[0]
-            logger.info(f"🎯 [StableRouting] 确定性选择最高分节点: {best_ep.id}")
+            logger.info(f"🎯 [StableRouting] 确定性选择最高分节点: {best_ep.id} (rule={rule_id or 'default'})")
             return best_ep
 
-        # 4. 在选中的家族内按权重随机选择平台
         total_score = sum(c[1] for c in candidates)
         r = random.uniform(0, total_score)
-        upto = 0
+        upto = 0.0
         for ep, score in candidates:
             if upto + score >= r:
                 return ep
             upto += score
-        
+
         return candidates[0][0]
     
     def get_endpoint_config(self, ep_id: str) -> Optional[EndpointConfig]:

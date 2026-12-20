@@ -63,7 +63,7 @@ class _FakeDbAdapter(IDbExecutionAdapter):
 
 def test_telemetry_scope_captures_usage_ttft_and_tool_healing(tmp_path: Path):
     stats_file = tmp_path / "usage_stats.json"
-    tracker = UsageTracker(stats_path=str(stats_file), config_path="configs/endpoint_pools.json")
+    tracker = UsageTracker(stats_path=str(stats_file), config_path="configs/routing_policy.yaml")
     tracker.model_configs["unit-test-model"] = ModelConfig(
         id="unit-test-model",
         family="test",

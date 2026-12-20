@@ -31,8 +31,8 @@ class UsageTracker:
     def __init__(
         self,
         stats_path: str = "data/usage_stats.json",
-        config_path: str = "configs/endpoint_pools.json",
-        role_path: str = "configs/role_configs.json",
+        config_path: str = "configs/routing_policy.yaml",
+        role_path: Optional[str] = None,
     ):
         self.stats_path = stats_path
         self.config_path = config_path
@@ -100,15 +100,20 @@ class UsageTracker:
         self._window_tracker.prune(self._get_current_minute())
 
     def _load_model_configs(self) -> Dict[str, ModelConfig]:
-        """从算力池配置中提取所有 Endpoint 的模型定义，并合并云端全量数据"""
+        """从算力池配置（YAML 单一事实源或兼容 JSON）中提取所有 Endpoint 的模型定义，并合并云端全量数据"""
         all_endpoints = {}
         try:
-            if os.path.exists(self.config_path):
-                with open(self.config_path, "r", encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                    for _, p_cfg in data.get("pools", {}).items():
-                        for ep in p_cfg.get("endpoints", []):
-                            all_endpoints[ep["id"]] = ModelConfig(**ep)
+            if self.config_path and os.path.exists(self.config_path):
+                if self.config_path.lower().endswith((".yaml", ".yml")):
+                    import yaml
+                    with open(self.config_path, "r", encoding="utf-8-sig") as f:
+                        data = yaml.safe_load(f) or {}
+                else:
+                    with open(self.config_path, "r", encoding="utf-8-sig") as f:
+                        data = json.load(f)
+                for _, p_cfg in (data.get("pools") or {}).items():
+                    for ep in p_cfg.get("endpoints", []):
+                        all_endpoints[ep["id"]] = ModelConfig(**ep)
         except Exception as e:
             logger.error(f"加载模型配置失败: {e}")
 
@@ -141,12 +146,17 @@ class UsageTracker:
         return all_endpoints
 
     def _load_role_configs(self) -> Dict[str, RoleConfigV2]:
-        """加载角色模型映射与预算配置"""
+        """加载角色模型映射与预算配置（优先 YAML 单一事实源，兼容独立 JSON）"""
         try:
-            if os.path.exists(self.role_path):
+            if self.role_path and os.path.exists(self.role_path):
                 with open(self.role_path, "r", encoding="utf-8-sig") as f:
                     raw_data = json.load(f)
                     return {k: RoleConfigV2(**v) for k, v in raw_data.items()}
+            if self.config_path and os.path.exists(self.config_path) and self.config_path.lower().endswith((".yaml", ".yml")):
+                import yaml
+                with open(self.config_path, "r", encoding="utf-8-sig") as f:
+                    data = yaml.safe_load(f) or {}
+                return {k: RoleConfigV2(**v) for k, v in (data.get("roles") or {}).items()}
         except Exception as e:
             logger.error(f"加载角色配置失败: {e}")
         return {}
@@ -167,6 +177,10 @@ class UsageTracker:
                         stats.daily_requests = {}
                         stats.blacklist_expiry.clear()
                         stats.stability_scores.clear()
+                        stats.routing_skips_by_reason.clear()
+                        stats.routing_skips_by_model.clear()
+                        stats.routing_fallbacks_by_reason.clear()
+                        stats.routing_rule_hits.clear()
                         with open(self.stats_path, "w", encoding="utf-8") as sf:
                             sf.write(stats.model_dump_json(indent=2))
                         if hasattr(self, "model_configs"):
@@ -344,6 +358,66 @@ class UsageTracker:
         with self._lock:
             self._governor.reset_blacklists(on_persist=self._save_stats)
 
+    def record_routing_skip(self, model_id: str, reason: str, rule_id: str = "") -> None:
+        """记录被路由跳过的候选模型及原因，并同步当前评测作用域。"""
+        safe_reason = reason or "unknown"
+        safe_model = model_id or "unknown"
+        with self._lock:
+            self.stats.routing_skips_by_reason[safe_reason] = (
+                self.stats.routing_skips_by_reason.get(safe_reason, 0) + 1
+            )
+            self.stats.routing_skips_by_model[safe_model] = (
+                self.stats.routing_skips_by_model.get(safe_model, 0) + 1
+            )
+        from app.core.evaluation.telemetry import record_active_routing_skip
+        record_active_routing_skip(safe_reason)
+
+    def record_routing_fallback(
+        self,
+        from_id: str,
+        to_id: str,
+        reason: str,
+        rule_id: str = "",
+    ) -> None:
+        """记录路由回退事件，并同步当前评测作用域。"""
+        safe_reason = reason or "unknown"
+        with self._lock:
+            self.stats.routing_fallbacks_by_reason[safe_reason] = (
+                self.stats.routing_fallbacks_by_reason.get(safe_reason, 0) + 1
+            )
+        logger.info(
+            f"🔀 [RoutingFallback] {from_id} -> {to_id} | reason={safe_reason} | rule={rule_id}"
+        )
+        from app.core.evaluation.telemetry import record_active_routing_fallback
+        record_active_routing_fallback(safe_reason)
+
+    def record_rule_hit(self, rule_id: str) -> None:
+        """记录命中的路由规则 ID，并同步当前评测作用域。"""
+        if not rule_id:
+            return
+        with self._lock:
+            self.stats.routing_rule_hits[rule_id] = (
+                self.stats.routing_rule_hits.get(rule_id, 0) + 1
+            )
+        from app.core.evaluation.telemetry import record_active_rule_hit
+        record_active_rule_hit(rule_id)
+
+    def get_routing_observability_snapshot(self) -> Dict[str, Any]:
+        """返回路由跳过、回退与规则命中的可观察性快照。"""
+        with self._lock:
+            skips_by_reason = dict(self.stats.routing_skips_by_reason)
+            skips_by_model = dict(self.stats.routing_skips_by_model)
+            fallbacks_by_reason = dict(self.stats.routing_fallbacks_by_reason)
+            rule_hits = dict(self.stats.routing_rule_hits)
+        return {
+            "total_skips": sum(skips_by_reason.values()),
+            "total_fallbacks": sum(fallbacks_by_reason.values()),
+            "skips_by_reason": skips_by_reason,
+            "skips_by_model": skips_by_model,
+            "fallbacks_by_reason": fallbacks_by_reason,
+            "rule_hits": rule_hits,
+        }
+
     def get_usage_report(self) -> str:
         """生成今日算力消耗报告 (锁内取共享 dict 快照, 迭代在锁外)"""
         with self._lock:
@@ -435,6 +509,7 @@ class UsageTracker:
             "active_nodes": sum(1 for n in nodes if n["status"] == "ACTIVE"),
             "blacklisted_nodes": sum(1 for n in nodes if n["status"] == "BLACKLISTED"),
             "nodes": nodes,
+            "routing_observability": self.get_routing_observability_snapshot(),
         }
 
     def get_realtime_metrics(self) -> Dict[str, Any]:

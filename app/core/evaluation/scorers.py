@@ -243,6 +243,9 @@ def score_case(
         plan_revisions=int(prediction.get("plan_revisions") or 0),
         rollback_count=int(prediction.get("rollback_count") or 0),
         human_takeover=bool(prediction.get("human_takeover") or prediction.get("is_awaiting_human")),
+        routing_skip_count=int(prediction.get("routing_skip_count") or 0),
+        routing_fallback_count=int(prediction.get("routing_fallback_count") or 0),
+        routing_rule_hits=dict(prediction.get("routing_rule_hits") or {}),
         tool_traces=traces,
         ttft_ms=ttft_ms,
         e2e_latency_ms=round(float(e2e_latency_ms), 2),
@@ -284,6 +287,34 @@ def compute_pass_at_k_and_pow_k(
     return max_trials, pass_at_k, pass_pow_k, gap_pp
 
 
+def _aggregate_by_rule_id(cases: Sequence[CaseEvalMetrics]) -> Dict[str, Dict[str, float]]:
+    """Aggregate case pass rate, cost, and fallback counts grouped by routing rule_id."""
+    rule_buckets: Dict[str, Dict[str, float]] = {}
+    for c in cases:
+        for rule_id, hits in c.routing_rule_hits.items():
+            if hits <= 0:
+                continue
+            b = rule_buckets.setdefault(
+                rule_id,
+                {"cases": 0.0, "passed": 0.0, "total_hits": 0.0, "cost_usd": 0.0, "fallbacks": 0.0},
+            )
+            b["cases"] += 1.0
+            b["passed"] += 1.0 if c.passed else 0.0
+            b["total_hits"] += float(hits)
+            b["cost_usd"] += float(c.cost_usd)
+            b["fallbacks"] += float(c.routing_fallback_count)
+    return {
+        rid: {
+            "cases": b["cases"],
+            "total_hits": b["total_hits"],
+            "pass_rate": round(b["passed"] / b["cases"], 4) if b["cases"] else 0.0,
+            "avg_cost_usd": round(b["cost_usd"] / b["cases"], 6) if b["cases"] else 0.0,
+            "avg_fallbacks": round(b["fallbacks"] / b["cases"], 4) if b["cases"] else 0.0,
+        }
+        for rid, b in sorted(rule_buckets.items())
+    }
+
+
 def aggregate_metrics(
     cases: Sequence[CaseEvalMetrics],
     cost_by_model: Optional[Dict[str, float]] = None,
@@ -314,6 +345,9 @@ def aggregate_metrics(
     total_revisions = sum(c.plan_revisions for c in cases)
     rollback_cases = sum(1 for c in cases if c.rollback_count > 0)
     takeover_cases = sum(1 for c in cases if c.human_takeover)
+    total_routing_skips = sum(c.routing_skip_count for c in cases)
+    total_routing_fallbacks = sum(c.routing_fallback_count for c in cases)
+    metrics_by_rule_id = _aggregate_by_rule_id(cases)
     trial_k, pass_at_k, pass_pow_k, instability_gap_pp = compute_pass_at_k_and_pow_k(cases)
 
     return EvalAggregateMetrics(
@@ -347,6 +381,10 @@ def aggregate_metrics(
         avg_plan_revisions=round(total_revisions / total, 2),
         rollback_rate=round(rollback_cases / total, 4),
         human_takeover_rate=round(takeover_cases / total, 4),
+        total_routing_skips=total_routing_skips,
+        total_routing_fallbacks=total_routing_fallbacks,
+        avg_routing_fallbacks_per_case=round(total_routing_fallbacks / total, 4),
+        metrics_by_rule_id=metrics_by_rule_id,
         cost_by_model_usd=dict(cost_by_model or {}),
     )
 
@@ -389,6 +427,13 @@ def evaluate_gates(
     if thresholds.max_human_takeover_rate is not None and summary.human_takeover_rate > thresholds.max_human_takeover_rate:
         failures.append(
             f"人工接管率 {summary.human_takeover_rate:.2%} 高于门限 {thresholds.max_human_takeover_rate:.2%}"
+        )
+    if (
+        thresholds.max_routing_fallback_count is not None
+        and summary.total_routing_fallbacks > thresholds.max_routing_fallback_count
+    ):
+        failures.append(
+            f"路由回退次数 {summary.total_routing_fallbacks} 高于门限 {thresholds.max_routing_fallback_count}"
         )
 
     return len(failures) == 0, failures

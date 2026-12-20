@@ -1,0 +1,483 @@
+version: '1.0'
+admin_allowlist: []
+model_capabilities:
+  ppio-premium:
+  - tools
+  - reasoning
+  - long_context
+  ppio-lightweight:
+  - tools
+  - fast
+  ppio-mimo:
+  - tools
+  - reasoning
+  glm-5.3-flash:
+  - tools
+  - fast
+  deepseek-v3:
+  - tools
+  - reasoning
+  doubao-1-5-lite:
+  - tools
+  - fast
+  qwen-vl-max:
+  - vision
+  gte-rerank:
+  - rerank
+complexity_rules:
+- rule_id: complexity.high.signals
+  tier: HIGH
+  keywords:
+  - 团伙
+  - 欺诈环
+  - 共用
+  - 联邦
+  - 图谱
+  - 多层关联
+  - 跨机构
+  - 跨年
+  - 环路
+  - 图分析
+  - graph
+  - fraud_ring
+  case_insensitive_keywords:
+  - fraud_ring
+  - graph
+  - 联邦
+- rule_id: complexity.high.length
+  tier: HIGH
+  min_length: 201
+- rule_id: complexity.low.signals
+  tier: LOW
+  keywords:
+  - 性别冲突
+  - 重复收费
+  - 查一下
+  - 列出
+  - 显示
+  - 总数
+  - 数量
+  - 多少
+  max_length: 49
+- rule_id: complexity.medium.default
+  tier: MEDIUM
+routing_rules:
+- rule_id: role.planner_heavy.high
+  role: planner_heavy
+  complexity: HIGH
+  pool: tier-1-chat
+  preferred_endpoint: ppio-premium
+  required_capabilities:
+  - tools
+  - reasoning
+  health_weight: 0.5
+  capability_weight: 0.35
+  cost_weight: 0.15
+- rule_id: role.planner_light.low
+  role: planner_light
+  complexity: LOW
+  pool: tier-1-chat
+  preferred_endpoint: ppio-lightweight
+  required_capabilities:
+  - tools
+  - fast
+  health_weight: 0.45
+  capability_weight: 0.25
+  cost_weight: 0.3
+- rule_id: role.io_router.any
+  role: io_router
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-lightweight
+  required_capabilities:
+  - tools
+  - fast
+  health_weight: 0.4
+  capability_weight: 0.2
+  cost_weight: 0.4
+- rule_id: role.coder.any
+  role: coder
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-lightweight
+  required_capabilities:
+  - tools
+  health_weight: 0.5
+  capability_weight: 0.3
+  cost_weight: 0.2
+- rule_id: role.auditor.any
+  role: auditor
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-mimo
+  required_capabilities:
+  - tools
+  - reasoning
+  health_weight: 0.55
+  capability_weight: 0.3
+  cost_weight: 0.15
+- rule_id: role.reporter.any
+  role: reporter
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-lightweight
+  required_capabilities:
+  - tools
+  - fast
+  health_weight: 0.45
+  capability_weight: 0.25
+  cost_weight: 0.3
+- rule_id: role.critic.any
+  role: critic
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-mimo
+  required_capabilities:
+  - tools
+  - reasoning
+  health_weight: 0.55
+  capability_weight: 0.3
+  cost_weight: 0.15
+- rule_id: role.judge.any
+  role: judge
+  complexity: '*'
+  pool: tier-1-chat
+  preferred_endpoint: ppio-mimo
+  required_capabilities:
+  - tools
+  - reasoning
+  health_weight: 0.55
+  capability_weight: 0.35
+  cost_weight: 0.1
+- rule_id: default.tier1.fallback
+  role: '*'
+  complexity: '*'
+  pool: tier-1-chat
+  required_capabilities:
+  - tools
+  health_weight: 0.5
+  capability_weight: 0.3
+  cost_weight: 0.2
+roles:
+  io_router:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-lightweight
+    max_input_tokens: 2000
+    max_output_tokens: 1000
+  planner_light:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-lightweight
+    max_input_tokens: 4000
+    max_output_tokens: 2000
+  planner_heavy:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-premium
+    max_input_tokens: 16000
+    max_output_tokens: 8000
+  coder:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-lightweight
+    max_input_tokens: 16000
+    max_output_tokens: 4096
+  auditor:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-mimo
+    max_input_tokens: 8000
+    max_output_tokens: 4000
+  reporter:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-lightweight
+    max_input_tokens: 8000
+    max_output_tokens: 4096
+  critic:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-mimo
+    max_input_tokens: 8000
+    max_output_tokens: 4000
+  judge:
+    pool: tier-1-chat
+    preferred_endpoint: ppio-mimo
+    max_input_tokens: 12000
+    max_output_tokens: 4000
+pools:
+  tier-1-chat:
+    display_name: 高质量对话池 (支持工具)
+    tools_support: true
+    fallback_pool: tier-2-chat
+    endpoints:
+    - id: ppio-premium
+      family: glm
+      platform: anthropic
+      provider: anthropic
+      model_name: zai-org/glm-5.3-flash
+      api_key_env: PPIO_LLM_API_KEY
+      base_url_env: PPIO_LLM_API_URL
+      min_max_tokens: 4096
+      thinking_budget_tokens: 1024
+      weight: 300
+      daily_quota: 10000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+      input_cost_1k: 0.0001111
+      output_cost_1k: 0.0003889
+    - id: ppio-lightweight
+      family: deepseek
+      platform: anthropic
+      provider: anthropic
+      model_name: deepseek/deepseek-v4.1-flash
+      api_key_env: PPIO_LLM_API_KEY
+      base_url_env: PPIO_LLM_API_URL
+      disable_thinking: true
+      weight: 280
+      daily_quota: 10000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+      input_cost_1k: 0.0001389
+      output_cost_1k: 0.0005556
+    - id: ppio-mimo
+      family: mimo
+      platform: anthropic
+      provider: anthropic
+      model_name: xiaomimimo/mimo-v2.6-pro
+      api_key_env: PPIO_LLM_API_KEY
+      base_url_env: PPIO_LLM_API_URL
+      min_max_tokens: 4096
+      weight: 260
+      daily_quota: 10000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+      input_cost_1k: 0.0004167
+      output_cost_1k: 0.0008333
+    - id: kimi-k3
+      family: kimi
+      platform: anthropic
+      provider: anthropic
+      model_name: kimi-k3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: glm-5.3-flash
+      family: glm
+      platform: anthropic
+      provider: anthropic
+      model_name: glm-5.3-flash
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 160
+      daily_quota: 10000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+    - id: glm-5.3
+      family: glm
+      platform: anthropic
+      provider: anthropic
+      model_name: glm-5.3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: qwen3.8-max
+      family: qwen
+      platform: anthropic
+      provider: anthropic
+      model_name: qwen3.8-max
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: claude-3-5-sonnet
+      family: claude-3-5
+      platform: anthropic
+      provider: anthropic
+      model_name: claude-3-5-sonnet-20241022
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: doubao-1-5-pro
+      family: doubao-1-5
+      platform: volcengine
+      provider: volcengine
+      model_name: doubao-1-5-pro-32k-250115
+      api_key_env: VOLC_API_KEY
+      base_url_env: VOLC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: doubao-1-5-lite
+      family: doubao-1-5
+      platform: volcengine
+      provider: volcengine
+      model_name: doubao-1-5-lite-32k-250115
+      api_key_env: VOLC_API_KEY
+      base_url_env: VOLC_BASE_URL
+      weight: 80
+      daily_quota: 2000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+    - id: deepseek-v3
+      family: deepseek-v3
+      platform: anthropic
+      provider: anthropic
+      model_name: deepseek-v3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 180
+      daily_quota: 10000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+  tier-1-bailian-preferred:
+    display_name: 高速并发池 (DeepSeek + Qwen + GLM 统一网关轮转)
+    tools_support: true
+    fallback_pool: tier-2-chat
+    endpoints:
+    - id: deepseek-v3
+      family: deepseek-v3
+      platform: anthropic
+      provider: anthropic
+      model_name: deepseek-v3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 80
+      daily_quota: 10000000
+    - id: qwen3.8-max
+      family: qwen
+      platform: anthropic
+      provider: anthropic
+      model_name: qwen3.8-max
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: glm-5.3
+      family: glm
+      platform: anthropic
+      provider: anthropic
+      model_name: glm-5.3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: kimi-k3
+      family: kimi
+      platform: anthropic
+      provider: anthropic
+      model_name: kimi-k3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+  tier-1-doubao-only:
+    display_name: Doubao 专属池 (coder/reporter 专用, 禁止 DeepSeek)
+    tools_support: true
+    fallback_pool: null
+    endpoints:
+    - id: doubao-1-5-pro
+      family: doubao-1-5
+      platform: volcengine
+      provider: volcengine
+      model_name: doubao-1-5-pro-32k-250115
+      api_key_env: VOLC_API_KEY
+      base_url_env: VOLC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: doubao-1-5-lite
+      family: doubao-1-5
+      platform: volcengine
+      provider: volcengine
+      model_name: doubao-1-5-lite-32k-250115
+      api_key_env: VOLC_API_KEY
+      base_url_env: VOLC_BASE_URL
+      weight: 80
+      daily_quota: 2000000
+      rpm_limit: 1000
+      tpm_limit: 100000
+  tier-2-chat:
+    display_name: 经济型备份池 (统一网关多模型轮转)
+    tools_support: true
+    fallback_pool: tier-1-chat
+    endpoints:
+    - id: glm-5.3-flash
+      family: glm
+      platform: anthropic
+      provider: anthropic
+      model_name: glm-5.3-flash
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 100
+      daily_quota: 10000000
+    - id: deepseek-v3
+      family: deepseek-v3
+      platform: anthropic
+      provider: anthropic
+      model_name: deepseek-v3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 100
+      daily_quota: 10000000
+    - id: qwen3.8-max
+      family: qwen
+      platform: anthropic
+      provider: anthropic
+      model_name: qwen3.8-max
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+    - id: kimi-k3
+      family: kimi
+      platform: anthropic
+      provider: anthropic
+      model_name: kimi-k3
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+      weight: 0
+      daily_quota: 0
+      rpm_limit: 0
+      tpm_limit: 0
+  vision:
+    display_name: 多模态视觉池
+    tools_support: false
+    endpoints:
+    - id: qwen-vl-max
+      family: qwen-vl
+      platform: bailian
+      provider: dashscope
+      model_name: qwen-vl-max
+      api_key_env: BAILIAN_API_KEY
+      base_url_env: BAILIAN_BASE_URL
+      weight: 100
+      daily_quota: 1000000
+  reranker:
+    display_name: 重排序器池
+    tools_support: false
+    endpoints:
+    - id: gte-rerank
+      family: gte-rerank
+      platform: bailian
+      provider: dashscope
+      model_name: gte-rerank
+      api_key_env: BAILIAN_API_KEY
+      base_url_env: BAILIAN_BASE_URL
+      weight: 100
+      daily_quota: 1000000
