@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Literal, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -93,8 +93,10 @@ class EffortLevelSpec(BaseModel):
     health_weight: float = Field(default=0.5, ge=0.0)
     capability_weight: float = Field(default=0.3, ge=0.0)
     cost_weight: float = Field(default=0.2, ge=0.0)
+    workflow_pattern: Literal["single_model", "cascade"] = "cascade"
     sticky_history_token_threshold: int = Field(default=8000, ge=0)
     allow_upgrade_on_high: bool = True
+    workflow_pattern: Optional[Literal["single_model", "cascade"]] = None
 
 
 class RoutingRule(BaseModel):
@@ -111,6 +113,7 @@ class RoutingRule(BaseModel):
     health_weight: float = Field(default=0.5, ge=0.0)
     capability_weight: float = Field(default=0.3, ge=0.0)
     cost_weight: float = Field(default=0.2, ge=0.0)
+    workflow_pattern: Literal["single_model", "cascade"] = "cascade"
 
 
 class SkipEvent(BaseModel):
@@ -259,13 +262,26 @@ class RoutingPolicy(BaseModel):
         preset = self.resolve_effort_level(effort_level)
         if preset is None:
             return best
-        return best.model_copy(
-            update={
-                "health_weight": preset.health_weight,
-                "capability_weight": preset.capability_weight,
-                "cost_weight": preset.cost_weight,
-            }
-        )
+        updates: Dict[str, Any] = {
+            "health_weight": preset.health_weight,
+            "capability_weight": preset.capability_weight,
+            "cost_weight": preset.cost_weight,
+        }
+        if preset.workflow_pattern is not None:
+            updates["workflow_pattern"] = preset.workflow_pattern
+        return best.model_copy(update=updates)
+
+    def resolve_workflow_pattern(
+        self,
+        role: str,
+        complexity: str = "MEDIUM",
+        effort_level: Optional[str] = None,
+    ) -> Literal["single_model", "cascade"]:
+        """Resolve effective workflow pattern ('single_model' or 'cascade') for a turn."""
+        rule = self.resolve_rule(role, complexity=complexity, effort_level=effort_level)
+        if rule is None:
+            return "cascade"
+        return rule.workflow_pattern
 
     def is_model_admin_allowed(self, endpoint_id: str, model_name: str = "") -> bool:
         """Check global admin allowlist; empty allowlist means all enabled endpoints allowed."""

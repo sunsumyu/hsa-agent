@@ -84,6 +84,29 @@ class ModelPoolRouter:
             logger.debug(f"[PoolRouter] Effort preset resolution skipped: {exc}")
             return None
 
+    def resolve_workflow_pattern(
+        self,
+        role: str,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """统一解析本回合编排模式 ('single_model' 或 'cascade')，避免调用方散落读取 YAML。"""
+        complexity = "MEDIUM"
+        effort_level = None
+        if config and isinstance(config, dict):
+            configurable = config.get("configurable", {})
+            complexity = configurable.get("complexity") or "MEDIUM"
+            effort_level = configurable.get("effort_level")
+        try:
+            from app.infra.routing_policy import get_routing_policy
+            return get_routing_policy().resolve_workflow_pattern(
+                role,
+                complexity=complexity,
+                effort_level=effort_level,
+            )
+        except Exception as exc:
+            logger.debug(f"[PoolRouter] Workflow pattern resolution fallback to cascade: {exc}")
+            return "cascade"
+
     def get_llm_from_pool(
         self,
         pool_id: str,

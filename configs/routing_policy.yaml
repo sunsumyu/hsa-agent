@@ -93,6 +93,7 @@ routing_rules:
   health_weight: 0.5
   capability_weight: 0.35
   cost_weight: 0.15
+  workflow_pattern: cascade
 - rule_id: role.planner_light.low
   role: planner_light
   complexity: LOW
@@ -104,6 +105,7 @@ routing_rules:
   health_weight: 0.45
   capability_weight: 0.25
   cost_weight: 0.3
+  workflow_pattern: single_model
 - rule_id: role.io_router.any
   role: io_router
   complexity: '*'
@@ -115,6 +117,7 @@ routing_rules:
   health_weight: 0.4
   capability_weight: 0.2
   cost_weight: 0.4
+  workflow_pattern: single_model
 - rule_id: role.coder.any
   role: coder
   complexity: '*'
@@ -125,6 +128,7 @@ routing_rules:
   health_weight: 0.5
   capability_weight: 0.3
   cost_weight: 0.2
+  workflow_pattern: cascade
 - rule_id: role.auditor.any
   role: auditor
   complexity: '*'
@@ -136,6 +140,7 @@ routing_rules:
   health_weight: 0.55
   capability_weight: 0.3
   cost_weight: 0.15
+  workflow_pattern: cascade
 - rule_id: role.reporter.any
   role: reporter
   complexity: '*'
@@ -147,6 +152,7 @@ routing_rules:
   health_weight: 0.45
   capability_weight: 0.25
   cost_weight: 0.3
+  workflow_pattern: single_model
 - rule_id: role.critic.any
   role: critic
   complexity: '*'
@@ -158,6 +164,7 @@ routing_rules:
   health_weight: 0.55
   capability_weight: 0.3
   cost_weight: 0.15
+  workflow_pattern: cascade
 - rule_id: role.judge.any
   role: judge
   complexity: '*'
@@ -169,6 +176,7 @@ routing_rules:
   health_weight: 0.55
   capability_weight: 0.35
   cost_weight: 0.1
+  workflow_pattern: cascade
 - rule_id: default.tier1.fallback
   role: '*'
   complexity: '*'
@@ -178,6 +186,7 @@ routing_rules:
   health_weight: 0.5
   capability_weight: 0.3
   cost_weight: 0.2
+  workflow_pattern: cascade
 roles:
   io_router:
     pool: tier-1-chat
