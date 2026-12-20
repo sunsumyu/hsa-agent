@@ -111,3 +111,18 @@ async def test_sticky_affinity_switches_when_root_model_cooling(tmp_path: Path):
     )
     assert chosen_id == "ppio-premium"
     assert tracker.get_routing_observability_snapshot()["fallbacks_by_reason"]["root_model_switched"] == 1
+
+
+def test_llm_provider_tracks_core_role_root_model_only():
+    from app.core.llm_provider import LLMProvider
+
+    provider = LLMProvider.__new__(LLMProvider)
+    provider._remember_root_model("coder", "s1", "ppio-lightweight")
+    provider._remember_root_model("critic", "s1", "ppio-mimo")
+    provider._remember_root_model("judge", "s1", "ppio-mimo")
+
+    msg = SimpleNamespace(content="查一下总数")
+    rc = provider._build_routing_config(None, "s1", [msg])
+    assert rc["configurable"]["root_model"] == "ppio-lightweight"
+    assert rc["configurable"]["complexity"] == "LOW"
+    assert rc["configurable"]["history_tokens"] == int(len(msg.content) * 0.6)

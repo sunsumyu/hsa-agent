@@ -61,6 +61,54 @@ class LLMProvider:
         memory_hub.store_working(f"llm:{session_id}", getattr(response, "content", str(response)))
         return response
 
+    _CORE_DIALOGUE_ROLES = frozenset({"io_router", "planner_light", "planner_heavy", "coder", "reporter"})
+    _MAX_SESSION_ROOT_MODELS = 2000
+
+    def _build_routing_config(
+        self,
+        config: Optional[Dict[str, Any]],
+        session_id: str,
+        messages: List[Any],
+    ) -> Dict[str, Any]:
+        """Inject session root_model, estimated history_tokens, and complexity into routing config."""
+        base = dict(config or {})
+        conf = dict(base.get("configurable") or {})
+
+        root_cache = getattr(self, "_session_root_models", None)
+        if root_cache is None:
+            root_cache = {}
+            self._session_root_models = root_cache
+
+        if not conf.get("root_model") and session_id in root_cache:
+            conf["root_model"] = root_cache[session_id]
+
+        if conf.get("history_tokens") is None and messages:
+            total_chars = sum(len(str(getattr(m, "content", m) or "")) for m in messages)
+            conf["history_tokens"] = int(total_chars * 0.6)
+
+        if not conf.get("complexity") and messages:
+            last_text = str(getattr(messages[-1], "content", messages[-1]) or "")
+            try:
+                from app.infra.complexity_classifier import ComplexityClassifier
+                conf["complexity"] = ComplexityClassifier.classify(last_text)
+            except Exception as exc:
+                logger.debug(f"[LLMProvider] Complexity classify skipped: {exc}")
+
+        base["configurable"] = conf
+        return base
+
+    def _remember_root_model(self, role: str, session_id: str, model_id: str) -> None:
+        """Only core dialogue roles update the session root model (critics/judges never hijack prefix)."""
+        if role not in self._CORE_DIALOGUE_ROLES or not session_id or not model_id:
+            return
+        root_cache = getattr(self, "_session_root_models", None)
+        if root_cache is None:
+            root_cache = {}
+            self._session_root_models = root_cache
+        if len(root_cache) >= self._MAX_SESSION_ROOT_MODELS and session_id not in root_cache:
+            root_cache.pop(next(iter(root_cache)))
+        root_cache[session_id] = model_id
+
     async def chat(
         self,
         role: str,
@@ -89,7 +137,8 @@ class LLMProvider:
 
         retry_count = state.get("retry_count", 0) if state else 0
         session_id = state.get("session_id", "default") if state else "default"
-        llm, actual_model_id = await model_manager.get_llm_by_role(role, retry_count=0, config=config)
+        routing_config = self._build_routing_config(config, session_id, messages)
+        llm, actual_model_id = await model_manager.get_llm_by_role(role, retry_count=0, config=routing_config)
         messages = await self._enrich_context_if_needed(role, messages, state)
         llm = self._bind_llm_options(llm, tools, kwargs.get("max_tokens"))
         obs_config = build_obs_config(config, role, state or {})
@@ -106,6 +155,7 @@ class LLMProvider:
                 logger.info(f"🐛 [LLM Debug] 消息链结构: {chain_desc}")
                 response = await self._execute_model_call(llm, messages, obs_config)
                 latency_ms = (time.time() - start_time) * 1000
+                self._remember_root_model(role, session_id, actual_model_id)
                 return self._finalize_llm_response(role, response, actual_model_id, messages, session_id, latency_ms)
             except Exception as exc:
                 logger.error(f"❌ [LLMProvider] 调用失败 ({role} | {actual_model_id}): {exc}")
@@ -114,7 +164,7 @@ class LLMProvider:
                     raise exc
                 logger.warning(f"🔄 [LLMProvider] 正在尝试重新寻址并重试 (Attempt {attempt + 1}/{max_attempts})...")
                 llm, actual_model_id = await model_manager.get_llm_by_role(
-                    role, retry_count=retry_count + attempt + 1, config=config
+                    role, retry_count=retry_count + attempt + 1, config=routing_config
                 )
                 llm = self._bind_llm_options(llm, tools, kwargs.get("max_tokens"))
 
