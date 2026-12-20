@@ -129,9 +129,73 @@ def validate_join_cartesian(sql: str) -> Tuple[bool, str]:
     return True, ""
 
 
+_ENTITY_NAME_COLUMNS = frozenset({
+    "fixmedins_name",
+    "medins_name",
+    "org_name",
+    "hosp_name",
+    "drug_name",
+})
+
+
+def _unwrap_like_column(node: Any) -> Optional[str]:
+    """Normalize LIKE target column by unwrapping TRIM/LOWER/UPPER wrappers."""
+    cur = node
+    while isinstance(cur, (exp.Trim, exp.Lower, exp.Upper)):
+        cur = cur.this
+    if isinstance(cur, exp.Column) and cur.name:
+        return cur.name.lower()
+    return None
+
+
+def _flatten_and_terms(node: Any) -> list[Any]:
+    if isinstance(node, exp.And):
+        return _flatten_and_terms(node.this) + _flatten_and_terms(node.expression)
+    return [node]
+
+
+def validate_no_split_entity_like(sql: str) -> Tuple[bool, str]:
+    """AST 级语义防线：禁止将单一机构/药品名称拆成同列多条 AND LIKE 条件。"""
+    try:
+        parsed = parse_one(sql, read="clickhouse")
+    except Exception:
+        return True, ""
+    if not parsed:
+        return True, ""
+
+    for where in parsed.find_all(exp.Where):
+        col_patterns: Dict[str, list[str]] = {}
+        for term in _flatten_and_terms(where.this):
+            if not isinstance(term, exp.Like):
+                continue
+            col_name = _unwrap_like_column(term.this)
+            if not col_name or col_name not in _ENTITY_NAME_COLUMNS:
+                continue
+            pat_node = term.expression
+            if isinstance(pat_node, exp.Literal) and pat_node.is_string:
+                pat = str(pat_node.this)
+                if pat not in col_patterns.setdefault(col_name, []):
+                    col_patterns[col_name].append(pat)
+
+        for col_name, pats in col_patterns.items():
+            if len(pats) >= 2:
+                joined = " AND ".join(f"LIKE '{p}'" for p in pats)
+                return (
+                    False,
+                    f"❌ [语义拦截] 禁止将单一实体名拆分为同列 `{col_name}` 多条模糊条件 ({joined})，"
+                    f"以免误混入下辖区县或同名异院数据。请合并为单一完整 `LIKE '%<完整名称>%'`。",
+                )
+    return True, ""
+
+
 def run_sql_linter_pipeline(sql: str) -> Tuple[bool, str]:
     """统一执行链式静态治理检查。"""
-    for check_fn in (validate_pk_group_by, validate_dynamic_governance, validate_join_cartesian):
+    for check_fn in (
+        validate_pk_group_by,
+        validate_dynamic_governance,
+        validate_join_cartesian,
+        validate_no_split_entity_like,
+    ):
         ok, err = check_fn(sql)
         if not ok:
             return False, err
