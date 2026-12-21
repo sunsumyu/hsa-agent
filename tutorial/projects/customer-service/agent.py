@@ -48,7 +48,7 @@ class OpenAICompatibleLLMAdapter:
                     {"role": "system", "content": "你是客服助理，只根据已核实事实简短礼貌回复，不得承诺额外赔偿。"},
                     {"role": "user", "content": prompt},
                 ],
-                "max_tokens": 600,
+                "max_tokens": 1500,
                 "temperature": 0.2,
             }
         ).encode("utf-8")
@@ -63,7 +63,10 @@ class OpenAICompatibleLLMAdapter:
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return str(data["choices"][0]["message"]["content"]).strip()
+        choice = data["choices"][0]
+        if choice.get("finish_reason") == "length":
+            return ""
+        return str(choice["message"].get("content") or "").strip()
 
 
 def load_optional_llm_from_env() -> Optional[LLMPort]:

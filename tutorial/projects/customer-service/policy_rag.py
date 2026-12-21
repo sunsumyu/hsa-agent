@@ -156,3 +156,15 @@ class PolicyRAGIndex:
             sec = hits[1].doc
             lines.append(f"相关参考（{sec.policy_id} · {sec.title}）：{sec.content} [CITE:{sec.policy_id}]")
         return "\n".join(lines), primary.policy_id
+
+    def format_customer_reply(self, hits: Sequence[PolicyHit]) -> Tuple[str, str]:
+        """面向普通客户的安全回答：保留自然中文政策依据，剥离 ``[CITE:...]`` 与内部编号。"""
+        if not hits:
+            return "未检索到匹配的售后政策条款，请转人工客服确认。", ""
+        primary = hits[0].doc
+        assert self.verify_citation(primary.policy_id, primary.content)
+        lines = [f"根据售后《{primary.title}》：{primary.content}"]
+        if len(hits) > 1 and hits[1].score >= hits[0].score * 0.65:
+            sec = hits[1].doc
+            lines.append(f"补充参考《{sec.title}》：{sec.content}")
+        return "\n".join(lines), primary.policy_id

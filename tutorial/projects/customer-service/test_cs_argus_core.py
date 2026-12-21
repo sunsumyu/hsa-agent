@@ -164,7 +164,10 @@ def test_egress_gate_sse_streaming_audience_isolation(tmp_path, monkeypatch):
     assert "event: thought" in body_admin
     assert "event: action" in body_admin
     assert "event: message" in body_admin
-    assert "[CITE:P-SHIPPING-FEE]" in body_admin
+    # 内部编号仅保留在管理员 action 轨迹中，最终客户回答不得泄露 [CITE:...]
+    assert "P-SHIPPING-FEE" in body_admin
+    assert "[CITE:" not in body_user
+    assert "[CITE:" not in body_admin
 
     # 3. 工作台 HTML 与规则列表接口
     assert client.get("/cs/workbench").status_code == 200

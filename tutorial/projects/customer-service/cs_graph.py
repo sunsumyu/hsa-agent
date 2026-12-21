@@ -41,7 +41,39 @@ from cs_gates import (  # noqa: E402
 from policy_rag import PolicyRAGIndex  # noqa: E402
 from storage import SessionStore, SQLiteOrderAdapter, TicketStore  # noqa: E402
 
-_ORDER_ID_RE = re.compile(r"\b((?:ORD|PAY)-[A-Za-z0-9\-]+|(?:BIZ)?DEMO\d+|\d{14,20})\b", re.IGNORECASE)
+_ORDER_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9])((?:ORD|PAY)-[A-Za-z0-9\-]+|(?:BIZ)?DEMO\d+|\d{14,20})(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_CITE_TAG_RE = re.compile(r"\s*\[CITE:[^\]]+\]")
+_INTERNAL_POLICY_PREFIX_RE = re.compile(r"（(P-[A-Z0-9\-]+)\s*·\s*([^）]+)）")
+_STATUS_CN = {
+    "pending_pay": "待付款",
+    "paid_unshipped": "待发货",
+    "paid": "已支付",
+    "shipped": "已发货",
+    "delivered": "已完成",
+    "closed": "已关闭",
+    "invalid": "无效订单",
+    "refunded": "已退款",
+}
+
+
+def _status_to_cn(status: str) -> str:
+    return _STATUS_CN.get(str(status or "").strip().lower(), str(status or "未知"))
+
+
+def _strip_internal_citation_tags(text: str) -> Tuple[str, List[str]]:
+    """剥离客户可见文本中的 ``[CITE:P-xxx]`` 与内部条款编号 ``P-XXX``。"""
+    stripped: List[str] = []
+    out = text or ""
+    if _CITE_TAG_RE.search(out):
+        out = _CITE_TAG_RE.sub("", out)
+        stripped.append("cite_tag")
+    if _INTERNAL_POLICY_PREFIX_RE.search(out):
+        out = _INTERNAL_POLICY_PREFIX_RE.sub(r"《\2》", out)
+        stripped.append("policy_id")
+    return out.strip(), stripped
 _AMOUNT_YUAN_RE = re.compile(r"(\d+(?:\.\d{1,2})?)\s*元")
 _ALLOWED_INTENTS = frozenset({"escalate", "policy_qa", "refund", "logistics", "order_query"})
 
@@ -379,20 +411,46 @@ class CustomerServiceGraph:
                     },
                 }
             )
+            order_summary = ""
+            resolved_oid = last_order_id
+            if order_id:
+                try:
+                    rec = self.orders.get_order_for_user(order_id, user_id)
+                    resolved_oid = rec.order_id
+                    events.append(
+                        {
+                            "kind": "tool_io",
+                            "node": "EXECUTOR",
+                            "payload": {"type": "ORDER_LOOKUP", "order_id": rec.order_id, "status": rec.status},
+                        }
+                    )
+                    order_summary = (
+                        f"已为您核实订单 {rec.order_id}：当前状态为{_status_to_cn(rec.status)}，"
+                        f"物流：{rec.logistics_note or '暂无更新'}，"
+                        f"实付 {rec.paid_cents / 100:.2f} 元，可退余额 {rec.refundable_cents / 100:.2f} 元。"
+                    )
+                except (PermissionError, LookupError) as exc:
+                    events.append({"kind": "reasoning", "node": "EXECUTOR", "text": f"复合查询订单拦截: {exc}"})
+                    order_summary = f"订单 {order_id} 核实提示：{exc}"
+
             if not hits:
+                fallback = "未检索到匹配的售后政策条款，请转人工客服确认。"
                 return {
                     "current_step": "EXECUTOR",
                     "status": "pending_human",
                     "is_awaiting_human": False,
-                    "raw_reply": "未检索到匹配的售后政策条款，请转人工客服确认。",
+                    "order_id": resolved_oid,
+                    "raw_reply": f"{order_summary}\n{fallback}".strip() if order_summary else fallback,
                     "trace_events": events,
                 }
-            reply, pid = self.policy_rag.format_grounded_reply(hits)
+            reply, pid = self.policy_rag.format_customer_reply(hits)
+            combined = f"{order_summary}\n\n{reply}" if order_summary else reply
             return {
                 "current_step": "EXECUTOR",
                 "status": "done",
+                "order_id": resolved_oid,
                 "policy_id": pid,
-                "raw_reply": reply,
+                "raw_reply": combined,
                 "trace_events": events,
             }
 
@@ -401,7 +459,7 @@ class CustomerServiceGraph:
                 "current_step": "EXECUTOR",
                 "status": "pending_human",
                 "order_id": "",
-                "raw_reply": "请先提供有效的订单号（例如 201809130101000001 或 ORD-1001），我再帮您查询或处理。",
+                "raw_reply": "未识别到有效的订单号，请先提供您的订单号（例如 201809130101000001），我再帮您查询或处理。",
                 "trace_events": events,
             }
 
@@ -427,7 +485,7 @@ class CustomerServiceGraph:
                 }
             )
             base = (
-                f"订单 {rec.order_id} 当前状态：{rec.status}，物流：{rec.logistics_note or '暂无更新'}，"
+                f"订单 {rec.order_id} 当前状态：{_status_to_cn(rec.status)}，物流：{rec.logistics_note or '暂无更新'}，"
                 f"实付 {rec.paid_cents / 100:.2f} 元，可退余额 {rec.refundable_cents / 100:.2f} 元。"
             )
             return {
@@ -633,11 +691,16 @@ class CustomerServiceGraph:
         intent = state.get("intent") or "auth"
 
         candidate = raw_reply
-        if self.llm is not None and intent != "auth":
+        missing_order_prompt = intent in ("order_query", "logistics", "refund") and not (state.get("order_id") or "")
+        if self.llm is not None and intent != "auth" and not missing_order_prompt:
             try:
-                candidate = self.llm.generate(
-                    f"请礼貌简洁转述以下已核实结果，不要添加任何金额或赔偿承诺：\n{raw_reply}"
+                rewritten = self.llm.generate(
+                    "请礼貌简洁转述以下已核实结果，只使用中文自然表达，"
+                    "不要添加任何金额或赔偿承诺，也不要输出任何 [CITE:...] 标签、内部条款编号或英文枚举状态：\n"
+                    f"{raw_reply}"
                 )
+                if rewritten and rewritten.strip():
+                    candidate = rewritten.strip()
             except Exception:
                 candidate = raw_reply
 
@@ -654,9 +717,11 @@ class CustomerServiceGraph:
                 }
             )
 
-        # 2. 二次兜底过滤
+        # 2. 二次兜底过滤 + 剥离客户侧 [CITE:...] 与内部条款编号
         safe_reply, stripped = handoff.sanitize_customer_reply(candidate)
         redacted.extend(stripped)
+        safe_reply, cite_stripped = _strip_internal_citation_tags(safe_reply)
+        redacted.extend(cite_stripped)
 
         session_id = state["thread_id"]
         user_id = state["user_id"]
