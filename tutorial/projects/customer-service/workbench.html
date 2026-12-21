@@ -116,7 +116,12 @@
     <section class="card">
       <h2>实时流式对话（POST /cs/chat/stream）</h2>
       <div class="row" style="align-items:center">
-        <label>会话 ID <input id="sessionId" value="wb-sess-1" /></label>
+        <label>会话 ID
+          <div style="display:flex;gap:6px">
+            <input id="sessionId" value="wb-sess-1" style="flex:1;min-width:110px" />
+            <button id="newSessBtn" type="button" class="secondary" style="white-space:nowrap;padding:6px 8px">新建</button>
+          </div>
+        </label>
         <label>用户 ID <input id="userId" value="u1" /></label>
         <label>审批令牌（大额必填） <input id="confirmToken" placeholder="可选" /></label>
         <label style="flex:0 0 auto;flex-direction:row;align-items:center;gap:6px;min-width:auto;padding-top:16px;cursor:pointer;color:var(--text)">
@@ -125,6 +130,11 @@
         </label>
       </div>
       <div id="chatLog"></div>
+      <div class="row" style="gap:6px">
+        <button type="button" class="secondary chip-btn" data-tpl="查一下 {ORDER} 物流" style="font-size:12px;padding:4px 10px">查真实物流</button>
+        <button type="button" class="secondary chip-btn" data-tpl="{ORDER} 退货运费谁出？" style="font-size:12px;padding:4px 10px">复合查运费</button>
+        <button type="button" class="secondary chip-btn" data-tpl="查一下 {ORDER} 退货进度" style="font-size:12px;padding:4px 10px">查退货进度</button>
+      </div>
       <div class="row">
         <input id="msgInput" style="flex:1" placeholder="试试：查一下 ORD-1001 物流 / 退货运费谁出？ / 帮我退 ORD-1001 50 元" />
         <button id="sendBtn">发送（SSE）</button>
@@ -156,6 +166,9 @@
     const adminOut = document.getElementById("adminOutput");
     const healthBadge = document.getElementById("healthBadge");
 
+    let currentSampleOrder = "ORD-1001";
+    let currentSampleUser = "u1";
+
     function appendMsg(cls, text) {
       const div = document.createElement("div");
       div.className = "msg " + cls;
@@ -169,13 +182,17 @@
         const r = await fetch("/cs/health");
         const d = await r.json();
         healthBadge.textContent = `数据源 ${d.order_backend} · 规则哈希 ${d.rule_config_hash} · 政策 ${d.policy_count} 条 · LLM ${d.llm_enabled ? "已接入" : "离线确定性"}`;
-        if (d.sample_user_id && document.getElementById("userId").value === "u1") {
-          document.getElementById("userId").value = d.sample_user_id;
-          if (document.getElementById("sessionId").value === "wb-sess-1") {
-            document.getElementById("sessionId").value = `wb-sess-${d.sample_user_id}`;
+        if (d.sample_user_id) {
+          currentSampleUser = d.sample_user_id;
+          if (document.getElementById("userId").value === "u1") {
+            document.getElementById("userId").value = d.sample_user_id;
+            if (document.getElementById("sessionId").value === "wb-sess-1") {
+              document.getElementById("sessionId").value = `wb-sess-${d.sample_user_id}`;
+            }
           }
         }
         if (d.sample_order_id) {
+          currentSampleOrder = d.sample_order_id;
           document.getElementById("msgInput").placeholder = `试试：查一下 ${d.sample_order_id} 物流 / 退货运费谁出？ / 帮我退 ${d.sample_order_id} 50 元`;
           if (document.getElementById("approveOrder").value === "ORD-1002") {
             document.getElementById("approveOrder").value = d.sample_order_id;
@@ -186,6 +203,19 @@
       }
     }
     loadHealth();
+
+    document.getElementById("newSessBtn").onclick = () => {
+      const uid = document.getElementById("userId").value.trim() || currentSampleUser;
+      document.getElementById("sessionId").value = `wb-${uid}-${Date.now().toString(36)}`;
+      chatLog.innerHTML = "";
+      appendMsg("status", "已开启新会话。");
+    };
+    for (const btn of document.querySelectorAll(".chip-btn")) {
+      btn.onclick = () => {
+        document.getElementById("msgInput").value = btn.dataset.tpl.replaceAll("{ORDER}", currentSampleOrder);
+        document.getElementById("sendBtn").click();
+      };
+    }
 
     document.getElementById("sendBtn").onclick = async () => {
       const msg = document.getElementById("msgInput").value.trim();

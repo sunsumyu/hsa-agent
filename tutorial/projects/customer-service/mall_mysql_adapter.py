@@ -277,3 +277,37 @@ class MallMySQLOrderAdapter:
             raise
         finally:
             conn.close()
+
+    def get_return_status(self, order_id: str, user_id: str) -> list[dict]:
+        """查询订单在 ``oms_order_return_apply`` 中的真实售后退货/退款进度。"""
+        # 先复用归属校验，防越权查看他人售后记录
+        rec = self.get_order_for_user(order_id, user_id)
+        status_cn = {0: "待处理", 1: "退货中", 2: "已完成", 3: "已拒绝"}
+        with self._connect(autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, order_sn, status, return_amount, reason,
+                           handle_note, create_time, handle_time
+                    FROM oms_order_return_apply
+                    WHERE order_sn = %s
+                    ORDER BY id DESC
+                    LIMIT 10
+                    """,
+                    (rec.order_id,),
+                )
+                rows = cur.fetchall() or []
+        return [
+            {
+                "apply_id": int(r["id"]),
+                "order_id": str(r.get("order_sn") or rec.order_id),
+                "status_code": int(r.get("status") if r.get("status") is not None else -1),
+                "status_cn": status_cn.get(int(r.get("status") if r.get("status") is not None else -1), "未知"),
+                "return_amount_yuan": float(r.get("return_amount") or 0),
+                "reason": str(r.get("reason") or ""),
+                "handle_note": str(r.get("handle_note") or ""),
+                "create_time": str(r["create_time"]) if r.get("create_time") else "",
+                "handle_time": str(r["handle_time"]) if r.get("handle_time") else "",
+            }
+            for r in rows
+        ]

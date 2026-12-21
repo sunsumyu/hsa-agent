@@ -75,7 +75,8 @@ def _strip_internal_citation_tags(text: str) -> Tuple[str, List[str]]:
         stripped.append("policy_id")
     return out.strip(), stripped
 _AMOUNT_YUAN_RE = re.compile(r"(\d+(?:\.\d{1,2})?)\s*元")
-_ALLOWED_INTENTS = frozenset({"escalate", "policy_qa", "refund", "logistics", "order_query"})
+_ALLOWED_INTENTS = frozenset({"escalate", "policy_qa", "refund", "logistics", "order_query", "return_status"})
+_PLACEHOLDER_ORDER_IDS = frozenset({"X", "XX", "XXX", "XXXX", "TEST", "NULL", "NONE", "N/A", "未知", "无"})
 
 
 class CustomerServiceState(BaseCognitiveState, total=False):
@@ -116,6 +117,8 @@ def classify_intent_deterministic(message: str) -> str:
     text = (message or "").strip()
     if any(k in text for k in ("人工", "投诉", "经理", "转接")):
         return "escalate"
+    if any(k in text for k in ("退货进度", "退款进度", "售后进度", "审核状态", "退到哪", "退货审核", "退款状态")):
+        return "return_status"
     if any(k in text for k in ("政策", "几天", "多久", "能不能", "可以申请", "条件", "规则", "运费", "发票", "换货")):
         return "policy_qa"
     if any(k in text for k in ("退款", "退了", "再退", "退它", "退货", "帮我退", "赔")):
@@ -149,6 +152,7 @@ def _intent_to_tool(intent: str) -> str:
         "policy_qa": "search_policy",
         "order_query": "get_order",
         "logistics": "get_order",
+        "return_status": "get_return_status",
         "refund": "execute_refund",
     }.get(intent, "search_policy")
 
@@ -183,8 +187,10 @@ class StructuredToolPlanner:
                     if intent not in _ALLOWED_INTENTS:
                         intent = det_intent
                     raw_oid = str(parsed.get("order_id") or "").strip().upper()
-                    # 防幻觉：仅当模型给出的订单号真实出现在用户消息中，或与确定性指代消解一致时才采信
-                    if raw_oid and (raw_oid in (message or "").upper() or raw_oid == det_order_id):
+                    # 防幻觉与占位符拦截：过滤 xxx/test/无 等占位词，且必须出现在用户消息或指代消解中
+                    if raw_oid in _PLACEHOLDER_ORDER_IDS:
+                        order_id = det_order_id
+                    elif raw_oid and (raw_oid in (message or "").upper() or raw_oid == det_order_id):
                         order_id = raw_oid
                     else:
                         order_id = det_order_id
@@ -473,6 +479,39 @@ class CustomerServiceGraph:
                 "status": "blocked",
                 "order_id": last_order_id,
                 "raw_reply": f"已拦截：{exc}",
+                "trace_events": events,
+            }
+
+        if intent == "return_status":
+            if hasattr(self.orders, "get_return_status"):
+                records = self.orders.get_return_status(rec.order_id, user_id)
+                events.append(
+                    {
+                        "kind": "tool_io",
+                        "node": "EXECUTOR",
+                        "payload": {"type": "RETURN_STATUS", "order_id": rec.order_id, "count": len(records)},
+                    }
+                )
+                if not records:
+                    reply = f"已为您核实订单 {rec.order_id}（当前{_status_to_cn(rec.status)}）：暂未查询到售后退货/退款申请记录。"
+                else:
+                    parts = [
+                        f"售后单#{r['apply_id']}：{r['status_cn']}，申请金额 {r['return_amount_yuan']:.2f} 元"
+                        + (f"，原因：{r['reason']}" if r.get("reason") else "")
+                        + (f"，备注：{r['handle_note']}" if r.get("handle_note") else "")
+                        for r in records[:3]
+                    ]
+                    reply = f"已为您核实订单 {rec.order_id} 的售后进度（共 {len(records)} 条）：" + "；".join(parts) + "。"
+            else:
+                reply = (
+                    f"已为您核实订单 {rec.order_id}：当前状态为{_status_to_cn(rec.status)}，"
+                    f"已退 {rec.refunded_cents / 100:.2f} 元，可退余额 {rec.refundable_cents / 100:.2f} 元。"
+                )
+            return {
+                "current_step": "EXECUTOR",
+                "status": "done",
+                "order_id": rec.order_id,
+                "raw_reply": reply,
                 "trace_events": events,
             }
 

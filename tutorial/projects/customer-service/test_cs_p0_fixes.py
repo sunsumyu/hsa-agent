@@ -61,3 +61,24 @@ def test_missing_order_id_returns_deterministic_prompt_without_llm_rewrite(tmp_p
     assert res.status == "pending_human"
     assert "ORD-9999" not in res.public_reply
     assert "未识别到有效的订单号" in res.public_reply
+
+
+def test_placeholder_order_id_xxx_from_llm_is_rejected_and_return_status_route(tmp_path):
+    class PlaceholderLLM:
+        def generate(self, prompt: str) -> str:
+            return '{"intent": "logistics", "order_id": "XXX", "refund_yuan": 0, "reason_type": "no_reason"}'
+
+    db = tmp_path / "cs_p1.db"
+    agent = CustomerServiceAgent(db, llm=PlaceholderLLM())
+    agent.orders.seed_demo_orders()
+
+    r_miss = agent.handle_message(session_id="p1-1", user_id="u1", message="查一下xxx物流")
+    assert r_miss.status == "pending_human"
+    assert "未识别到有效的订单号" in r_miss.public_reply
+
+    agent_det = CustomerServiceAgent(db)
+    r_ret = agent_det.handle_message(session_id="p1-2", user_id="u1", message="查一下ORD-1001退货进度")
+    assert r_ret.status == "done"
+    assert r_ret.intent == "return_status"
+    assert "ORD-1001" in r_ret.public_reply
+    assert "已完成" in r_ret.public_reply
