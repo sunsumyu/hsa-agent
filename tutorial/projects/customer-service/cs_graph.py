@@ -172,7 +172,7 @@ class StructuredToolPlanner:
         if self.llm is not None:
             prompt = (
                 "你是客服工具规划器。请严格输出单个 JSON 对象，不要附加解释：\n"
-                '{"intent": "escalate|policy_qa|refund|logistics|order_query", '
+                '{"intent": "escalate|policy_qa|refund|logistics|order_query|return_status", '
                 '"order_id": "字符串或空", "refund_yuan": 数字或0, "reason_type": "no_reason|quality", '
                 '"rationale": "简短中文理由"}\n'
                 f"历史上下文订单号: {last_order_id or '无'}\n"
