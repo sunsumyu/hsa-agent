@@ -81,13 +81,28 @@ def _require_admin(x_admin_token: Optional[str] = Header(default=None, alias="X-
         raise HTTPException(status_code=403, detail="管理员令牌无效")
 
 
+def _public_progress_message(node: str) -> str:
+    """面向普通客户的自然中文进度文案，不暴露内部节点名或工具函数名。"""
+    return {
+        "ALIGNER": "正在核实会话信息…",
+        "PLANNER": "正在理解您的问题…",
+        "EXECUTOR": "正在为您查询相关信息…",
+        "HUMAN_APPROVAL": "正在为您安排人工跟进…",
+        "REPORTER": "正在整理回复…",
+    }.get(str(node or "").upper(), "正在为您处理…")
+
+
 def iter_egress_sse_frames(res: AgentResponse, *, audience: Audience) -> Iterator[str]:
     """将图执行产生的追踪事件全部交由 Argus ``EgressGate`` 分级放行并渲染为强类型 SSE 帧。"""
     gate = EgressGate(audience=audience, transport=Transport.TYPED_SSE, domain="customer-service")
     for ev in res.trace_events:
         kind = ev.get("kind")
         if kind == "progress":
-            item = OutboundItem.progress({"node": ev.get("node", ""), "message": ev.get("message", "")})
+            node = str(ev.get("node", ""))
+            if audience == Audience.ADMIN:
+                item = OutboundItem.progress({"node": node, "message": str(ev.get("message", ""))})
+            else:
+                item = OutboundItem.progress({"message": _public_progress_message(node)})
         elif kind == "reasoning":
             item = OutboundItem.thought(ContentClass.REASONING, str(ev.get("node", "")), str(ev.get("text", "")))
         elif kind == "tool_io":

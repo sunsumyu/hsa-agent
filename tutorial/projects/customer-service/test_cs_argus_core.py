@@ -152,6 +152,9 @@ def test_egress_gate_sse_streaming_audience_isolation(tmp_path, monkeypatch):
     assert "event: done" in body_user
     assert "event: thought" not in body_user
     assert "event: action" not in body_user
+    # 普通客户不得看到内部 LangGraph 节点名或工具函数名
+    for leaked in ("ALIGNER", "PLANNER", "EXECUTOR", "REPORTER", "search_policy"):
+        assert leaked not in body_user
 
     # 2. 携带服务端 CS_ADMIN_TOKEN 的管理员可以看到 thought 与 action
     r_admin = client.post(

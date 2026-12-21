@@ -115,10 +115,14 @@
   <main>
     <section class="card">
       <h2>实时流式对话（POST /cs/chat/stream）</h2>
-      <div class="row">
+      <div class="row" style="align-items:center">
         <label>会话 ID <input id="sessionId" value="wb-sess-1" /></label>
         <label>用户 ID <input id="userId" value="u1" /></label>
         <label>审批令牌（大额必填） <input id="confirmToken" placeholder="可选" /></label>
+        <label style="flex:0 0 auto;flex-direction:row;align-items:center;gap:6px;min-width:auto;padding-top:16px;cursor:pointer;color:var(--text)">
+          <input id="learningMode" type="checkbox" style="width:auto;margin:0" />
+          显示流程（学习模式）
+        </label>
       </div>
       <div id="chatLog"></div>
       <div class="row">
@@ -193,6 +197,16 @@
       const adminTok = document.getElementById("adminToken").value.trim();
       if (adminTok) headers["X-Admin-Token"] = adminTok;
 
+      const showFlow = document.getElementById("learningMode").checked;
+      let tempStatus = null;
+      if (!showFlow) {
+        tempStatus = document.createElement("div");
+        tempStatus.className = "msg status";
+        tempStatus.textContent = "正在为您处理…";
+        chatLog.appendChild(tempStatus);
+        chatLog.scrollTop = chatLog.scrollHeight;
+      }
+
       const resp = await fetch("/cs/chat/stream", {
         method: "POST",
         headers,
@@ -219,15 +233,25 @@
             else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trim();
           }
           if (ev === "status") {
-            try { const o = JSON.parse(data); appendMsg("status", `[${o.node}] ${o.message}`); }
-            catch { appendMsg("status", data); }
+            try {
+              const o = JSON.parse(data);
+              const label = o.node ? `[${o.node}] ${o.message}` : (o.message || data);
+              if (showFlow) appendMsg("status", label);
+              else if (tempStatus) tempStatus.textContent = o.message || "正在为您处理…";
+            } catch {
+              if (showFlow) appendMsg("status", data);
+            }
           } else if (ev === "thought" || ev === "action") {
             appendMsg("trace", `[ADMIN ${ev.toUpperCase()}] ${data}`);
           } else if (ev === "message") {
+            if (tempStatus) { tempStatus.remove(); tempStatus = null; }
             appendMsg("bot", data);
+          } else if (ev === "done" && tempStatus) {
+            tempStatus.remove(); tempStatus = null;
           }
         }
       }
+      if (tempStatus) tempStatus.remove();
     };
 
     async function callAdmin(path, opts = {}) {
