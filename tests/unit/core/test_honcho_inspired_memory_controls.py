@@ -180,3 +180,25 @@ def test_layered_context_total_budget_and_tool_visibility_matrix():
     )
     assert len(merged) == 12
     assert merged.endswith("…")
+
+
+@pytest.mark.unit
+def test_memory_lifecycle_hooks_delegates_to_layered_when_turn_index_provided():
+    from app.core.memory.provider_hooks import MemoryLifecycleHooks
+
+    calls = []
+
+    class _StubHub:
+        def get_frozen_prompt_memory(self, **kwargs):
+            calls.append(("frozen", kwargs))
+            return "FROZEN"
+
+        def get_layered_prompt_memory(self, **kwargs):
+            calls.append(("layered", kwargs))
+            return "LAYERED"
+
+    hooks = MemoryLifecycleHooks(hub=_StubHub())
+    assert hooks.inject_context("s1", user_id="u1") == "FROZEN"
+    assert hooks.inject_context("s1", user_id="u1", turn_index=2) == "LAYERED"
+    assert [c[0] for c in calls] == ["frozen", "layered"]
+    assert calls[1][1]["turn_index"] == 2
