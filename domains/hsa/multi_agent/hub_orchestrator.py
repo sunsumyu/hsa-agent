@@ -62,10 +62,14 @@ def _merge_sql_artifacts(artifacts: List[SQLAuditArtifact]) -> Dict[str, Any]:
             enriched = dict(row)
             enriched.setdefault("_audit_dimension", art.focus_title)
             combined_rows.append(enriched)
+    from domains.hsa.reporting.row_totals_extractor import extract_structured_totals
+
+    last_sql = sql_list[-1] if sql_list else ""
     return {
         "raw_data": json.dumps(combined_rows, ensure_ascii=False),
         "evidence_row_count": len(combined_rows),
-        "sql_query": sql_list[-1] if sql_list else "",
+        "structured_totals": extract_structured_totals(combined_rows, sql=last_sql) if combined_rows else None,
+        "sql_query": last_sql,
         "sql_history": sql_list,
         "sql_validated": any(a.validated for a in artifacts),
     }

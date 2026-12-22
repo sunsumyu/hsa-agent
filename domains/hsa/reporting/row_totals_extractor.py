@@ -242,3 +242,70 @@ def extract_report_totals(
         first_row, count_col, sql
     )
     return _reconcile_rows(rows, count_col, amount_col, has_rollup)
+
+
+def _parse_markdown_table_rows(text: str) -> List[Dict[str, Any]]:
+    """将 Markdown 表格文本解析为字典行列表，供确定性对账提取使用。"""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    table_lines = [ln for ln in lines if ln.startswith("|") and ln.endswith("|")]
+    if len(table_lines) < 3:
+        return []
+
+    headers = [cell.strip() for cell in table_lines[0].strip("|").split("|")]
+    if not any(headers):
+        return []
+
+    rows: List[Dict[str, Any]] = []
+    for ln in table_lines[1:]:
+        cells = [cell.strip() for cell in ln.strip("|").split("|")]
+        if all(set(c) <= {"-", ":"} and c for c in cells):
+            continue
+        if len(cells) != len(headers):
+            continue
+        row: Dict[str, Any] = {}
+        for h, raw_val in zip(headers, cells):
+            cleaned = raw_val.replace(",", "").strip()
+            try:
+                row[h] = float(cleaned) if "." in cleaned else int(cleaned)
+            except ValueError:
+                row[h] = raw_val
+        rows.append(row)
+    return rows
+
+
+def extract_structured_totals(raw_data: Any, sql: Optional[str] = None) -> Dict[str, Any]:
+    """统一结构化数据平面提取器：复用 RawDataSanitizer 与确定性对账器算出 record_count 与 total_amount。"""
+    from app.data.raw_data_sanitizer import RawDataSanitizer
+
+    if not raw_data:
+        return {"record_count": None, "total_amount": 0.0}
+
+    db_rows: List[Dict[str, Any]] = []
+    if isinstance(raw_data, list):
+        db_rows = [r for r in raw_data if isinstance(r, dict)]
+    elif isinstance(raw_data, dict):
+        for key in ("rows", "data", "records", "records_sample"):
+            if isinstance(raw_data.get(key), list):
+                db_rows = [r for r in raw_data[key] if isinstance(r, dict)]
+                break
+        if not db_rows:
+            db_rows = [raw_data]
+    elif isinstance(raw_data, str):
+        text = raw_data.strip()
+        if "查询失败" in text and "[" not in text and "|" not in text:
+            return {"record_count": None, "total_amount": 0.0}
+        db_rows = RawDataSanitizer.sanitize_and_parse(text)
+        if len(db_rows) == 1 and isinstance(db_rows[0], dict):
+            for key in ("rows", "data", "records", "records_sample"):
+                nested = db_rows[0].get(key)
+                if isinstance(nested, list):
+                    db_rows = [r for r in nested if isinstance(r, dict)]
+                    break
+        if not db_rows:
+            db_rows = _parse_markdown_table_rows(text)
+
+    if not db_rows:
+        return {"record_count": None, "total_amount": 0.0}
+
+    det_count, det_sum = extract_db_totals(db_rows, sql=sql)
+    return {"record_count": det_count, "total_amount": float(det_sum)}

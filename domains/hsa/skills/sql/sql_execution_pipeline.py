@@ -115,15 +115,21 @@ async def _execute_with_clickhouse_healing(
 def _format_sql_success_response(result: Any, safe_sql: str, return_raw: bool, tolerance: int) -> Any:
     if return_raw:
         return sanitize_sql_results(result, tolerance=tolerance)
-    return SkillResponse(
+    from domains.hsa.reporting.row_totals_extractor import extract_structured_totals
+
+    clean_data = sanitize_sql_results(result, tolerance=5)
+    payload = SkillResponse(
         status="SUCCESS",
-        data=sanitize_sql_results(result, tolerance=5),
+        data=clean_data,
         logic_summary="已成功穿透底层数据库，检索到相关审计证据。",
         affected_rows=len(result),
         trace_hint="Query executed successfully via Clickhouse.",
         security_verified=True,
         sql_logic=safe_sql,
     ).model_dump()
+    if clean_data:
+        payload["full_totals"] = extract_structured_totals(clean_data, sql=safe_sql)
+    return payload
 
 
 def _inject_default_time_window_for_discovery(sql: str) -> Optional[str]:

@@ -34,6 +34,10 @@ class GlobalSettings(BaseSettings):
     debug: bool = Field(default=False)
     log_level: str = Field(default="INFO")
     memory_mode: str = Field(default="LOCAL")  # [V4.5] 记忆模式：LOCAL | ENTERPRISE
+    episodic_failure_mode: str = Field(
+        default="offline_only",
+        description="情景记忆失败经验策略：offline_only（仅沉淀成功经验）| recall_abstract_failure（运行时记录并召回抽象避坑提示）",
+    )
     
     # --- LLM 默认行为配置 ---
     # 这些是当具体模型配置缺失时的全局兜底值

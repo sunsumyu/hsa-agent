@@ -82,9 +82,14 @@ def _build_isolated_state(
 class SQLAuditorSubagent:
     """上下文物理隔离的数仓核算专员池：每个子任务独享临时状态栈，支持并发扇出。"""
 
-    def __init__(self, coder_executor: Optional[Callable[..., Any]] = None):
-        """初始化数仓专员池，支持注入自定义 coder 执行函数（默认委托 `coder_agent.execute`）。"""
+    def __init__(
+        self,
+        coder_executor: Optional[Callable[..., Any]] = None,
+        subtask_timeout_s: float = 90.0,
+    ):
+        """初始化数仓专员池，支持注入自定义 coder 执行函数与单子任务超时上限。"""
         self._coder_executor = coder_executor
+        self._subtask_timeout_s = subtask_timeout_s
 
     async def _invoke_coder(self, isolated_state: Dict[str, Any], config: Any) -> Dict[str, Any]:
         """在隔离状态下调用 Coder 执行单维度取证。"""
@@ -109,11 +114,25 @@ class SQLAuditorSubagent:
         isolated_state = _build_isolated_state(subtask, session_id, scoped_query, graph_clue, round_index=round_index)
 
         try:
-            res = await self._invoke_coder(isolated_state, config)
+            coro = self._invoke_coder(isolated_state, config)
+            if self._subtask_timeout_s and self._subtask_timeout_s > 0:
+                res = await asyncio.wait_for(coro, timeout=self._subtask_timeout_s)
+            else:
+                res = await coro
             res_dict = res or {}
             raw_str = str(res_dict.get("raw_data") or "")
             parsed_rows = report_renderer.clean_and_parse_raw_data(raw_str)
             hard_count, hard_sum = AuditMetricEvaluator.extract_totals(parsed_rows)
+        except (asyncio.TimeoutError, TimeoutError):
+            logger.warning(
+                f"⏱️ [SQLAuditor] 子任务 {subtask.subtask_id} 执行超时 (>{self._subtask_timeout_s:.0f}s)"
+            )
+            return SQLAuditArtifact(
+                subtask_id=subtask.subtask_id,
+                focus_title=subtask.focus_title,
+                validated=False,
+                error=f"子任务执行超时 (>{self._subtask_timeout_s:.0f}s)",
+            )
         except Exception as exc:
             logger.warning(f"[SQLAuditor] 子任务 {subtask.subtask_id} 执行异常: {exc}")
             return SQLAuditArtifact(
@@ -158,4 +177,21 @@ class SQLAuditorSubagent:
             )
             for st in subtasks
         ]
-        return list(await asyncio.gather(*coros))
+        raw_results = await asyncio.gather(*coros, return_exceptions=True)
+        artifacts: List[SQLAuditArtifact] = []
+        for st, item in zip(subtasks, raw_results):
+            if isinstance(item, asyncio.CancelledError):
+                raise item
+            if isinstance(item, BaseException):
+                logger.warning(f"[SQLAuditor] 并发子任务 {st.subtask_id} 捕获未预期异常: {item}")
+                artifacts.append(
+                    SQLAuditArtifact(
+                        subtask_id=st.subtask_id,
+                        focus_title=st.focus_title,
+                        validated=False,
+                        error=str(item),
+                    )
+                )
+            else:
+                artifacts.append(item)
+        return artifacts

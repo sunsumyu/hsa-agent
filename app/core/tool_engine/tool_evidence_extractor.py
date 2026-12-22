@@ -108,6 +108,7 @@ class ProcessedToolResults:
     error_msg: str
     is_infra_error: bool = False
     evidence_row_count: int = 0
+    structured_totals: Optional[Dict[str, Any]] = None
     retrieved_citations: List[Dict[str, Any]] = field(default_factory=list)
     # 本轮有结果集因「答非所问」被推迟采纳时为 {count, missing, hint}，否则为 None
     evidence_deferral: Optional[Dict[str, Any]] = None
@@ -120,6 +121,7 @@ class ProcessedToolResults:
             "tool_msgs": self.tool_msgs,
             "raw_data": self.raw_data,
             "evidence_row_count": self.evidence_row_count,
+            "structured_totals": self.structured_totals,
             "sql_query": self.sql_query,
             "sql_history": self.sql_history,
             "methodology": self.methodology,
@@ -273,6 +275,7 @@ class ToolEvidenceExtractor:
         """执行工具响应解析与证据链归集"""
         tool_msgs, raw_data_list, sql_logics, methodologies, tool_traces = [], [], [], [], []
         has_error, error_msg, is_infra_error = False, "", False
+        structured_totals: Optional[Dict[str, Any]] = None
         question = _resolve_intent_question(state)
         batch_has_error = _batch_has_error(results)
         allow_deferral = can_defer_evidence(state) and not batch_has_error
@@ -304,6 +307,8 @@ class ToolEvidenceExtractor:
             extracted = _extract_non_probe_data(parsed_res, self.truncate_data, warn_on_empty=True)
             if extracted:
                 raw_data_list.append(extracted)
+                if isinstance(parsed_res.get("full_totals"), dict) and _is_non_probe_sql(parsed_res):
+                    structured_totals = parsed_res["full_totals"]
                 if missing:
                     accepted_missing_facets = _merge_unique(accepted_missing_facets, missing)
                 elif _is_non_probe_sql(parsed_res):
@@ -334,6 +339,7 @@ class ToolEvidenceExtractor:
             tool_msgs=tool_msgs,
             raw_data=new_raw_data,
             evidence_row_count=evidence_row_count,
+            structured_totals=structured_totals,
             sql_query=resolve_core_audit_sql(accumulated_sql_history),
             sql_history=accumulated_sql_history,
             methodology="\n\n".join(methodologies) if methodologies else state.get("methodology", ""),

@@ -46,6 +46,7 @@ system_template: |
 
   ## 3. 审计级 SQL 逻辑与方言规范
   - **语义锚点与目录对碰**：时间重叠、区间边界与标准目录对碰（性别冲突、限定用药等）须严格遵循 `<database_schema_context>` 中的时间/编码字段并 `JOIN` 官方目录表，多关键词匹配优先 `multiSearchAny`。
+  - **机构与药品名称过滤边界**：过滤具体机构或药品名称时，优先使用提问中的完整连续名称（如 `LIKE '%<完整实体名称>%'`），严禁将单一名称拆成 `%A%B%` 多段通配符或 `LIKE '%A%' AND LIKE '%B%'` 多个独立条件（以免误匹配同名异院或下辖区县机构数据）。
   - **别名与 ClickHouse 原生方言**：严禁别名与原列名同名；字符串拼接、日期差、空值替换、分位数与去重一律使用 ClickHouse 原生语法：`arrayStringConcat(groupUniqArray(col), ',')`、`dateDiff('day', start_col, end_col)`、`ifNull(x, y)`、`quantile(0.95)(col)`、`LIMIT 100 BY unique_col` / `argMax(col, sort_col)`（`any()`/`anyLast()` 仅限含 `GROUP BY` 的聚合层使用，明细 CTE 严禁混用）；历史审计表相对时间过滤（近 N 天/月/年）严禁使用 wall-clock `now()`/`today()`，必须锚定 `<database_schema_context>` 中的表时间上限 `max_time`，"短期内反复"类排查应使用组内时间跨度或记录间 `dateDiff('day', ...)` 滑动窗口。
   - **全量普查与结果控制**：统计汇总、全量筛查、求和大表扫描严禁添加 `LIMIT` 或擅自缩窄年份；仅在明确展示典型流水抽样时配合 `ORDER BY` 使用 `LIMIT 100`（或 `LIMIT 100 BY unique_col`）。
   - **滑动窗口与同日去重**：连续 N 天滑动窗口使用 `RANGE BETWEEN ... PRECEDING AND CURRENT ROW` 或 `dateDiff('day', A, B) <= N` 自连接；同日重复收费按「人员主键 + 机构编码 + `toDate(结算时间列)`」分组并 `HAVING count(*) > 1`。

@@ -40,6 +40,7 @@ _CORE_CODER_TOOLS = frozenset({
     "audit_medical_rule",
     "query_law_database",
     "query_knowledge_base",
+    "run_sandboxed_python_analysis",
 })
 
 
@@ -185,9 +186,18 @@ class AuditCoderAgent:
         prev_validated = state.get("sql_validated", False) and bool(state.get("raw_data"))
         final_validated = (not processed["has_error"]) or prev_validated
         final_error_log = None if prev_validated else (processed["error_msg"] if processed["has_error"] else None)
+        from domains.hsa.reporting.row_totals_extractor import extract_structured_totals
+
+        structured_totals = processed.get("structured_totals")
+        if not structured_totals:
+            structured_totals = extract_structured_totals(
+                processed["raw_data"],
+                sql=processed["sql_query"],
+            ) if processed.get("raw_data") else state.get("structured_totals")
         state_patch: Dict[str, Any] = {
             "raw_data": processed["raw_data"],
             "evidence_row_count": processed["evidence_row_count"],
+            "structured_totals": structured_totals,
             "sql_query": processed["sql_query"],
             "sql_history": processed["sql_history"],
             "methodology": processed["methodology"],

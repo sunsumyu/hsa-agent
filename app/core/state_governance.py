@@ -63,6 +63,7 @@ def build_initial_audit_state(
         "sql_query": "",
         "sql_history": [],
         "raw_data": "",
+        "structured_totals": None,
         "sql_validated": False,
         "execution_trace": [],
         "schema_hint": None,
@@ -106,6 +107,7 @@ def create_turn_reset_patch(state: Optional[Mapping[str, Any]] = None) -> Dict[s
         "sql_retry_count": 0,
         "tool_step_count": 0,
         "raw_data": "",
+        "structured_totals": None,
         "sql_query": "",
         "error_log": None,
         "execution_trace": [],
@@ -161,13 +163,13 @@ NODE_WRITE_ALLOWLIST: Dict[str, FrozenSet[str]] = {
     "SQLEXEC": frozenset({
         "sql_query", "sql_history", "raw_data", "sql_validated", "error_log",
         "sql_retry_count", "tool_step_count", "execution_trace", "messages",
-        "metadata", "audit_findings", "evidence_row_count", "retrieved_citations",
+        "metadata", "audit_findings", "evidence_row_count", "structured_totals", "retrieved_citations",
         "audit_notes",
     }),
     "MULTI_AGENT_HUB": frozenset({
         "tasks", "methodology", "sql_query", "sql_history", "raw_data",
         "sql_validated", "error_log", "execution_trace", "messages", "metadata",
-        "audit_findings", "accumulated_findings", "evidence_row_count",
+        "audit_findings", "accumulated_findings", "evidence_row_count", "structured_totals",
         "retrieved_citations", "audit_notes",
     }),
     "CRITIC": frozenset({
