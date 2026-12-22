@@ -4,7 +4,7 @@
 > **新增脚本前请先核对本清单与 `tools/dev_toolkit.py`（Skill: `argus-dev-tools`）！**
 > 禁止在本目录创建零散的数据库连接探测、模型探活、单次 Debug 或日志抽取脚本。
 
-本目录仅保留经过语法与依赖校验的 **25 个核心工程入口脚本**：
+本目录仅保留经过语法与依赖校验的 **27 个核心工程入口脚本**：
 
 ## 1. 运维与启动脚本 (2 个)
 - `start_all.ps1`：一键启动 Argus 全套本地服务（API、前端/守护进程等，由根目录 `start_all.bat` 调用）。
@@ -39,3 +39,5 @@
 - `code_quality_audit.py`：静态 AST 代码质量审计（长文件、长函数、静默异常、复杂度检查）。
 - `benchmark_embedding_models.py`：Embedding 模型离线检索效果对比评测（基于官方医保法规切片对比 Hit@1/3/5、MRR 与编码耗时）。
 - `run_redteam_attack_eval.py`：红队攻击预拦截评测 CLI（零 LLM：L1 快速通道预拦率 / L2 确定性兜底率 / 误杀率，语料 `tests/eval/redteam_attack_corpus.json`，结果输出至 `scratch/redteam_preblock_result.json`）。
+- `run_parallel_gate.py`：并行开发防 CPU 打满与增量门禁调度器（`--mode fast` 按 `git diff` 跑受影响离线单测，`--mode full` 跨 worktree 加锁限线程顺序跑全量离线门禁）。
+- `measure_ai_efficiency.py`：研发效能与 AI 协同收益量化 CLI（零 LLM：基于本地 `git log` 或 `gh pr list` JSON 统计交付周期中位数、CI 一次通过率、返工率与扣除 Review 后的净节省工时）。

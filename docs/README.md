@@ -25,6 +25,7 @@
 2. **工程方法论**：[neuro_symbolic_guardrails_and_agent_engineering_guide.md](neuro_symbolic_guardrails_and_agent_engineering_guide.md) & [ARCHITECTURE_REFACTORING_GUIDE.md](ARCHITECTURE_REFACTORING_GUIDE.md)
 3. **多轮状态机与上下文治理（SPEC-227）**：[SPEC_MULTITURN_STATE_MACHINE_AND_CONTEXT_GOVERNANCE.md](SPEC_MULTITURN_STATE_MACHINE_AND_CONTEXT_GOVERNANCE.md)
 4. **本地排障与运行指南**：[argus-dev-tools SKILL](../.agents/skills/argus-dev-tools/SKILL.md) & [argus-runbook SKILL](../.agents/skills/argus-runbook/SKILL.md)
+5. **AI-Native 研发与跨部门复制手册**：[ai_native_playbook.md](ai_native_playbook.md)（人机边界、并行防过载、`CODEOWNERS` 与效能度量）
 
 ### 路径 D：民商事法律智能体专题（`domains/legal`）
 - [**domains/legal/README.md**](../domains/legal/README.md)（8 大案由、神经符号门禁、司法精算、OCR/质证、`.docx` 文书导出、SHA-256 审计链与 HTTP API 清单）

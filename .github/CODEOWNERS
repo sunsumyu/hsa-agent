@@ -1,0 +1,8 @@
+# 高危边界与核心门禁文件：任何 PR（含 AI 自动提 PR）修改以下路径，必须由人类 Owner 审批
+/AGENTS.md @argus-maintainers
+/CONTEXT.md @argus-maintainers
+/app/api/egress/policy.py @argus-maintainers
+/.github/workflows/ @argus-maintainers
+/scratch/verified_comprehensive_gt.json @argus-maintainers
+/scratch/v6_benchmark_result.json @argus-maintainers
+/scratch/last_5turns_result.json @argus-maintainers

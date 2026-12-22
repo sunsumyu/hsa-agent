@@ -26,6 +26,7 @@ FastAPI + LangGraph 多智能体医保智能审计与法律推理系统（`app/a
 | 静态质量审计 | `python scripts/code_quality_audit.py` | 长文件、静默异常与复杂度检查 |
 | CI 门禁评测 | `python scripts/run_ci_eval.py --mode local` | 本地端到端门禁回归 |
 | 工具链体检 | `python tools/dev_toolkit.py --help` | 确认 `db/model/graph/log/milvus` 统一 CLI 就绪 |
+| 并行增量门禁 | `python scripts/run_parallel_gate.py --mode fast` | 多 worktree/Agent 改码循环内仅跑 `git diff` 受影响离线单测（提 PR 前改用 `--mode full` 加锁限核顺序跑全量离线门禁） |
 
 ## 三、按需指针目录（Single Source of Truth）
 
@@ -38,5 +39,6 @@ FastAPI + LangGraph 多智能体医保智能审计与法律推理系统（`app/a
 | `.agents/skills/argus-dev-tools/SKILL.md` | 探测 ClickHouse、模型算力池、Neo4j 或排查运行日志前 |
 | `.agents/skills/argus-runbook/SKILL.md` | 本地启动后端/前端/ClickHouse 报错、端口冲突或代理阻塞时 |
 | `scripts/README.md` | 新增运维、造数、语料或评测脚本前 |
+| `docs/ai_native_playbook.md` | 查阅 AI 自主 vs 必须人审边界、并行防过载与效能度量口径时 |
 | 全局 `llm-ops-guard` | 重构 Prompt、排查截断/思考草稿外溢、设计内部裁判或做评测复盘时 |
 | 全局 `frontend-ui-guard` | 修改或排查 `html/` 监控看板及前端白屏/视口问题时 |

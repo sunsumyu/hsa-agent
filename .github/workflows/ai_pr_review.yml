@@ -1,0 +1,132 @@
+name: AI PR Review & High-Risk Guard
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+    types: [ opened, synchronize, reopened ]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Detect high-risk files & collect diff
+        id: diff_check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > /tmp/changed_files.txt
+          git diff "$BASE_SHA" "$HEAD_SHA" -- ':!*.json' ':!*.lock' > /tmp/pr_diff.patch
+          python - <<'PY'
+          from pathlib import Path
+
+          high_risk_patterns = (
+              "AGENTS.md",
+              "CONTEXT.md",
+              "app/api/egress/policy.py",
+              ".github/workflows/",
+              "scratch/verified_comprehensive_gt.json",
+              "scratch/v6_benchmark_result.json",
+              "scratch/last_5turns_result.json",
+          )
+          changed = Path("/tmp/changed_files.txt").read_text(encoding="utf-8").splitlines()
+          flagged = [f for f in changed if any(f == p or f.startswith(p) for p in high_risk_patterns)]
+          Path("/tmp/high_risk.txt").write_text("\n".join(flagged), encoding="utf-8")
+          print(f"Changed files: {len(changed)}, High-risk hits: {len(flagged)}")
+          PY
+
+      - name: Run deterministic AST quality audit
+        run: |
+          python scripts/code_quality_audit.py app > /tmp/ast_audit.txt || true
+
+      - name: Run optional LLM diff review (AGENTS.md + CONTEXT.md)
+        if: ${{ secrets.OPENAI_API_KEY != '' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL || 'https://api.openai.com/v1' }}
+          REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL || 'gpt-4o-mini' }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+          from pathlib import Path
+
+          diff_text = Path("/tmp/pr_diff.patch").read_text(encoding="utf-8", errors="ignore")[:24000]
+          agents_md = Path("AGENTS.md").read_text(encoding="utf-8")[:6000]
+          context_md = Path("CONTEXT.md").read_text(encoding="utf-8")[:4000]
+
+          prompt = (
+              "你是 Argus-Agent 仓库的代码审查员。严格依据 AGENTS.md 和 CONTEXT.md 审查下方 git diff：\n"
+              "1. 仅指出实际存在的风险：静默异常(except: pass)、绕过 EgressGate/SQL AST 门禁、改动未补单测、或术语违禁。\n"
+              "2. 禁止写客套话或无关命名建议；若无实质风险，只回复 'LGTM: 未发现高危边界或门禁违例。'\n\n"
+              f"=== AGENTS.md ===\n{agents_md}\n\n=== CONTEXT.md ===\n{context_md}\n\n=== DIFF ===\n{diff_text}"
+          )
+          payload = json.dumps({
+              "model": os.environ["REVIEW_MODEL"],
+              "messages": [{"role": "user", "content": prompt}],
+              "temperature": 0.1,
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              f"{os.environ['OPENAI_BASE_URL'].rstrip('/')}/chat/completions",
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}",
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+                  content = data["choices"][0]["message"]["content"].strip()
+          except Exception as exc:
+              content = f"LLM 审查跳过（调用异常: {exc}）"
+          Path("/tmp/llm_review.txt").write_text(content, encoding="utf-8")
+          PY
+
+      - name: Post deterministic + AI review summary to PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const highRisk = fs.existsSync('/tmp/high_risk.txt')
+              ? fs.readFileSync('/tmp/high_risk.txt', 'utf8').trim()
+              : '';
+            const llmReview = fs.existsSync('/tmp/llm_review.txt')
+              ? fs.readFileSync('/tmp/llm_review.txt', 'utf8').trim()
+              : '未配置 `OPENAI_API_KEY`，仅执行确定性门禁与高危文件识别。';
+
+            let body = '### Argus PR 审查摘要\n\n';
+            if (highRisk) {
+              body += '> [!WARNING]\n> **命中高危边界文件（必须人工 Owner 审查后方可合并）**：\n```\n' + highRisk + '\n```\n\n';
+            } else {
+              body += '- 高危边界文件检查：未命中核心策略/基线真值文件。\n\n';
+            }
+            body += '**AI Diff 审查意见**：\n' + llmReview;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
