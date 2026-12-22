@@ -1,6 +1,6 @@
 # SandboxExecutor 设计规约（强隔离执行深模块）
 
-> **Status:** Implemented（Phase 1–3 核心与业务接线已落地；真实 Docker 红队测试脚本已就绪，待本机启动 Docker Desktop 后实跑验证）  
+> **Status:** Verified（Phase 1–3 核心、业务接线及全部 7 项真实 Docker 容器红队集成测试均已实跑通过）  
 > **Date:** 2026-12-20  
 > **Scope:** 为 Argus-Agent 即将落地的两大高风险执行场景——**Python 复杂分析（Code Interpreter）**与**不可信用户上传文件解析（PDF/Word/压缩包）**——提供统一的强隔离执行接缝（`SandboxExecutor`）。借鉴 OpenAI Codex Sandbox 的默认拒绝、非对称读写与边界解耦原则，同时遵循 Matt Pocock 深模块准则（`codebase-design`）。
 
@@ -146,7 +146,7 @@ class SandboxExecutor(Protocol):
   - 模拟超时、OOM 与超大 `stdout`/`/out` 均正确置位并截断。
   - 无后端且非测试模式时触发 `SandboxUnavailableError`（不降级执行）。
   - 业务接线契约（`tests/unit/test_sandbox_last_mile_wiring.py`）：`/legal/parse-file`、`/legal/cross-check-files` 沙盒路由与 Fail-Closed，及 `run_sandboxed_python_analysis` 在 `skill_registry` 与 Coder RBAC 中的接入。
-- [ ] **集成红队测试（真实 Docker 容器，已编写至 `tests/integration/test_sandbox_docker_redteam.py`，待启动 Docker Desktop 后实跑）**：
+- [x] **集成红队测试（真实 Docker 容器，`tests/integration/test_sandbox_docker_redteam.py`，7/7 passed，Docker `29.8.1`）**：
   - **外联逃逸**：脚本尝试连接 `1.1.1.1:80` / DNS 解析必须立即失败。
   - **密钥窃取**：宿主存在 `ARGUS_ADMIN_TOKEN` / `OPENAI_API_KEY` 时，沙盒内 `os.environ` 中不可见。
   - **文件系统篡改**：尝试写入 `/in`、`/etc`、`/` 必须失败（`Read-only file system`）。

@@ -1,7 +1,7 @@
 # Live 评测对齐与情景记忆 A/B 对照设计规约 (SPEC)
 
 - **日期**：2026-12-15
-- **状态**：Draft（待按切片实施）
+- **状态**：Verified（切片 1–4 均已实跑闭环；A/B 实测结果见 §5）
 - **关联前置**：已完成 `episodic_failure_mode` 配置开关（[app/core/config.py](../../../app/core/config.py)）、写入 SQL 脱敏隔离（[domains/hsa/agents/consolidator_agent.py](../../../domains/hsa/agents/consolidator_agent.py)）及召回配额隔离（[app/core/memory/types/episodic.py](../../../app/core/memory/types/episodic.py)），并通过 32 项离线单测（[tests/unit/test_episodic_failure_mode.py](../../../tests/unit/test_episodic_failure_mode.py)）。
 
 ---
@@ -63,3 +63,22 @@
 1. 离线单测全绿：`pytest -m unit`（含 `tests/unit/test_episodic_failure_mode.py`、`tests/unit/test_hsa_live_eval_adapter.py`）。
 2. 本地门禁保持通过：`python scripts/run_ci_eval.py --mode local --professional`。
 3. `live` 实测产出完整 5 维计分卡（`tool_first_pass_rate` 非 `未采样`，`task_completion_rate` 基于真实物理库核验）。
+
+---
+
+## 5. 实测 A/B 结果（2026-12-22，ClickHouse `26.9.10.4`）
+
+| 指标 | 基线 `offline_only` (`eval_9698bd89f981`) | 对照 `recall_abstract_failure` (`eval_b3a243b371a8`) | 差值（对照 - 基线） |
+| :--- | :--- | :--- | :--- |
+| 任务完成率 | `100.00% (5/5)` | `100.00% (5/5)` | `0.00%` |
+| 工具首轮成功率 | `60.00%` | `60.00%` | `0.00%` |
+| 工具终态成功率 | `100.00%` | `100.00%` | `0.00%` |
+| 幻觉比例 | `0.00%`（数值/引文/误调均 0%） | `0.00%`（数值/引文/误调均 0%） | `0.00%` |
+| E2E 均值耗时 | `35995.9ms` | `24411.4ms` | `-11584.53ms` |
+| 总 Tokens / 总成本 | `52,059` / `\$0.010509` | `51,576` / `\$0.010100` | `-483` / `-\$0.000409` |
+| PromptCache 命中率 | `28.58%` (`13,184 tok`) | `79.68%` (`36,736 tok`) | `+51.10%`（顺序热缓存混杂） |
+| 路由跳过 / 回退 | `0` / `1` | `0` / `1` | `0` / `0` |
+
+**门禁判定**：`UNCHANGED_PASS`。
+
+**决策建议**：在当前 5 题 `live_golden_dataset` 上，`recall_abstract_failure` 未带来 `tool_first_pass_rate` 提升（两组均为 `60.00%`）；耗时下降主要受冷热 **PromptCache 命中率**差异（`28.58%` → `79.68%`）混杂，不归因于失败记忆召回。建议默认维持 **`offline_only`**（仅离线飞轮），后续若需进一步评估可仅在更复杂的 `L2_MULTI_AGENT` 题集上做冷热对称复测，否则可直接下线运行时 `<pitfall_warnings>` 召回分支。
