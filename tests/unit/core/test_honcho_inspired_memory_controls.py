@@ -125,3 +125,39 @@ def test_layered_context_warm_base_refresh_and_truncation_and_tools_mode():
     # invalidation clears state cleanly
     assert asm.invalidate("s2") is True
     assert asm.invalidate("s2") is False
+
+
+@pytest.mark.unit
+def test_memory_hub_get_layered_prompt_memory_reuses_frozen_base_and_throttles_supplement(monkeypatch):
+    from app.core.memory.manager import MemoryHub
+
+    hub = MemoryHub.__new__(MemoryHub)
+    hub._prompt_snapshot_cache = {}
+    base_calls = 0
+    supp_calls = 0
+
+    def _fake_frozen(session_id: str, user_id=None, tenant_id=None) -> str:
+        nonlocal base_calls
+        base_calls += 1
+        return f"FROZEN_BASE_{base_calls}"
+
+    def _fake_supp() -> str:
+        nonlocal supp_calls
+        supp_calls += 1
+        return f"SESSION_SUPP_{supp_calls}"
+
+    monkeypatch.setattr(hub, "get_frozen_prompt_memory", _fake_frozen)
+
+    t1 = hub.get_layered_prompt_memory("sess-x", turn_index=1, supplement_provider=_fake_supp)
+    t2 = hub.get_layered_prompt_memory("sess-x", turn_index=2, supplement_provider=_fake_supp)
+    t3 = hub.get_layered_prompt_memory("sess-x", turn_index=3, supplement_provider=_fake_supp)
+
+    assert t1 == "FROZEN_BASE_1\n\nSESSION_SUPP_1"
+    assert t2 == "FROZEN_BASE_1\n\nSESSION_SUPP_1"
+    assert t3 == "FROZEN_BASE_1\n\nSESSION_SUPP_2"
+    assert base_calls == 1
+    assert supp_calls == 2
+
+    hub.invalidate_prompt_snapshot("sess-x")
+    t4 = hub.get_layered_prompt_memory("sess-x", turn_index=4, supplement_provider=_fake_supp)
+    assert t4 == "FROZEN_BASE_2\n\nSESSION_SUPP_3"
