@@ -37,7 +37,7 @@ CAPABILITIES = {
         "list_tables", "get_table_schema", "lookup_medical_schema",
         "check_audit_governance", "search_expert_knowledge", "audit_medical_rule",
         "query_law_database", "query_knowledge_base",
-        "run_anomaly_detection", "federated_graph_sideloader", "execute_audit_sql",
+        "run_anomaly_detection", "run_sandboxed_python_analysis", "federated_graph_sideloader", "execute_audit_sql",
         "write_audit_note", "read_all_audit_notes", "clear_audit_notes"
     },
     AuditRole.ADMIN: {

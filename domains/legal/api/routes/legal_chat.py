@@ -222,23 +222,23 @@ async def parse_legal_document(req: DocumentParseRequest):
 @router.post("/parse-file")
 async def parse_legal_uploaded_file(request: Request, file: UploadFile = File(...)):
     """真实二进制法律文书解析接口（支持 PDF / 扫描件OCR / 图像 / DOCX / TXT 提取与条款切片）"""
+    from app.core.sandbox import SandboxInputRejectedError, SandboxUnavailableError
+    from domains.legal.documents.sandbox_upload_bridge import (
+        SandboxParseExecutionError,
+        extract_uploaded_document_safe,
+    )
+
     tenant_id, user_id = _enforce_legal_request_guard(request)
     filename = file.filename or "uploaded_document.txt"
     data = await file.read()
-    # 对 PDF / DOCX / ZIP 前置体积、魔数与反 Zip Bomb 预检（兼容中文文件名）
-    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext in (".pdf", ".docx", ".zip"):
-        from app.core.documents.sandbox_file_parser import validate_untrusted_upload
-        from app.core.sandbox import SandboxInputRejectedError
-
-        try:
-            validate_untrusted_upload(f"upload{ext}", data)
-        except SandboxInputRejectedError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        extracted_text, page_count, ocr_meta = extract_document_with_metadata(filename, data)
-    except ValueError as exc:
+        extracted_text, page_count, ocr_meta = await extract_uploaded_document_safe(filename, data)
+    except (SandboxInputRejectedError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SandboxUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except SandboxParseExecutionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     _log_legal_audit("PARSE_FILE", tenant_id=tenant_id, user_id=user_id, detail=f"{filename} ({page_count}p, ocr={bool(ocr_meta.get('ocr_used'))})")
     return parse_legal_text_document(
         filename,

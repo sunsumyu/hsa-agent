@@ -24,6 +24,17 @@ def configure_sandbox_executor(executor: Optional[SandboxExecutor]) -> None:
     _CONFIGURED_EXECUTOR = executor
 
 
+def is_sandbox_configured() -> bool:
+    """返回是否已显式装配强隔离沙盒执行器（不含 allow_fake 临时兜底）。"""
+    return _CONFIGURED_EXECUTOR is not None
+
+
+def is_sandbox_file_parse_required() -> bool:
+    """是否强制要求不可信二进制文件解析走强隔离沙盒（Fail-Closed）。"""
+    flag = (os.getenv("ARGUS_SANDBOX_REQUIRE_FILE_PARSE") or "").strip().lower()
+    return flag in ("1", "true", "yes", "on")
+
+
 def configure_sandbox_from_env() -> Optional[str]:
     """按环境变量 ARGUS_SANDBOX_BACKEND 装配沙盒后端（默认空/disabled 保持 Fail-Closed）。
 

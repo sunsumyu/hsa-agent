@@ -44,6 +44,9 @@ from domains.hsa.skills.rules.analysis_tools import (
     federated_graph_sideloader,
 )
 
+# Sandbox Python analysis (strong-isolation Code Interpreter)
+from app.core.sandbox.sandbox_tool import run_sandboxed_python_analysis
+
 # Law database retrieval (external rag-pdf-project law RAG service)
 from domains.hsa.skills.federated.law_rag_tools import query_law_database
 
@@ -74,6 +77,7 @@ __all__ = [
     # Analysis
     "audit_medical_rule",
     "run_anomaly_detection",
+    "run_sandboxed_python_analysis",
     "ingest_knowledge_document",
     "query_knowledge_base",
     "query_law_database",

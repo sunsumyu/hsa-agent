@@ -19,6 +19,8 @@ from app.core.sandbox.factory import (
     configure_sandbox_executor,
     configure_sandbox_from_env,
     get_sandbox_executor,
+    is_sandbox_configured,
+    is_sandbox_file_parse_required,
 )
 from app.core.sandbox.fake_adapter import FakeSandboxAdapter
 from app.core.sandbox.input_guard import (
@@ -54,6 +56,8 @@ __all__ = [
     "configure_sandbox_executor",
     "configure_sandbox_from_env",
     "get_sandbox_executor",
+    "is_sandbox_configured",
+    "is_sandbox_file_parse_required",
     "run_python_analysis_in_sandbox",
     "truncate_text_bytes",
     "validate_request",
