@@ -102,15 +102,7 @@ class AuditConsolidatorAgent:
         3. 长期记忆层：异步写入 `memory_hub.episodic` 情景记忆库。
         """
         if not payload.is_successful:
-            from app.core.config import settings
-
-            failure_mode = getattr(settings, "episodic_failure_mode", "offline_only")
-            if failure_mode != "recall_abstract_failure":
-                logger.warning("🚫 [Consolidator] 审计逻辑未闭环或无数据，跳过经验沉淀")
-                return {}
-
-            if payload.user_input and payload.error_summary:
-                await self._persist_abstract_failure(payload)
+            logger.warning("🚫 [Consolidator] 审计逻辑未闭环或无数据，跳过经验沉淀")
             return {}
 
         logger.info(f"✨ [Consolidator] 正在为问题「{payload.user_input[:15]}...」执行经验沉淀...")
@@ -156,32 +148,6 @@ class AuditConsolidatorAgent:
             logger.warning(f"Episodic 记忆沉淀失败: {e}")
 
         return {}
-
-    async def _persist_abstract_failure(self, payload: ConsolidationPayload) -> None:
-        """在开启 recall_abstract_failure 时，仅向 EpisodicMemory 写入剥离 SQL 后的抽象避坑提示。"""
-        import re
-
-        reason = re.sub(
-            r"\b(SELECT|WITH|FROM|WHERE|JOIN)\b[\s\S]*",
-            "[已脱敏SQL片段]",
-            payload.error_summary,
-            flags=re.IGNORECASE,
-        ).strip()
-        if not reason:
-            return
-        try:
-            from app.core.memory.manager import memory_hub
-
-            episode_data = {
-                "tasks": payload.tasks[:3],
-                "failure_reason": reason[:200],
-                "success": False,
-                "timestamp": payload.audit_timestamp,
-            }
-            await memory_hub.episodic.record_episode(payload.user_input, episode_data, importance=0.4)
-            logger.info("📝 [Consolidator] 已记录抽象失败避坑提示至 EpisodicMemory（已剥离 SQL）")
-        except Exception as e:
-            logger.warning(f"抽象失败情景写入失败: {e}")
 
 # 单例导出
 consolidator_agent = AuditConsolidatorAgent()

@@ -82,3 +82,5 @@
 **门禁判定**：`UNCHANGED_PASS`。
 
 **决策建议**：在当前 5 题 `live_golden_dataset` 上，`recall_abstract_failure` 未带来 `tool_first_pass_rate` 提升（两组均为 `60.00%`）；耗时下降主要受冷热 **PromptCache 命中率**差异（`28.58%` → `79.68%`）混杂，不归因于失败记忆召回。建议默认维持 **`offline_only`**（仅离线飞轮），后续若需进一步评估可仅在更复杂的 `L2_MULTI_AGENT` 题集上做冷热对称复测，否则可直接下线运行时 `<pitfall_warnings>` 召回分支。
+
+**已执行决策（2026-12-22）**：已按上述结论下线 `episodic_failure_mode` 配置开关、`_persist_abstract_failure()` 写入分支及 `<pitfall_warnings>` 运行时召回格式化逻辑，回归纯 `offline_only` 模式。

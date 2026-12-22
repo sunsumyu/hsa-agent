@@ -36,39 +36,24 @@ class EpisodicMemory:
         limit: int = 3,
         tenant_id: str = "default",
         storage: Optional[RelationalStorage] = None,
-        failure_mode: Optional[str] = None,
     ) -> List[MemoryItem]:
         """
-        召回历史审计经验。
-        - offline_only: 仅返回 success=True 的成功经验（默认）。
-        - recall_abstract_failure: 成功经验最多占 `limit` 条，额外追加最多 1 条抽象失败避坑提示，绝不挤占成功经验配额。
+        召回历史成功审计经验（仅返回 success=True，失败样本仅走离线飞轮分析）。
         """
-        from app.core.config import settings
-
-        mode = failure_mode or getattr(settings, "episodic_failure_mode", "offline_only")
-        logger.debug(f"🔍 [EpisodicMemory] 正在回溯相关经验 (mode={mode}): {query[:30]}...")
+        logger.debug(f"🔍 [EpisodicMemory] 正在回溯相关成功经验: {query[:30]}...")
         target_storage = storage or self.storage
 
         candidate_limit = max(limit * 3, 6)
         candidates = await target_storage.search(query, limit=candidate_limit, tenant_id=tenant_id)
 
-        success_items = [
+        return [
             item for item in candidates
             if isinstance(item.content, dict) and item.content.get("success", True) is True
         ][:limit]
 
-        if mode != "recall_abstract_failure":
-            return success_items
-
-        failure_items = [
-            item for item in candidates
-            if isinstance(item.content, dict) and item.content.get("success", True) is False
-        ][:1]
-        return success_items + failure_items
-
     def format_experience_for_prompt(self, items: List[MemoryItem]) -> str:
         """
-        将召回的情景格式化为 Agent 可用的经验提示词，并对成功经验与抽象避坑提示做区块隔离。
+        将召回的成功情景格式化为 Agent 可用的经验提示词（过滤任何历史失败记录）。
         """
         if not items:
             return "尚无类似审计经验参考。"
@@ -77,31 +62,15 @@ class EpisodicMemory:
             item for item in items
             if isinstance(item.content, dict) and item.content.get("success", True) is True
         ]
-        failure_items = [
-            item for item in items
-            if isinstance(item.content, dict) and item.content.get("success", True) is False
-        ]
+        if not success_items:
+            return "尚无类似审计经验参考。"
 
-        sections: List[str] = []
-        if success_items:
-            lines = ["【历史审计经验参考】"]
-            for i, item in enumerate(success_items, 1):
-                content = item.content
-                q = content.get("question", "未知问题")
-                method = content.get("methodology", "未知方法")
-                tasks = [str(t).strip() for t in (content.get("tasks") or []) if str(t).strip()][:4]
-                task_line = f"\n   拆解步骤: {'；'.join(tasks)}" if tasks else ""
-                lines.append(f"{i}. 问题: {q}\n   结果: 成功\n   经验建议: {method}{task_line}")
-            sections.append("\n".join(lines))
-
-        if failure_items:
-            warn_lines = ["<pitfall_warnings>"]
-            for i, item in enumerate(failure_items, 1):
-                content = item.content
-                q = content.get("question", "未知问题")
-                reason = content.get("failure_reason") or content.get("methodology") or "历史执行未闭环"
-                warn_lines.append(f"{i}. 相似问题: {q}\n   避坑提示: {reason}")
-            warn_lines.append("</pitfall_warnings>")
-            sections.append("\n".join(warn_lines))
-
-        return "\n\n".join(sections) if sections else "尚无类似审计经验参考。"
+        lines = ["【历史审计经验参考】"]
+        for i, item in enumerate(success_items, 1):
+            content = item.content
+            q = content.get("question", "未知问题")
+            method = content.get("methodology", "未知方法")
+            tasks = [str(t).strip() for t in (content.get("tasks") or []) if str(t).strip()][:4]
+            task_line = f"\n   拆解步骤: {'；'.join(tasks)}" if tasks else ""
+            lines.append(f"{i}. 问题: {q}\n   结果: 成功\n   经验建议: {method}{task_line}")
+        return "\n".join(lines)
