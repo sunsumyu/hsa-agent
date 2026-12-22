@@ -25,6 +25,24 @@ EPHEMERAL_CATEGORIES = frozenset({
     "ephemeral",
 })
 
+# 定向观察防回音室：禁止 AI/Agent 自身输出反向写入用户画像（借鉴 Honcho ai.observeOthers=false）
+USER_PROFILE_CATEGORIES = frozenset({
+    "user_preference",
+    "feedback_rule",
+})
+
+AGENT_SELF_SOURCES = frozenset({
+    "assistant",
+    "ai",
+    "agent",
+    "reporter",
+    "coder",
+    "critic",
+    "auditor",
+    "model_generated",
+    "self_reflection",
+})
+
 _ADMISSION_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     (
         "EPHEMERAL_TASK_STATE",
@@ -74,6 +92,10 @@ _ADMISSION_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE | re.MULTILINE,
         ),
     ),
+    (
+        "INVISIBLE_UNICODE",
+        re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"),
+    ),
 )
 
 
@@ -99,6 +121,10 @@ def validate_memory_admission(
     category = str(meta.get("category") or "").strip().lower()
     if category in EPHEMERAL_CATEGORIES:
         return False, "EPHEMERAL_TASK_STATE"
+
+    source = str(meta.get("source") or meta.get("origin") or "").strip().lower()
+    if category in USER_PROFILE_CATEGORIES and source in AGENT_SELF_SOURCES:
+        return False, "AGENT_SELF_OBSERVATION_BLOCKED"
 
     text = str(content or "").strip()
     if not text:

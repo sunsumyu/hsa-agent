@@ -1,0 +1,127 @@
+"""Offline unit tests for Honcho-inspired memory controls:
+1. One-way observation echo-chamber guard in admission_guard.py (blocks agent self-writes to user profile).
+2. Orthogonal two-layer refresh cadence & cold/warm signaling in layered_context.py.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.core.memory.admission_guard import validate_memory_admission
+from app.core.memory.layered_context import (
+    DEFAULT_SUPPLEMENT_CHAR_LIMIT,
+    LayeredContextAssembler,
+    LayeredContextConfig,
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source", ["assistant", "ai", "agent", "reporter", "model_generated", "self_reflection"])
+@pytest.mark.parametrize("category", ["user_preference", "feedback_rule"])
+def test_admission_blocks_agent_self_observation_into_user_profile(source: str, category: str):
+    ok, reason = validate_memory_admission(
+        "用户偏好简明结论",
+        memory_type="semantic",
+        metadata={"category": category, "source": source},
+    )
+    assert ok is False
+    assert reason == "AGENT_SELF_OBSERVATION_BLOCKED"
+
+
+@pytest.mark.unit
+def test_admission_allows_user_originated_profile_and_agent_non_profile_notes():
+    ok_user, reason_user = validate_memory_admission(
+        "用户偏好先给总额再列明细",
+        memory_type="semantic",
+        metadata={"category": "user_preference", "source": "user"},
+    )
+    assert ok_user is True
+    assert reason_user is None
+
+    ok_agent_conv, reason_conv = validate_memory_admission(
+        "涉及医院统计需按机构编码去重",
+        memory_type="semantic",
+        metadata={"category": "audit_convention", "source": "assistant"},
+    )
+    assert ok_agent_conv is True
+    assert reason_conv is None
+
+
+@pytest.mark.unit
+def test_layered_context_freezes_base_and_throttles_supplement():
+    base_calls: list[bool] = []
+    supp_calls = 0
+
+    def _base(is_warm: bool) -> str:
+        base_calls.append(is_warm)
+        return f"BASE-{len(base_calls)}"
+
+    def _supp() -> str:
+        nonlocal supp_calls
+        supp_calls += 1
+        return f"SUPP-{supp_calls}"
+
+    asm = LayeredContextAssembler(
+        LayeredContextConfig(recall_mode="context", context_cadence=0, supplement_cadence=2)
+    )
+
+    txt1, flags1 = asm.assemble(session_id="s1", turn_index=1, base_provider=_base, supplement_provider=_supp)
+    assert flags1 == {"base_refreshed": True, "supplement_refreshed": True}
+    assert base_calls == [False]
+    assert txt1 == "BASE-1\n\nSUPP-1"
+
+    txt2, flags2 = asm.assemble(session_id="s1", turn_index=2, base_provider=_base, supplement_provider=_supp)
+    assert flags2 == {"base_refreshed": False, "supplement_refreshed": False}
+    assert txt2 == "BASE-1\n\nSUPP-1"
+
+    txt3, flags3 = asm.assemble(session_id="s1", turn_index=3, base_provider=_base, supplement_provider=_supp)
+    assert flags3 == {"base_refreshed": False, "supplement_refreshed": True}
+    assert txt3 == "BASE-1\n\nSUPP-2"
+
+
+@pytest.mark.unit
+def test_layered_context_warm_base_refresh_and_truncation_and_tools_mode():
+    warm_flags: list[bool] = []
+
+    def _base(is_warm: bool) -> str:
+        warm_flags.append(is_warm)
+        return "B-WARM" if is_warm else "B-COLD"
+
+    asm = LayeredContextAssembler(
+        LayeredContextConfig(
+            recall_mode="hybrid",
+            context_cadence=2,
+            supplement_cadence=1,
+            supplement_char_limit=DEFAULT_SUPPLEMENT_CHAR_LIMIT,
+        )
+    )
+    txt1, _ = asm.assemble(
+        session_id="s2",
+        turn_index=1,
+        base_provider=_base,
+        supplement_provider=lambda: "长" * (DEFAULT_SUPPLEMENT_CHAR_LIMIT + 100),
+    )
+    assert txt1.startswith("B-COLD\n\n")
+    supp_part = txt1.split("\n\n", 1)[1]
+    assert len(supp_part) == DEFAULT_SUPPLEMENT_CHAR_LIMIT
+    assert supp_part.endswith("…")
+
+    txt3, flags3 = asm.assemble(session_id="s2", turn_index=3, base_provider=_base)
+    assert flags3["base_refreshed"] is True
+    assert warm_flags == [False, True]
+    assert txt3.startswith("B-WARM")
+
+    # tools mode disables automatic injection entirely
+    tools_asm = LayeredContextAssembler(LayeredContextConfig(recall_mode="tools"))
+    t_txt, t_flags = tools_asm.assemble(
+        session_id="s3",
+        turn_index=1,
+        base_provider=lambda _w: "SHOULD_NOT_APPEAR",
+        supplement_provider=lambda: "NOPE",
+    )
+    assert t_txt == ""
+    assert t_flags == {"base_refreshed": False, "supplement_refreshed": False}
+
+    # invalidation clears state cleanly
+    assert asm.invalidate("s2") is True
+    assert asm.invalidate("s2") is False
