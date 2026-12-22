@@ -1,9 +1,11 @@
+import asyncio
 import os
 import json
+import threading
 import time
 import uuid
 from typing import Optional, Any
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from loguru import logger
 
 try:
@@ -19,6 +21,15 @@ class RedisClient:
     RELEASE_LOCK_LUA = """
     if redis.call("get", KEYS[1]) == ARGV[1] then
         return redis.call("del", KEYS[1])
+    else
+        return 0
+    end
+    """
+
+    # 预加载续租锁的 Lua 脚本：只有持有者 Token 一致才允许续期 TTL
+    RENEW_LOCK_LUA = """
+    if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("expire", KEYS[1], ARGV[2])
     else
         return 0
     end
@@ -104,6 +115,27 @@ class RedisClient:
         except Exception as e:
             logger.error(f"❌ [REDIS_HEALTH] 写入异常: {e}")
 
+    def _release_lock_key(self, full_key: str, lock_token: str, lock_key: str) -> None:
+        try:
+            if hasattr(self.client, "eval"):
+                self.client.eval(self.RELEASE_LOCK_LUA, 1, full_key, lock_token)
+            else:
+                self.client.delete(full_key)
+            logger.debug(f"🔐 [REDIS] 已释放分布式锁: {lock_key}")
+        except Exception as e:
+            logger.error(f"❌ [REDIS] 释放分布式锁异常: {e}")
+
+    def _renew_lock_key(self, full_key: str, lock_token: str, timeout: int) -> bool:
+        try:
+            if hasattr(self.client, "eval"):
+                return bool(self.client.eval(self.RENEW_LOCK_LUA, 1, full_key, lock_token, int(timeout)))
+            if hasattr(self.client, "expire"):
+                return bool(self.client.expire(full_key, int(timeout)))
+            return False
+        except Exception as e:
+            logger.warning(f"⚠️ [REDIS] 分布式锁续租异常: {e}")
+            return False
+
     @contextmanager
     def dist_lock(self, lock_key: str, timeout: int = 10):
         """[V4.6 企业加固] 分布式锁实现：使用 UUID Token 与 Lua 脚本原子释放，防止超时误删他人锁"""
@@ -114,25 +146,83 @@ class RedisClient:
         lock_token = str(uuid.uuid4())
         full_key = f"argus:lock:{lock_key}"
         acquired = False
+        stop_event: Optional[threading.Event] = None
+        renew_thread: Optional[threading.Thread] = None
         try:
             # 尝试获取锁 (NX=True 表示不存在才设置, EX=timeout 设置过期防止死锁)
             acquired = bool(self.client.set(full_key, lock_token, nx=True, ex=timeout))
             if acquired:
                 logger.debug(f"🔓 [REDIS] 成功获取分布式锁: {lock_key} (Token: {lock_token[:8]})")
+                if timeout >= 20:
+                    stop_event = threading.Event()
+                    interval = max(1.0, timeout / 3.0)
+
+                    def _renew_worker() -> None:
+                        while not stop_event.wait(interval):
+                            if not self._renew_lock_key(full_key, lock_token, timeout):
+                                break
+
+                    renew_thread = threading.Thread(
+                        target=_renew_worker,
+                        name=f"argus-lock-renew-{lock_token[:8]}",
+                        daemon=True,
+                    )
+                    renew_thread.start()
                 yield True
             else:
                 logger.warning(f"🔒 [REDIS] 获取锁失败 (冲突): {lock_key}")
                 yield False
         finally:
+            if stop_event is not None:
+                stop_event.set()
+            if renew_thread is not None:
+                renew_thread.join(timeout=1.0)
             if acquired:
+                self._release_lock_key(full_key, lock_token, lock_key)
+
+    @asynccontextmanager
+    async def async_dist_lock(
+        self,
+        lock_key: str,
+        timeout: int = 30,
+        renew_interval: Optional[float] = None,
+    ):
+        """带后台看门狗自动续租的异步分布式锁：短 TTL 防崩溃死锁，长程推演期间自动续期。"""
+        if not self.is_connected or self.client is None:
+            yield None
+            return
+
+        lock_token = str(uuid.uuid4())
+        full_key = f"argus:lock:{lock_key}"
+        acquired = bool(self.client.set(full_key, lock_token, nx=True, ex=timeout))
+        if not acquired:
+            logger.warning(f"🔒 [REDIS] 获取锁失败 (冲突): {lock_key}")
+            yield False
+            return
+
+        logger.debug(f"🔓 [REDIS] 成功获取可续租分布式锁: {lock_key} (TTL={timeout}s, Token={lock_token[:8]})")
+        interval = float(renew_interval) if renew_interval is not None else max(1.0, timeout / 3.0)
+        stop_event = asyncio.Event()
+
+        async def _renew_loop() -> None:
+            while not stop_event.is_set():
                 try:
-                    if hasattr(self.client, "eval"):
-                        self.client.eval(self.RELEASE_LOCK_LUA, 1, full_key, lock_token)
-                    else:
-                        self.client.delete(full_key)
-                    logger.debug(f"🔐 [REDIS] 已释放分布式锁: {lock_key}")
-                except Exception as e:
-                    logger.error(f"❌ [REDIS] 释放分布式锁异常: {e}")
+                    await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                    break
+                except asyncio.TimeoutError:
+                    if not self._renew_lock_key(full_key, lock_token, timeout):
+                        logger.warning(f"⚠️ [REDIS] 分布式锁续租未命中（可能已过期或被释放）: {lock_key}")
+                        break
+
+        renew_task = asyncio.create_task(_renew_loop())
+        try:
+            yield True
+        finally:
+            stop_event.set()
+            renew_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await renew_task
+            self._release_lock_key(full_key, lock_token, lock_key)
 
 # Backward-compatible alias, delegates to DI container
 from app.core.container import LazyProxy

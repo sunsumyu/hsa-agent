@@ -21,6 +21,7 @@ from loguru import logger
 from app.api.egress import EgressGate, OutboundItem, Transport
 from app.api.egress.contracts import Audience
 from app.api.egress.legacy import status_frame
+from app.api.stream_watchdog import iter_events_with_watchdog
 
 from domains.legal.graph import build_legal_graph
 from domains.legal.state.case_state import LegalCaseState
@@ -241,7 +242,16 @@ class LegalStreamCoordinator:
 
         token_usage: Dict[str, Any] = {"prompt": 0, "completion": 0, "model_id": "Argus-Legal"}
         try:
-            async for event in self._graph.astream(graph_input, config):
+            async for is_heartbeat, event in iter_events_with_watchdog(
+                self._graph.astream(graph_input, config),
+                idle_timeout_s=90.0,
+                heartbeat_interval_s=15.0,
+            ):
+                if is_heartbeat:
+                    hb_text = "⏳ 正在深度辩法推演中..."
+                    for pkt in gate.render(OutboundItem.progress({"heartbeat": True, "message": hb_text}, status_frame(hb_text))):
+                        yield pkt
+                    continue
                 for node_name, node_output in event.items():
                     if not isinstance(node_output, dict):
                         continue
@@ -299,7 +309,7 @@ class LegalStreamCoordinator:
                     yield pkt
             return
 
-        with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=120) as acquired:
+        with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=30) as acquired:
             if acquired is False:
                 logger.warning(f"⚠️ [法律会话并发拦截] 会话 {session_id} 正在执行推演，拒绝并发请求。")
                 for item in _legal_in_flight_items():

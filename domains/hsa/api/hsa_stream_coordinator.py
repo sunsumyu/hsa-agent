@@ -18,6 +18,7 @@ from loguru import logger
 from app.api.chat_event_translator import _LangGraphEventTranslator, _StreamRenderState
 from app.api.chat_stream import classify_and_render_error, render_human_review_card
 from app.api.egress import ContentClass, EgressGate, OutboundItem, Transport, resolve_audience
+from app.api.stream_watchdog import iter_events_with_watchdog
 from app.api.egress.contracts import Audience
 from app.api.egress.legacy import status_frame
 from app.api.events.sse_contract import SSEEventType
@@ -126,7 +127,7 @@ class HSAStreamCoordinator:
         resolved_audience = audience if audience is not None else resolve_audience(request)
         effective_model_id = None if (model_id and model_id.lower() in ("audit", "audit-agent")) else model_id
 
-        with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=120) as acquired:
+        with redis_manager.dist_lock(f"session:in_flight:{session_id}", timeout=30) as acquired:
             if acquired is False:
                 logger.warning(f"⚠️ [会话并发拦截] 会话 {session_id} 正在执行上一轮推演，拒绝并发请求。")
                 gate = _open_gate(resolved_audience, is_sse)
@@ -154,7 +155,17 @@ class HSAStreamCoordinator:
                 if budget_warning:
                     for pkt in gate.render(OutboundItem.progress({"warning": budget_warning}, budget_warning)):
                         yield pkt
-                async for event in executor.astream_events(inputs, config, version="v2"):
+                async for is_heartbeat, event in iter_events_with_watchdog(
+                    executor.astream_events(inputs, config, version="v2"),
+                    idle_timeout_s=90.0,
+                    heartbeat_interval_s=15.0,
+                ):
+                    if is_heartbeat:
+                        for pkt in gate.render(
+                            OutboundItem.progress({"heartbeat": True, "message": "⏳ 正在深度推演中..."}, "⏳ 正在深度推演中...")
+                        ):
+                            yield pkt
+                        continue
                     for item in translator.translate(event, state):
                         for pkt in _deliver(gate, state, item):
                             yield pkt
