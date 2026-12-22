@@ -31,6 +31,7 @@ class LayeredContextConfig:
     context_cadence: int = 0
     supplement_cadence: int = 2
     supplement_char_limit: int = DEFAULT_SUPPLEMENT_CHAR_LIMIT
+    context_max_chars: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.recall_mode not in ("hybrid", "context", "tools"):
@@ -41,6 +42,13 @@ class LayeredContextConfig:
             raise ValueError("supplement_cadence must be >= 1")
         if self.supplement_char_limit < 0:
             raise ValueError("supplement_char_limit must be >= 0")
+        if self.context_max_chars is not None and self.context_max_chars < 0:
+            raise ValueError("context_max_chars must be >= 0 or None")
+
+    @property
+    def should_expose_memory_tools(self) -> bool:
+        """与 recallMode 矩阵对齐：hybrid/tools 暴露工具，context 隐藏工具。"""
+        return self.recall_mode in ("hybrid", "tools")
 
 
 @dataclass
@@ -129,7 +137,10 @@ class LayeredContextAssembler:
                 supplement_refreshed = True
 
         parts = [p for p in (state.base_block, state.supplement_block) if p]
-        return "\n\n".join(parts), {
+        merged = "\n\n".join(parts)
+        if self.config.context_max_chars is not None:
+            merged = _truncate_block(merged, self.config.context_max_chars)
+        return merged, {
             "base_refreshed": base_refreshed,
             "supplement_refreshed": supplement_refreshed,
         }

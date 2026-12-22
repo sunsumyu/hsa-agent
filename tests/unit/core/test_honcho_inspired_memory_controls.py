@@ -161,3 +161,22 @@ def test_memory_hub_get_layered_prompt_memory_reuses_frozen_base_and_throttles_s
     hub.invalidate_prompt_snapshot("sess-x")
     t4 = hub.get_layered_prompt_memory("sess-x", turn_index=4, supplement_provider=_fake_supp)
     assert t4 == "FROZEN_BASE_2\n\nSESSION_SUPP_3"
+
+
+@pytest.mark.unit
+def test_layered_context_total_budget_and_tool_visibility_matrix():
+    assert LayeredContextConfig(recall_mode="hybrid").should_expose_memory_tools is True
+    assert LayeredContextConfig(recall_mode="tools").should_expose_memory_tools is True
+    assert LayeredContextConfig(recall_mode="context").should_expose_memory_tools is False
+
+    asm = LayeredContextAssembler(
+        LayeredContextConfig(recall_mode="hybrid", context_max_chars=12)
+    )
+    merged, _ = asm.assemble(
+        session_id="s-cap",
+        turn_index=1,
+        base_provider=lambda _w: "BASE_123456",
+        supplement_provider=lambda: "SUPP_999999",
+    )
+    assert len(merged) == 12
+    assert merged.endswith("…")
